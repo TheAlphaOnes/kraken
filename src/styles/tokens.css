@@ -1,0 +1,138 @@
+/* The only place raw values live. Names that a theme may change are listed in
+   src/features/themes/theme-file.ts. */
+
+/* Brand colors come from the Kraken logo. Lavender marks what matters, so
+   quieter text is close to grey. */
+/* Also the base of every other theme, so that a preview of one inherits nothing
+   from the theme in use. */
+:root,
+[data-theme] {
+  color-scheme: dark;
+
+  --bg-root: #0a0d18;
+  --bg-panel: #1c1c2a;
+  /* Menus, dialogs and inputs above a panel. */
+  --bg-raised: #12131f;
+  --bg-scrim: rgba(0, 0, 0, 0.6);
+  --bg-hover: rgba(157, 161, 211, 0.08);
+  --bg-selected: rgba(157, 161, 211, 0.16);
+
+  --text-primary: #e8ebf5;
+  --text-secondary: #a6a9c2;
+  --text-tertiary: #8487a3;
+
+  --border-default: rgba(157, 161, 211, 0.12);
+  --border-strong: rgba(157, 161, 211, 0.36);
+
+  --focus-ring: #9da1d3;
+
+  --accent: #c5c9f2;
+  --accent-hover: #d8dbf8;
+  --text-on-accent: #14162a;
+
+  --text-danger: #ff95a5;
+  --text-success: #8fdcae;
+  --text-running: #7aa5f5;
+
+  /* Names that the syntax highlighter (Shiki) expects. */
+  --code-foreground: var(--text-primary);
+  --code-background: transparent;
+  --code-token-constant: #f5d797;
+  --code-token-string: #9be6b8;
+  --code-token-string-expression: #9be6b8;
+  --code-token-comment: #8287b0;
+  --code-token-keyword: #b99af5;
+  --code-token-parameter: #e2e8f0;
+  --code-token-function: #9bbdff;
+  --code-token-punctuation: #9da1d3;
+  --code-token-link: #92e4eb;
+  --code-token-inserted: #9be6b8;
+  --code-token-deleted: #ff95a5;
+  --code-token-changed: #f5d797;
+
+  /* Solid #rrggbb values, because the terminal engine reads them. */
+  --terminal-selection: #3f4268;
+  --terminal-cursor: #c5c9f2;
+  --terminal-black: #2c2d42;
+  --terminal-red: #f07a8c;
+  --terminal-green: #7fd1a0;
+  --terminal-yellow: #e8c37a;
+  --terminal-blue: #7aa5f5;
+  --terminal-magenta: #b99af5;
+  --terminal-cyan: #6fcfd8;
+  --terminal-white: #c9cde8;
+  --terminal-bright-black: #8287b0;
+  --terminal-bright-red: #ff95a5;
+  --terminal-bright-green: #9be6b8;
+  --terminal-bright-yellow: #f5d797;
+  --terminal-bright-blue: #9bbdff;
+  --terminal-bright-magenta: #cfb6ff;
+  --terminal-bright-cyan: #92e4eb;
+  --terminal-bright-white: #f1f3ff;
+}
+
+[data-theme="black"] {
+  --bg-root: #000000;
+  --bg-panel: #0c0c0e;
+  --bg-raised: #161618;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-selected: rgba(255, 255, 255, 0.1);
+
+  --text-primary: #ededf0;
+  --text-secondary: #a0a0a8;
+  --text-tertiary: #7e7e87;
+
+  --border-default: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.28);
+
+  --code-token-comment: #7e7e87;
+  --code-token-punctuation: #a0a0a8;
+
+  --terminal-selection: #3a3a42;
+  --terminal-black: #26262b;
+  --terminal-bright-black: #7e7e87;
+}
+
+:root {
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  --radius-small: 6px;
+  --radius-medium: 8px;
+  --radius-large: 12px;
+
+  --shadow-panel: 0 1px 3px rgba(4, 5, 12, 0.4), 0 8px 32px rgba(4, 5, 12, 0.3);
+
+  --shadow-overlay: 0 2px 6px rgba(4, 5, 12, 0.4), 0 16px 48px rgba(4, 5, 12, 0.5);
+
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "Symbols Nerd Font Mono", ui-monospace, Menlo,
+    "Cascadia Mono", monospace;
+  --text-body: 15px;
+  --text-small: 13px;
+  --text-heading: 17px;
+  --text-title: 24px;
+
+  /* Hover and press only. Larger movement uses the springs in src/ui/motion.ts. */
+  --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --duration-fast: 140ms;
+
+  --logo-claude: #d97757;
+
+  --header-height: 40px;
+  /* Left edge to the end of the macOS window buttons, plus a gap. */
+  --window-controls-width: 92px;
+  --control-size: 32px;
+  --bottom-bar-height: 42px;
+  --editor-tabs-height: 36px;
+  /* The bottom bar floats over the view. A view keeps this much space free
+     when its last line must stay readable. */
+  --bottom-bar-clearance: calc(var(--bottom-bar-height) + 2 * var(--space-3));
+  --hit-target: 40px;
+  /* Shared by the bottom bar and the chat composer. */
+  --composer-width: 800px;
+}
