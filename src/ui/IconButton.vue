@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import type { IconComponent } from "reicon-vue";
+
+const { icon, label, shortcut, selected = false, small = false } = defineProps<{
+  icon: IconComponent;
+  label: string;
+  shortcut?: string;
+  /** Brightens the icon. The parent draws the highlight behind it. */
+  selected?: boolean;
+  small?: boolean;
+}>();
+</script>
+
+<template>
+  <button
+    type="button"
+    class="icon-button"
+    :class="{ selected, small }"
+    :aria-label="label"
+    :title="shortcut ? `${label} (${shortcut})` : label"
+  >
+    <component :is="icon" :size="small ? 14 : 18" aria-hidden="true" />
+  </button>
+</template>
+
+<style scoped>
+.icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--control-size);
+  height: var(--control-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--text-secondary);
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.icon-button::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--control-size) - var(--hit-target)) / 2);
+}
+
+.icon-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.icon-button.selected {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.icon-button:active {
+  transform: scale(0.96);
+}
+
+.icon-button:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* For rows of content, where a full-size button would stand out. */
+.small {
+  --control-size: 24px;
+  --hit-target: 28px;
+}
+</style>
