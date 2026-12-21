@@ -1,0 +1,130 @@
+import { defineStore } from "pinia";
+import { reactive, toRefs, watch } from "vue";
+
+/** Keeps the name too, so it can be shown before the models are listed. */
+export interface ChosenModel {
+  id: string;
+  name: string;
+  detail?: string;
+  /** How much it thinks. Missing is the default of the model. */
+  effort?: string;
+}
+
+export interface Settings {
+  /** CSS pixels. */
+  terminalFontSize: number;
+  terminalCursorBlinks: boolean;
+  terminalCopiesOnSelect: boolean;
+  /** CSS pixels. */
+  editorFontSize: number;
+  editorWrapsLines: boolean;
+  /** Which keys send a chat message. The other one starts a new line. */
+  chatSendKey: "enter" | "modEnter";
+  /** The agent of a new chat. One that does not exist is the first agent. Each chat keeps its own. */
+  chatAgent: string;
+  /** The model of a new chat, by the id of the agent. */
+  chatModels: Record<string, ChosenModel>;
+  /** The id of the permission mode of a new chat, by the id of the agent. */
+  chatModes: Record<string, string>;
+  /** The ids of the models to show first, by the id of the agent. */
+  starredModels: Record<string, string[]>;
+  /** The name of a theme. One that does not exist shows the first theme. */
+  theme: string;
+  /** Off makes every movement happen at once. */
+  animations: boolean;
+}
+
+/** For the terminal and the editor. */
+export const FONT_SIZE = { min: 9, max: 28 } as const;
+
+const DEFAULTS: Settings = {
+  terminalFontSize: 13,
+  terminalCursorBlinks: true,
+  terminalCopiesOnSelect: false,
+  editorFontSize: 13,
+  editorWrapsLines: false,
+  chatSendKey: "enter",
+  chatAgent: "claude",
+  chatModels: {},
+  chatModes: {},
+  starredModels: {},
+  theme: "Kraken",
+  animations: true,
+};
+
+const STORAGE_KEY = "kraken.settings";
+
+function load(): Settings {
+  let saved: Partial<Record<keyof Settings, unknown>> = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
+  } catch {
+    // Damaged preferences fall back to the defaults.
+  }
+  return {
+    terminalFontSize: asFontSize(saved.terminalFontSize),
+    terminalCursorBlinks: asBoolean(saved.terminalCursorBlinks, DEFAULTS.terminalCursorBlinks),
+    terminalCopiesOnSelect: asBoolean(saved.terminalCopiesOnSelect, DEFAULTS.terminalCopiesOnSelect),
+    editorFontSize: asFontSize(saved.editorFontSize),
+    editorWrapsLines: asBoolean(saved.editorWrapsLines, DEFAULTS.editorWrapsLines),
+    chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
+    chatAgent: typeof saved.chatAgent === "string" ? saved.chatAgent : DEFAULTS.chatAgent,
+    chatModels: asModels(saved.chatModels),
+    chatModes: asIds(saved.chatModes),
+    starredModels: asIdLists(saved.starredModels),
+    theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
+    animations: asBoolean(saved.animations, DEFAULTS.animations),
+  };
+}
+
+function asModels(value: unknown): Record<string, ChosenModel> {
+  const isModel = (model: unknown): model is ChosenModel =>
+    typeof (model as ChosenModel | null)?.id === "string" &&
+    typeof (model as ChosenModel).name === "string" &&
+    ["string", "undefined"].includes(typeof (model as ChosenModel).effort);
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, model]) => isModel(model)));
+}
+
+function asIds(value: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, id]) => typeof id === "string"));
+}
+
+function asIdLists(value: unknown): Record<string, string[]> {
+  const isList = (ids: unknown) => Array.isArray(ids) && ids.every((id) => typeof id === "string");
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, ids]) => isList(ids)));
+}
+
+const asFontSize = (value: unknown) => clampFontSize(typeof value === "number" ? value : Number.NaN);
+
+function asBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+export function clampFontSize(size: number): number {
+  const { min, max } = FONT_SIZE;
+  return Number.isFinite(size) ? Math.round(Math.min(max, Math.max(min, size))) : DEFAULTS.terminalFontSize;
+}
+
+/** What the user chose, kept between launches. */
+export const useSettingsStore = defineStore("settings", () => {
+  const settings = reactive(load());
+
+  // CSS reads this to turn off every transition and animation at once.
+  function applyMotion(): void {
+    document.documentElement.dataset.motion = settings.animations ? "on" : "off";
+  }
+  applyMotion();
+
+  watch(settings, (next) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    applyMotion();
+  });
+
+  /** The models, the modes and the stars are chosen in the chat, so they stay. */
+  function reset(): void {
+    const { chatModels: _, chatModes: __, starredModels: ___, ...defaults } = DEFAULTS;
+    Object.assign(settings, defaults);
+  }
+
+  return { ...toRefs(settings), reset };
+});
