@@ -1,0 +1,195 @@
+import { defineStore, storeToRefs } from "pinia";
+import { computed, shallowReactive, shallowRef, watch } from "vue";
+import { krakenOf } from "../project/kraken-api";
+import { useProjectStore } from "../project/project-store";
+import { drawingText, oldDrawings, parseDrawing, previewOf } from "./drawing-file";
+
+export interface Drawing {
+  /** Only for this launch. The name can change, and is the name of the file. */
+  id: string;
+  project: string;
+  name: string;
+  /** Which version of the file we know. Null until it is first saved. */
+  version: string | null;
+  preview: string | null;
+  isEmpty: boolean;
+  /** Goes up when the file was changed by something else, such as an agent. */
+  reloads: number;
+}
+
+const UNTITLED = "Untitled";
+const MOVED_KEY = "kraken.diagrams.moved";
+
+/** The drawings of each project, one file each in `.kraken/drawings`. */
+export const useDrawingsStore = defineStore("drawings", () => {
+  const { openPath, revision } = storeToRefs(useProjectStore());
+  const all = shallowReactive(new Map<string, Drawing>());
+  const activeIds = shallowReactive(new Map<string, string>());
+  const error = shallowRef<string | null>(null);
+
+  const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
+  /** Those of the open project. One that was never drawn in is not in the list. */
+  const drawings = computed(() =>
+    openPath.value ? drawingsOf(openPath.value).filter(({ version }) => version !== null) : [],
+  );
+
+  function drawingsOf(project: string): Drawing[] {
+    return [...all.values()]
+      .filter((drawing) => drawing.project === project)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  }
+
+  const filesOf = (project: string) => krakenOf(project, "drawings");
+  /** `.kraken/drawings` from the project folder. An agent can open it there. */
+  const pathOf = ({ name }: Drawing) => `.kraken/drawings/${name}.opendraw`;
+
+  // One after the other, so that the list is never read halfway through a save.
+  let last: Promise<unknown> = Promise.resolve();
+  function inOrder(work: () => Promise<void>): Promise<void> {
+    const next = last.then(work).catch((reason) => {
+      error.value = String(reason);
+    });
+    last = next;
+    return next;
+  }
+
+  function add(project: string, name: string, version: string | null): Drawing {
+    const id = crypto.randomUUID();
+    const drawing: Drawing = { id, project, name, version, preview: null, isEmpty: true, reloads: 0 };
+    all.set(id, drawing);
+    return drawing;
+  }
+
+  function update(id: string, change: Partial<Drawing>): void {
+    const drawing = all.get(id);
+    if (drawing) all.set(id, { ...drawing, ...change });
+  }
+
+  function freeName(project: string, wanted: string): string {
+    const taken = new Set(drawingsOf(project).map(({ name }) => name.toLowerCase()));
+    for (let number = 1; ; number++) {
+      const name = number === 1 ? wanted : `${wanted} ${number}`;
+      if (!taken.has(name.toLowerCase())) return name;
+    }
+  }
+
+  /** Follows what is on disk. */
+  function load(): Promise<void> {
+    const project = openPath.value;
+    if (!project) return Promise.resolve();
+    return inOrder(async () => {
+      await moveOldDrawings(project);
+      const items = await filesOf(project).list();
+      for (const { id, name, version } of drawingsOf(project)) {
+        if (version !== null && !items.some((item) => item.name === name)) all.delete(id);
+      }
+      for (const { name, version } of items) {
+        const known = drawingsOf(project).find((drawing) => drawing.name === name);
+        if (known?.version === version) continue;
+        const { id } = known ?? add(project, name, version);
+        if (known) update(id, { version, reloads: known.reloads + 1 });
+        describe(id, (await filesOf(project).read(name)).text);
+      }
+      keepOneActive(project);
+    });
+  }
+
+  function describe(id: string, text: string): void {
+    try {
+      const { elements } = parseDrawing(text);
+      update(id, { preview: previewOf(text), isEmpty: elements.length === 0 });
+    } catch (reason) {
+      error.value = `Could not read “${all.get(id)?.name}”: ${String(reason)}`;
+    }
+  }
+
+  function keepOneActive(project: string): void {
+    if (all.has(activeIds.get(project) ?? "")) return;
+    const { id } = drawingsOf(project)[0] ?? add(project, UNTITLED, null);
+    activeIds.set(project, id);
+  }
+
+  /** From before each project had its own. The first project gets them. The old copies stay. */
+  async function moveOldDrawings(project: string): Promise<void> {
+    if (localStorage.getItem(MOVED_KEY) !== null) return;
+    const taken = new Set((await filesOf(project).list()).map(({ name }) => name.toLowerCase()));
+    for (const { name, text } of oldDrawings()) {
+      let free = name;
+      for (let number = 2; taken.has(free.toLowerCase()); number++) free = `${name} ${number}`;
+      taken.add(free.toLowerCase());
+      await filesOf(project).write(free, text);
+    }
+    localStorage.setItem(MOVED_KEY, project);
+  }
+
+  function create(): void {
+    const project = openPath.value;
+    if (!project) return;
+    const blank = drawingsOf(project).find(({ version }) => version === null);
+    const { id } = blank ?? add(project, freeName(project, UNTITLED), null);
+    activeIds.set(project, id);
+    // Asked for, so it is also there before something is drawn in it.
+    void save(id, drawingText([], "#121212"));
+  }
+
+  function open(id: string): void {
+    const drawing = all.get(id);
+    if (drawing) activeIds.set(drawing.project, id);
+  }
+
+  async function read(id: string): Promise<string | null> {
+    await last;
+    const drawing = all.get(id);
+    if (!drawing || drawing.version === null) return null;
+    return (await filesOf(drawing.project).read(drawing.name)).text;
+  }
+
+  /** `reloads` is the one that the text is based on. */
+  function save(id: string, text: string, reloads = 0): Promise<void> {
+    return inOrder(async () => {
+      const drawing = all.get(id);
+      if (!drawing) return; // Deleted meanwhile.
+      const files = filesOf(drawing.project);
+      const written =
+        drawing.reloads === reloads ? await files.write(drawing.name, text, drawing.version) : null;
+      error.value = null;
+      if (written?.type === "saved") {
+        update(id, { version: written.version });
+        describe(id, text);
+        return;
+      }
+      // An agent or Git changed the file at the same time. Both versions stay.
+      const copy = freeName(drawing.project, `${drawing.name} copy`);
+      const saved = await files.write(copy, text);
+      if (saved.type !== "saved") return;
+      const { id: copyId } = add(drawing.project, copy, saved.version);
+      describe(copyId, text);
+      error.value = `“${drawing.name}” was changed by another program. Your version is in “${copy}”.`;
+      void load();
+    });
+  }
+
+  function rename(id: string, name: string): Promise<void> {
+    return inOrder(async () => {
+      const drawing = all.get(id);
+      if (!drawing || name === drawing.name) return;
+      if (drawing.version !== null) await filesOf(drawing.project).rename(drawing.name, name);
+      error.value = null;
+      update(id, { name });
+    });
+  }
+
+  function remove(id: string): Promise<void> {
+    return inOrder(async () => {
+      const drawing = all.get(id);
+      if (!drawing) return;
+      if (drawing.version !== null) await filesOf(drawing.project).trash(drawing.name);
+      all.delete(id);
+      keepOneActive(drawing.project);
+    });
+  }
+
+  watch([openPath, revision], load, { immediate: true });
+
+  return { drawings, active, error, load, create, open, read, save, rename, remove, pathOf };
+});
