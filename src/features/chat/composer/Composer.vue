@@ -1,0 +1,377 @@
+<script setup lang="ts">
+import { computed, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
+import Document from "@tiptap/extension-document";
+import HardBreak from "@tiptap/extension-hard-break";
+import MentionNode from "@tiptap/extension-mention";
+import Paragraph from "@tiptap/extension-paragraph";
+import Text from "@tiptap/extension-text";
+import { Placeholder, UndoRedo } from "@tiptap/extensions";
+import { Fragment, Slice, type ResolvedPos } from "@tiptap/pm/model";
+import { EditorContent, useEditor } from "@tiptap/vue-3";
+import { Add, ArrowUp } from "reicon-vue";
+import { hasMainModifier } from "../../../lib/platform";
+import { useSettingsStore } from "../../../lib/settings";
+import IconButton from "../../../ui/IconButton.vue";
+import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
+import { useProjectStore } from "../../project/project-store";
+import { useAgentsStore, type Setup } from "../agents/agents-store";
+import AttachmentList from "../AttachmentList.vue";
+import { attachmentFromFile, attachmentFromPath, releasePreview } from "../attachments";
+import type { Draft } from "../chats-store";
+import type { Mention } from "../conversation";
+import type { ChatAction } from "./commands";
+import { readContent } from "./content";
+import ComposerDrawer from "./ComposerDrawer.vue";
+import { useDraftStore } from "./draft-store";
+import EffortPicker from "./EffortPicker.vue";
+import ModelPicker from "./ModelPicker.vue";
+import ModePicker from "./ModePicker.vue";
+import { useSuggestions } from "./use-suggestions";
+
+/** Give it a key per chat. Each chat has its own unsent message. */
+const { chatId, setup, isWorking, isDropTarget, actions, findMentions } = defineProps<{
+  chatId: string;
+  /** Who answers the next message, and how. */
+  setup: Setup;
+  isWorking: boolean;
+  isDropTarget: boolean;
+  actions: ChatAction[];
+  findMentions: () => Promise<Mention[]>;
+}>();
+
+const emit = defineEmits<{
+  send: [draft: Draft];
+  stop: [];
+  clear: [];
+  setUp: [setup: Setup];
+}>();
+
+const settings = useSettingsStore();
+const projects = useProjectStore();
+const agents = useAgentsStore();
+const { document: savedDocument, attachments } = useDraftStore().draftOf(chatId);
+
+const menuId = useId();
+const picker = useTemplateRef<HTMLInputElement>("picker");
+
+const { items, activeIndex, isOpen, query, trigger, choose, options, skillProblem, commandProblem } = useSuggestions({
+  actions: () => actions,
+  findMentions: () => findMentions(),
+  findSkills: () => agents.findSkills(agents.agentOf(setup)),
+  findCommands: () => agents.findCommands(agents.agentOf(setup)),
+  agentName: () => agents.agentOf(setup).name,
+  clear: () => emit("clear"),
+});
+
+const MENUS: Readonly<Record<string, { label: string; emptyText: string }>> = {
+  "/": { label: "Commands", emptyText: "No command has this name." },
+  "@": { label: "Mention", emptyText: "Nothing has this name." },
+  $: { label: "Skills", emptyText: "No skill has this name." },
+};
+const menu = computed(() => MENUS[trigger.value ?? "/"]);
+
+// Asked early, so that the menu opens without a wait. It tells of a problem itself.
+watch(
+  [() => setup.agent, () => projects.project?.path],
+  () => agents.findSkills(agents.agentOf(setup)).catch(() => {}),
+  {
+    immediate: true,
+  },
+);
+
+const Chip = MentionNode.extend({
+  addAttributes() {
+    return { ...this.parent?.(), kind: { default: "file" } };
+  },
+});
+
+const isEmpty = shallowRef(true);
+
+const editor = useEditor({
+  content: savedDocument.value,
+  extensions: [
+    Document,
+    Paragraph,
+    Text,
+    HardBreak,
+    UndoRedo,
+    Placeholder.configure({
+      placeholder: "Plan, build, / for commands, @ for context, $ for skills",
+    }),
+    Chip.configure({
+      HTMLAttributes: { class: "chip" },
+      suggestions: options,
+      renderText: ({ node }) => `${node.attrs.mentionSuggestionChar}${node.attrs.label}`,
+    }),
+  ],
+  editorProps: {
+    attributes: {
+      class: "field",
+      "aria-label": "Message",
+      "aria-multiline": "true",
+      role: "textbox",
+    },
+    handleKeyDown: (_, event) => handleKey(event),
+    clipboardTextParser: (text, $context) => keepLines(text, $context),
+    handlePaste: (_, event) => attachFiles(event.clipboardData?.files),
+  },
+  onCreate: ({ editor: created }) => {
+    isEmpty.value = !created.getText().trim();
+  },
+  onUpdate: ({ editor: updated }) => {
+    isEmpty.value = !updated.getText().trim();
+    savedDocument.value = updated.getJSON();
+  },
+});
+
+const canSend = computed(() => !isWorking && (!isEmpty.value || attachments.value.length > 0));
+
+// The focus stays in the editor, so it must name the highlighted option.
+watchEffect(() => {
+  const field = editor.value?.view.dom;
+  if (!field) return;
+  if (isOpen.value && items.value.length > 0) {
+    field.setAttribute("aria-controls", menuId);
+    field.setAttribute("aria-activedescendant", `${menuId}-${activeIndex.value}`);
+  } else {
+    field.removeAttribute("aria-controls");
+    field.removeAttribute("aria-activedescendant");
+  }
+});
+
+function handleKey(event: KeyboardEvent): boolean {
+  // 229: WebKit reports the Enter that ends an input method this way.
+  if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return false;
+  if (isOpen.value && items.value.length > 0) return false; // The menu takes it.
+  const wantsSend = settings.chatSendKey === "enter" ? !event.shiftKey && !event.altKey : hasMainModifier(event);
+  if (wantsSend) send();
+  else if (event.altKey || event.ctrlKey || event.metaKey) editor.value?.commands.setHardBreak();
+  else return false;
+  return true;
+}
+
+/** Keeps empty lines, which the editor would drop from pasted text. */
+function keepLines(text: string, { doc }: ResolvedPos): Slice {
+  const { paragraph } = doc.type.schema.nodes;
+  const lines = text
+    .split(/\r\n?|\n/)
+    .map((line) => paragraph.create(null, line ? doc.type.schema.text(line) : undefined));
+  return new Slice(Fragment.fromArray(lines), 1, 1);
+}
+
+function send() {
+  if (!canSend.value || !editor.value) return;
+  const { command, content } = readContent(editor.value.getJSON());
+  if (!command && content.length === 0 && attachments.value.length === 0) return;
+  emit("send", { command, content, attachments: attachments.value });
+  attachments.value = []; // The message owns them now.
+  editor.value.commands.clearContent(true);
+  focus();
+}
+
+function attachFiles(files: FileList | null | undefined): boolean {
+  if (!files?.length) return false;
+  attachments.value = [...attachments.value, ...Array.from(files, attachmentFromFile)];
+  return true;
+}
+
+async function attachPaths(paths: string[]) {
+  const known = new Set(attachments.value.map(({ path }) => path));
+  const added = await Promise.all(paths.filter((path) => !known.has(path)).map(attachmentFromPath));
+  attachments.value = [...attachments.value, ...added];
+  focus();
+}
+
+function detach(id: string) {
+  attachments.value.filter((item) => item.id === id).forEach(releasePreview);
+  attachments.value = attachments.value.filter((item) => item.id !== id);
+  focus();
+}
+
+function pickFiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  attachFiles(input.files);
+  input.value = ""; // The same file can be picked again.
+  focus();
+}
+
+function focus() {
+  editor.value?.commands.focus();
+}
+
+onMounted(() => editor.value?.commands.focus("end"));
+defineExpose({ focus, attachPaths });
+</script>
+
+<template>
+  <div class="composer" :class="{ 'drop-target': isDropTarget }">
+    <ComposerDrawer :open="isOpen">
+      <SuggestionMenu
+        :id="menuId"
+        class="suggestions"
+        :items="items"
+        :active-index="activeIndex"
+        :query="query"
+        :label="menu.label"
+        :empty-text="(trigger === '$' && skillProblem) || (trigger === '/' && commandProblem) || menu.emptyText"
+        @choose="choose"
+        @point="activeIndex = $event"
+      />
+    </ComposerDrawer>
+    <AttachmentList
+      v-if="attachments.length > 0"
+      class="attached"
+      :attachments="attachments"
+      removable
+      @remove="detach"
+    />
+    <EditorContent class="editor" :editor="editor" />
+    <div class="row">
+      <IconButton :icon="Add" label="Attach files" @click="picker?.click()" />
+      <input
+        ref="picker"
+        class="file-picker"
+        type="file"
+        multiple
+        tabindex="-1"
+        aria-hidden="true"
+        @change="pickFiles"
+      />
+      <ModelPicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <EffortPicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <ModePicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <button v-if="isWorking" type="button" class="send" aria-label="Stop" title="Stop" @click="emit('stop')">
+        <span class="stop-mark" />
+      </button>
+      <button v-else type="button" class="send" aria-label="Send" title="Send" :disabled="!canSend" @click="send">
+        <ArrowUp :size="18" aria-hidden="true" />
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.composer {
+  position: relative;
+  padding: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  background: var(--bg-root);
+  box-shadow: var(--shadow-panel);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    border-radius var(--duration-fast) var(--ease-out);
+}
+
+/* No change on focus. The cursor already shows it. */
+.composer.drop-target {
+  border-color: var(--border-strong);
+}
+
+/* One surface with an open drawer. */
+.composer:has([data-drawer]:not(.drawer-leave-active)) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.suggestions {
+  max-height: 320px;
+}
+
+.attached {
+  padding: var(--space-1) var(--space-1) var(--space-2);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.file-picker {
+  display: none;
+}
+
+.editor {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.editor :deep(.field) {
+  padding: var(--space-1) var(--space-2) var(--space-3);
+  outline: none;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.editor :deep(p) {
+  margin: 0;
+}
+
+.editor :deep(p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  float: left;
+  max-width: 100%;
+  height: 0;
+  overflow: visible;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.editor :deep(.chip) {
+  padding: 1px 5px;
+  border-radius: var(--radius-small);
+  background: var(--bg-selected);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.editor :deep(.chip.ProseMirror-selectednode) {
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.send {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-size);
+  height: var(--control-size);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-primary);
+  color: var(--bg-root);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.send::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--control-size) - var(--hit-target)) / 2);
+}
+
+.send:hover {
+  background: var(--accent-hover);
+}
+
+.send:active {
+  transform: scale(0.96);
+}
+
+.send:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.stop-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+</style>
