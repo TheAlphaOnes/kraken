@@ -1,7 +1,91 @@
-# Tauri + Vue + TypeScript
+<p align="center">
+  <img src="src/assets/brand/kraken.png" alt="KrakenCode" width="140" />
+</p>
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+<h1 align="center">KrakenCode</h1>
 
-## Recommended IDE Setup
+<p align="center">
+  A desktop coding agent for Claude, Codex and OpenCode, with an editor, a terminal and a drawing board in one window.
+</p>
 
-- [VS Code](https://code.visualstudio.com/) + [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+<p align="center">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" />
+  <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vue.js&logoColor=white" />
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" />
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" />
+  <img alt="License" src="https://img.shields.io/badge/license-source--available-9d7cd8" />
+</p>
+
+---
+
+KrakenCode runs the agent programs you already have installed, with your own login. It never sees or stores a password. Each chat keeps its own agent, model, effort and permission mode, and the agent asks before it edits a file or runs a command.
+
+## Features
+
+- **Three agents, one window.** Claude, Codex and OpenCode, each with its own models, modes and `/` commands.
+- **Subagents.** The work of every subagent is listed under its chat and opens as its own conversation.
+- **Editor.** CodeMirror 6 with tabs, syntax highlighting, completion from the open files and the Catppuccin icon pack.
+- **Terminal.** The Ghostty engine in Rust, drawn with WebGL2, with images, text search and the theme's colors.
+- **Graph.** OpenDraw diagrams kept in the project, following the changes an agent makes to them.
+- **Themes.** Kraken, Black, Rosé Pine, GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and OpenCode, plus your own.
+- **Projects are folders.** Chats, notes, drawings and skills live in `.kraken`, and Rust refuses paths outside the folder you chose.
+- **Archived sessions.** Put a chat away and its messages leave memory until you open it again.
+
+## Stack
+
+| Part | What it uses |
+| --- | --- |
+| Desktop shell | Tauri 2, Rust 2024 |
+| Frontend | Vue 3.5, TypeScript, Vite, Pinia |
+| Editor | CodeMirror 6, Shiki |
+| Terminal | Ghostty's engine, WebGL2 |
+| Graph | OpenDraw |
+| Package manager | pnpm |
+
+## Getting started
+
+You need Node.js, pnpm, Rust and the Tauri prerequisites for your system.
+
+```bash
+pnpm install
+scripts/build-ghostty-vt.sh   # once per machine, before the first Rust build
+pnpm tauri dev                # Vite on port 1420
+```
+
+Build the app:
+
+```bash
+pnpm build
+pnpm tauri build
+```
+
+Check the code:
+
+```bash
+pnpm build
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+## Project layout
+
+```
+src/
+  app/          the shell, the sidebars, the bottom bar and the views
+  features/     chat, editor, terminal, diagrams, themes, settings, project
+  lib/          settings, theme painting, platform helpers
+  styles/       tokens and the base styles
+  ui/           buttons, menus, dialogs, motion and file icons
+src-tauri/
+  src/agents/   the Claude, Codex and OpenCode drivers
+  src/project/  the project files and .kraken
+  src/terminal/ the Ghostty engine and the screen frames
+```
+
+## Contributing
+
+Issues and pull requests are welcome. Keep a change small, follow the rules in `.claude/rules/`, and run `pnpm build` and the Rust tests before you open a pull request. If you add an agent, it is one file in `src-tauri/src/agents/`, one entry in `driver.rs` and one entry in `src/features/chat/agents/index.ts`.
+
+## License
+
+KrakenCode is source-available. You may read, fork and change the code, and contribute it back. You may not resell it, repackage it, publish builds of it, or use it commercially without written permission. See [LICENSE](LICENSE) for the full terms.

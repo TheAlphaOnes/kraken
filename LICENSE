@@ -1,0 +1,49 @@
+KrakenCode Source-Available License
+Copyright (c) 2026 TheAlphaOnes. All rights reserved.
+
+This license lets you read, study, fork and change KrakenCode, and send
+changes back. It does not let you sell it, repackage it or ship builds of it.
+
+1. What you may do
+
+   a. Read and study the source code.
+   b. Fork the repository and change the code for your own use, as long as
+      you keep this license and the copyright notice.
+   c. Open issues and pull requests, and contribute changes back to the
+      project. By contributing, you license your contribution under these
+      same terms.
+
+2. What you may not do without written permission
+
+   a. Sell KrakenCode, or any part of it, or charge for access to it.
+   b. Repackage it, rebrand it, or publish it as another product.
+   c. Distribute builds of it, modified or not, to anyone else.
+   d. Use it, or a modified version of it, for commercial purposes.
+   e. Remove or hide this license or the copyright notice.
+
+3. Contributions
+
+   A pull request or patch you send is licensed under this license. You keep
+   the copyright of your contribution, and you confirm that you have the right
+   to send it.
+
+4. Third-party parts
+
+   KrakenCode uses third-party libraries, fonts and engines, each under its own
+   license. Those licenses still apply to those parts. See the package files
+   and the license files next to the assets for the details.
+
+5. No warranty
+
+   KrakenCode is provided "as is", without warranty of any kind, express or
+   implied, including but not limited to the warranties of merchantability,
+   fitness for a particular purpose and noninfringement. In no event shall the
+   authors or copyright holders be liable for any claim, damages or other
+   liability, whether in an action of contract, tort or otherwise, arising
+   from, out of or in connection with KrakenCode or the use or other dealings
+   in KrakenCode.
+
+6. Asking for permission
+
+   For any use outside these terms, ask TheAlphaOnes in writing first. A
+   separate written agreement is needed before that use is allowed.
