@@ -1,0 +1,172 @@
+<script setup lang="ts">
+import { computed, nextTick, useTemplateRef } from "vue";
+import AgentLogo from "../AgentLogo.vue";
+import { AGENTS } from "../agents";
+import type { Agent, Model } from "../agents/agent";
+import { useAgentsStore, type Setup } from "../agents/agents-store";
+import ComposerDrawer from "./ComposerDrawer.vue";
+import ModelList from "./ModelList.vue";
+import PickerButton from "./PickerButton.vue";
+import { usePopup } from "./use-popup";
+
+const { setup } = defineProps<{ setup: Setup }>();
+const emit = defineEmits<{ close: []; change: [setup: Setup] }>();
+
+const agents = useAgentsStore();
+
+const root = useTemplateRef<HTMLElement>("root");
+const list = useTemplateRef<InstanceType<typeof ModelList>>("list");
+
+const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close"));
+
+const agent = computed(() => agents.agentOf(setup));
+const label = computed(() => [agent.value.name, setup.model?.name].filter(Boolean).join(", "));
+const agentIndex = computed(() => AGENTS.indexOf(agent.value));
+
+/** The second line of an agent. */
+function summaryOf(other: Agent): string {
+  const { type } = agents.listingOf(other);
+  if (type === "missing") return "Not installed";
+  if (type === "signedOut") return "Not signed in";
+  const model = other === agent.value ? setup.model : agents.newSetup(other.id).model;
+  return model?.name ?? "Default model";
+}
+
+async function show() {
+  open();
+  agents.loadListings();
+  await nextTick();
+  list.value?.focus();
+}
+
+function chooseAgent(other: Agent) {
+  if (other !== agent.value) emit("change", agents.withAgent(other));
+  list.value?.focus();
+}
+
+function stepAgent(step: number) {
+  chooseAgent(AGENTS[(agentIndex.value + step + AGENTS.length) % AGENTS.length]);
+}
+
+function choose(owner: Agent, model: Model) {
+  emit("change", agents.withModel(setup, owner, model));
+  leave();
+}
+</script>
+
+<template>
+  <div ref="root" class="picker" @focusout="handleFocusOut" @keydown.esc.prevent="leave">
+    <PickerButton
+      :label="`Agent and model: ${label}`"
+      :is-open="isOpen"
+      aria-haspopup="dialog"
+      @click="isOpen ? leave() : show()"
+    >
+      <AgentLogo :agent="agent.id" :size="14" />
+      <span class="current">{{ setup.model?.name ?? agent.name }}</span>
+    </PickerButton>
+
+    <ComposerDrawer :open="isOpen" role="dialog" aria-label="Agent and model">
+      <div class="panes">
+        <div class="agents" role="group" aria-label="Agents">
+          <span class="marker" :style="{ '--index': agentIndex }" aria-hidden="true" />
+          <button
+            v-for="other in AGENTS"
+            :key="other.id"
+            type="button"
+            class="agent"
+            :aria-pressed="other === agent"
+            @click="chooseAgent(other)"
+          >
+            <AgentLogo :agent="other.id" :size="18" />
+            <span class="names">
+              <span class="agent-name">{{ other.name }}</span>
+              <span class="summary">{{ summaryOf(other) }}</span>
+            </span>
+          </button>
+        </div>
+        <ModelList ref="list" class="models" :agent="agent" :setup="setup" @choose="choose" @step-agent="stepAgent" />
+      </div>
+    </ComposerDrawer>
+  </div>
+</template>
+
+<style scoped>
+/* Not positioned, so the drawer is as wide as the message box. */
+.picker {
+  min-width: 0;
+}
+
+.current,
+.agent-name,
+.summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panes {
+  display: grid;
+  grid-template-columns: minmax(130px, 190px) minmax(0, 1fr);
+  height: 320px;
+}
+
+.agents {
+  --row: 52px;
+
+  position: relative;
+  padding: var(--space-2);
+}
+
+/* Slides to the chosen agent. */
+.marker {
+  position: absolute;
+  inset: var(--space-2) var(--space-2) auto;
+  height: var(--row);
+  border-radius: var(--radius-medium);
+  background: var(--bg-selected);
+  transform: translateY(calc(var(--index) * var(--row)));
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.agent {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: var(--row);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  line-height: 18px;
+  text-align: left;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.agent:hover,
+.agent[aria-pressed="true"] {
+  color: var(--text-primary);
+}
+
+.names {
+  display: grid;
+  min-width: 0;
+}
+
+.agent-name {
+  font-weight: 600;
+}
+
+.summary {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.models {
+  border-left: 1px solid var(--border-default);
+}
+</style>
