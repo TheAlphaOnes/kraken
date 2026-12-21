@@ -1,0 +1,93 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--bg-root);
+  color: var(--text-primary);
+  font: 400 var(--text-body) / 1.5 var(--font-ui);
+  font-synthesis: none;
+  /* Desktop chrome is not selectable. Content areas opt back in. */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* Thinner text, which only a sharp screen can show well. On other screens the
+   letters would get too fine to read with ease. */
+@media (min-resolution: 2dppx) {
+  body {
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* The Animations setting in Settings. */
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* A thin line, seen only while something scrolls. See src/lib/scrolling.ts. */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 2px;
+  background: transparent;
+}
+
+[data-scrolling]::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-thumb:active {
+  background: var(--border-strong);
+}
+
+/* Icons are drawn for 24px. Their lines get too thin when they are small, so
+   these are drawn heavier. Some icons have lines, others have filled shapes. */
+.reicon:is([width="12"], [width="13"], [width="14"], [width="15"], [width="16"]) [stroke-width] {
+  stroke-width: 2.1;
+}
+
+.reicon:is([width="12"], [width="13"], [width="14"], [width="15"], [width="16"]) [fill="currentColor"] {
+  stroke: currentColor;
+  stroke-width: 0.5;
+}
