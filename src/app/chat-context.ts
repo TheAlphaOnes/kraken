@@ -1,0 +1,50 @@
+import type { Ref } from "vue";
+import type { ChatAction } from "../features/chat/composer/commands";
+import type { Mention } from "../features/chat/conversation";
+import { baseName, useProjectStore } from "../features/project/project-store";
+import { terminalApi } from "../features/terminal/api";
+import { titleOf, useTerminalsStore } from "../features/terminal/terminals-store";
+import { SETTINGS_VIEW, VIEWS, type ViewId } from "./views";
+
+/** Connects the chat to the rest of the app, which it does not know. */
+
+export function useChatActions(activeView: Ref<ViewId>): ChatAction[] {
+  return [...VIEWS.filter(({ id }) => id !== "agent"), SETTINGS_VIEW].map(
+    ({ id, label, icon }) => ({
+      name: label.toLowerCase(),
+      description: `Open ${label.toLowerCase()}`,
+      icon,
+      run: () => {
+        activeView.value = id;
+      },
+    }),
+  );
+}
+
+export async function findMentions(): Promise<Mention[]> {
+  // Loaded on first use, because the drawing engine is large.
+  const { useDrawingsStore } = await import("../features/diagrams/drawings-store");
+  const drawings = useDrawingsStore();
+  const files = await useProjectStore().listFiles();
+  return [
+    ...useTerminalsStore().tabs.map((tab) => ({
+      kind: "terminal" as const,
+      id: String(tab.id),
+      label: titleOf(tab),
+    })),
+    ...drawings.drawings.map((drawing) => ({
+      kind: "drawing" as const,
+      id: drawings.pathOf(drawing),
+      label: drawing.name,
+    })),
+    ...files.map((path) => ({ kind: "file" as const, id: path, label: baseName(path) })),
+  ];
+}
+
+/** An agent can open a file, but it cannot see a terminal. */
+export async function readMention(mention: Mention): Promise<Mention> {
+  if (mention.kind !== "terminal") return mention;
+  // A terminal that was closed meanwhile has nothing to show.
+  const text = await terminalApi.text(Number(mention.id)).catch(() => "It was closed.");
+  return { ...mention, text };
+}
