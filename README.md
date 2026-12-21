@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/assets/brand/kraken.png" alt="KrakenCode" width="140" />
+  <img src="public/icon.png" alt="KrakenCode" width="140" />
 </p>
 
 <h1 align="center">KrakenCode</h1>
