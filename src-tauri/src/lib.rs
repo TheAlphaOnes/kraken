@@ -1,0 +1,102 @@
+mod agents;
+mod downloads;
+mod dropped_files;
+mod key_repeat;
+mod project;
+mod terminal;
+mod themes;
+mod window_controls;
+
+use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    key_repeat::enable();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(project::Projects::default())
+        .manage(themes::ThemeWatcher::default())
+        .manage(terminal::Terminals::default())
+        .manage(agents::Agents::default())
+        .manage(dropped_files::DroppedFiles::default())
+        .on_window_event(dropped_files::remember)
+        .on_page_load(|webview, page| {
+            if page.event() == PageLoadEvent::Started {
+                webview.state::<agents::Agents>().close_all();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            window_controls::set_window_controls_visible,
+            project::project_list,
+            project::project_choose,
+            project::project_open,
+            project::project_remove,
+            project::project_entries,
+            project::project_files,
+            project::project_read,
+            project::project_write,
+            project::project_create,
+            project::project_rename,
+            project::project_duplicate,
+            project::project_trash,
+            project::kraken_list,
+            project::kraken_read,
+            project::kraken_write,
+            project::kraken_rename,
+            project::kraken_trash,
+            project::kraken_skills,
+            themes::themes_read,
+            themes::themes_write,
+            themes::themes_load,
+            terminal::terminal_set_theme,
+            terminal::terminal_open,
+            terminal::terminal_list,
+            terminal::terminal_close,
+            terminal::terminal_attach,
+            terminal::terminal_detach,
+            terminal::terminal_input,
+            terminal::terminal_drawn,
+            terminal::terminal_paste,
+            terminal::terminal_copy,
+            terminal::terminal_find,
+            terminal::terminal_link_at,
+            terminal::terminal_text,
+            terminal::terminal_is_busy,
+            agents::agent_state,
+            agents::agent_models,
+            dropped_files::dropped_file_read,
+            agents::agent_modes,
+            agents::agent_offer,
+            agents::agent_open,
+            agents::agent_prompt,
+            agents::agent_answer,
+            agents::agent_stop,
+            agents::agent_close
+        ])
+        .setup(|app| {
+            if let Err(error) = app.state::<project::Projects>().restore(app.handle()) {
+                eprintln!("could not open the projects from last time: {error}");
+            }
+            // The window is built here, not from the config alone, because a
+            // download handler can only be attached to a builder.
+            let config = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or("tauri.conf.json has no window")?;
+            WebviewWindowBuilder::from_config(app, &config)?
+                .on_download(downloads::handler())
+                .build()?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                app.state::<agents::Agents>().quit();
+            }
+        });
+}
