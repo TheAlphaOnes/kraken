@@ -1,0 +1,316 @@
+<script setup lang="ts">
+import { computed, shallowRef } from "vue";
+import { Magnifier } from "reicon-vue";
+import { shortcutLabel } from "../../lib/platform";
+import { useSettingsStore } from "../../lib/settings";
+import Button from "../../ui/Button.vue";
+import ChoiceGroup from "../../ui/ChoiceGroup.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import Switch from "../../ui/Switch.vue";
+import AgentSettings from "../chat/AgentSettings.vue";
+import ThemePicker from "../themes/ThemePicker.vue";
+import SettingRow from "./SettingRow.vue";
+import { SHORTCUTS } from "./shortcuts";
+import TextSize from "./TextSize.vue";
+
+const ROWS = {
+  animations: {
+    title: "Animations",
+    description: "Turn off to make the app snappy. Movement happens at once.",
+  },
+  send: {
+    title: "Send messages with",
+    description: "The other keys start a new line.",
+  },
+  editorFontSize: { title: "Text size", description: "In pixels, for every open file." },
+  wrap: { title: "Wrap long lines", description: "Shows a long line on several lines. The file stays as it is." },
+  fontSize: { title: "Text size", description: "In pixels, for every terminal." },
+  blink: { title: "Blinking cursor", description: "A program can still turn blinking off." },
+  copy: { title: "Copy on select", description: "Puts selected text on the clipboard at once." },
+} as const;
+
+const SEND_KEYS = [
+  { value: "enter", label: "Enter" },
+  { value: "modEnter", label: shortcutLabel("Enter") },
+] as const;
+
+const settings = useSettingsStore();
+const query = shallowRef("");
+const confirmingReset = shallowRef(false);
+
+const matches = (...texts: string[]) =>
+  texts.join(" ").toLowerCase().includes(query.value.trim().toLowerCase());
+
+const showsRow = (id: keyof typeof ROWS, section: string) =>
+  matches(section, ROWS[id].title, ROWS[id].description);
+
+const shown = computed(() => ({
+  theme: matches("Appearance", "Theme", "Colors"),
+  motion: matches("Motion", "Animations", "Snappy"),
+  agents: matches("Agents", "Claude", "Codex", "OpenCode"),
+  send: showsRow("send", "Chat"),
+  editorFontSize: showsRow("editorFontSize", "Editor"),
+  wrap: showsRow("wrap", "Editor"),
+  fontSize: showsRow("fontSize", "Terminal"),
+  blink: showsRow("blink", "Terminal"),
+  copy: showsRow("copy", "Terminal"),
+}));
+const shortcuts = computed(() =>
+  SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)),
+);
+const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy);
+const showsEditor = computed(() => shown.value.editorFontSize || shown.value.wrap);
+const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shortcuts.value.length === 0);
+
+function reset() {
+  settings.reset();
+  confirmingReset.value = false;
+}
+</script>
+
+<template>
+  <div class="scroll">
+    <div class="page">
+      <header class="header">
+        <h1 class="heading">Settings</h1>
+        <label class="search">
+          <Magnifier :size="14" aria-hidden="true" />
+          <input
+            v-model="query"
+            class="search-field"
+            type="text"
+            placeholder="Search"
+            aria-label="Search settings"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.esc="query = ''"
+          />
+        </label>
+      </header>
+
+      <section v-if="shown.theme" class="section">
+        <h2 class="section-title">Appearance</h2>
+        <ThemePicker />
+      </section>
+
+      <section v-if="shown.motion" class="section">
+        <h2 class="section-title">Motion</h2>
+        <div class="rows">
+          <SettingRow v-bind="ROWS.animations">
+            <Switch v-model="settings.animations" :aria-label="ROWS.animations.title" />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section v-if="shown.agents" class="section">
+        <h2 class="section-title">Agents</h2>
+        <AgentSettings class="agents" />
+      </section>
+
+      <section v-if="shown.send" class="section">
+        <h2 class="section-title">Chat</h2>
+        <div class="rows">
+          <SettingRow v-bind="ROWS.send">
+            <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section v-if="showsEditor" class="section">
+        <h2 class="section-title">Editor</h2>
+        <div class="rows">
+          <SettingRow v-if="shown.editorFontSize" v-bind="ROWS.editorFontSize">
+            <TextSize v-model="settings.editorFontSize" />
+          </SettingRow>
+          <SettingRow v-if="shown.wrap" v-bind="ROWS.wrap">
+            <Switch v-model="settings.editorWrapsLines" :aria-label="ROWS.wrap.title" />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section v-if="showsTerminal" class="section">
+        <h2 class="section-title">Terminal</h2>
+        <div class="rows">
+          <SettingRow v-if="shown.fontSize" v-bind="ROWS.fontSize">
+            <TextSize v-model="settings.terminalFontSize" />
+          </SettingRow>
+          <SettingRow v-if="shown.blink" v-bind="ROWS.blink">
+            <Switch v-model="settings.terminalCursorBlinks" :aria-label="ROWS.blink.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.copy" v-bind="ROWS.copy">
+            <Switch v-model="settings.terminalCopiesOnSelect" :aria-label="ROWS.copy.title" />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section v-if="shortcuts.length > 0" class="section">
+        <h2 class="section-title">Keyboard shortcuts</h2>
+        <div class="rows compact">
+          <SettingRow v-for="shortcut in shortcuts" :key="shortcut.action" :title="shortcut.action">
+            <kbd class="keys">{{ shortcut.keys }}</kbd>
+          </SettingRow>
+        </div>
+      </section>
+
+      <div v-if="isEmpty" class="empty">
+        <p>No setting matches “{{ query.trim() }}”.</p>
+        <Button @click="query = ''">Clear search</Button>
+      </div>
+      <footer v-else class="footer">
+        <button type="button" class="reset" @click="confirmingReset = true">Reset all settings</button>
+      </footer>
+    </div>
+
+    <ConfirmDialog
+      v-if="confirmingReset"
+      title="Reset all settings?"
+      confirm-label="Reset all"
+      @confirm="reset"
+      @cancel="confirmingReset = false"
+    >
+      Every setting on this page goes back to its first value. Your own themes stay in the list.
+    </ConfirmDialog>
+  </div>
+</template>
+
+<style scoped>
+.scroll {
+  height: 100%;
+  container: settings / inline-size;
+  overflow-y: auto;
+}
+
+.page {
+  max-width: 720px;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-6) calc(var(--bottom-bar-clearance) + var(--space-4));
+}
+
+.header {
+  align-items: center;
+  padding-bottom: var(--space-6);
+}
+
+.heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-size);
+  /* Puts the icon, not the hover background, on the line of the settings. */
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-medium);
+  color: var(--text-tertiary);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.search:is(:hover, :focus-within) {
+  background: var(--bg-hover);
+}
+
+.search-field {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.search-field::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* The name on the left and its settings on the right share one line. */
+.header,
+.section {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+
+.section {
+  padding-block: var(--space-6);
+  border-top: 1px solid var(--border-default);
+}
+
+.section-title {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+/* Rows center their text in 40px. This lines the first one up with the title. */
+.rows {
+  margin-block: -10px;
+}
+
+.compact > * {
+  min-height: 32px;
+  padding-block: 0;
+}
+
+.compact {
+  margin-block: -6px;
+}
+
+/* Its rows have their own height. This lines the first name up with the title. */
+.agents {
+  margin-block: -14px;
+}
+
+.keys {
+  color: var(--text-secondary);
+  font: inherit;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.footer {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-default);
+}
+
+.reset {
+  padding: var(--space-1) 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
+.reset:hover {
+  color: var(--text-danger);
+}
+
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding-block: 64px;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
+.empty p {
+  margin: 0;
+}
+
+@container settings (max-width: 560px) {
+  .header,
+  .section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+}
+</style>
