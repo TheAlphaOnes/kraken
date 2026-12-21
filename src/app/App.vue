@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { storeToRefs } from "pinia";
+import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
+import { useChatsStore } from "../features/chat/chats-store";
+import { useOpenFilesStore } from "../features/editor/open-files-store";
+import FileTree from "../features/project/FileTree.vue";
+import OpenProject from "../features/project/OpenProject.vue";
+import { useProjectStore } from "../features/project/project-store";
+import { hasMainModifier } from "../lib/platform";
+import WelcomeBanner from "../ui/WelcomeBanner.vue";
+import { findMentions, readMention, useChatActions } from "./chat-context";
+import ProjectList from "./ProjectList.vue";
+import AppShell from "./shell/AppShell.vue";
+import ViewStage from "./ViewStage.vue";
+import type { ViewId } from "./views";
+
+// Loaded on first use, because the drawing engine is large.
+const DiagramView = defineAsyncComponent(() => import("../features/diagrams/DiagramView.vue"));
+const TerminalView = defineAsyncComponent(() => import("../features/terminal/TerminalView.vue"));
+const SettingsView = defineAsyncComponent(() => import("../features/settings/SettingsView.vue"));
+const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vue"));
+const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
+
+const Scratchpad = defineAsyncComponent(() => import("../features/scratchpad/Scratchpad.vue"));
+const DrawingSessions = defineAsyncComponent(() => import("../features/diagrams/DrawingSessions.vue"));
+const TerminalSessions = defineAsyncComponent(() => import("../features/terminal/TerminalSessions.vue"));
+
+const activeView = shallowRef<ViewId>("agent");
+/** The views whose right sidebar carries the faint kraken watermark. */
+const ghost = computed(() => ["agent", "editor", "graph", "terminal"].includes(activeView.value));
+const chatActions = useChatActions(activeView);
+
+const shell = useTemplateRef("shell");
+const tree = useTemplateRef("tree");
+const { openPath } = storeToRefs(useProjectStore());
+const { active: chat } = storeToRefs(useChatsStore());
+const openFiles = useOpenFilesStore();
+const { activePath } = storeToRefs(openFiles);
+const { open, handleRename, handleRemoval } = openFiles;
+
+function openFile(path: string) {
+  activeView.value = "editor";
+  void open(path);
+}
+
+/** The settings belong to no project. The other views show the one that is open. */
+function showProject() {
+  if (activeView.value === "settings") activeView.value = "agent";
+}
+
+async function findFile() {
+  activeView.value = "editor";
+  shell.value?.showRight();
+  await nextTick(); // A hidden tree cannot take the focus.
+  tree.value?.focusSearch();
+}
+
+function handleShortcut(event: KeyboardEvent) {
+  if (!hasMainModifier(event) || event.shiftKey || event.altKey || event.code !== "KeyP") return;
+  event.preventDefault();
+  void findFile();
+}
+
+// Before the editor and the terminal, which have their own use for these keys.
+onMounted(() => window.addEventListener("keydown", handleShortcut, { capture: true }));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { capture: true }));
+</script>
+
+<template>
+  <AppShell ref="shell" v-model:active-view="activeView" :ghost="ghost">
+    <template #left-header>
+      <span class="brand">KrakenCode</span>
+    </template>
+
+    <template #left>
+      <ProjectList @chat="activeView = 'agent'" @project="showProject" />
+    </template>
+
+    <ViewStage :view="activeView">
+      <template v-if="activeView === 'agent'">
+        <ChatView
+          v-if="chat"
+          :key="chat.id"
+          :chat="chat"
+          :actions="chatActions"
+          :find-mentions="findMentions"
+          :read-mention="readMention"
+        >
+          <template #empty>
+            <WelcomeBanner />
+          </template>
+        </ChatView>
+        <OpenProject v-else text="An agent works in a folder of yours." />
+      </template>
+      <EditorView v-else-if="activeView === 'editor'" />
+      <DiagramView v-else-if="activeView === 'graph'" />
+      <TerminalView v-else-if="activeView === 'terminal'" :key="openPath ?? ''" />
+      <SettingsView v-else />
+    </ViewStage>
+
+    <!-- What belongs to the view in the center: notes, files or open sessions. -->
+    <template #right>
+      <!-- Stays in place, so that its open folders do too. -->
+      <FileTree
+        v-show="activeView === 'editor'"
+        ref="tree"
+        :active-path="activePath"
+        @open="openFile"
+        @renamed="handleRename"
+        @removed="handleRemoval"
+      />
+      <Scratchpad v-if="activeView === 'agent' && openPath" :key="openPath" :project="openPath" />
+      <TerminalSessions v-else-if="activeView === 'terminal'" />
+      <DrawingSessions v-else-if="activeView === 'graph'" />
+    </template>
+  </AppShell>
+</template>
+
+<style scoped>
+.brand {
+  font-size: var(--text-small);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none; /* Lets the title bar behind it drag the window. */
+}
+</style>
