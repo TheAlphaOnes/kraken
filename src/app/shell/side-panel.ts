@@ -1,0 +1,48 @@
+import { readonly, shallowRef, watch } from "vue";
+
+export type PanelSide = "left" | "right";
+
+export const PANEL_LIMITS = { min: 200, max: 420 } as const;
+const DEFAULT_WIDTH: Record<PanelSide, number> = { left: 260, right: 300 };
+
+export function clampPanelWidth(width: number): number {
+  return Math.round(Math.min(PANEL_LIMITS.max, Math.max(PANEL_LIMITS.min, width)));
+}
+
+function readSaved(key: string): { open?: unknown; width?: unknown } {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "{}") ?? {};
+  } catch {
+    // A damaged layout preference is not worth an error. Use the defaults.
+    return {};
+  }
+}
+
+/** Open state and width of one side panel, kept between launches. */
+export function useSidePanel(side: PanelSide) {
+  const key = `kraken.panel.${side}`;
+  const saved = readSaved(key);
+
+  const open = shallowRef(typeof saved.open === "boolean" ? saved.open : true);
+  const width = shallowRef(
+    Number.isFinite(saved.width) ? clampPanelWidth(saved.width as number) : DEFAULT_WIDTH[side],
+  );
+
+  watch([open, width], () => {
+    localStorage.setItem(key, JSON.stringify({ open: open.value, width: width.value }));
+  });
+
+  return {
+    open: readonly(open),
+    width: readonly(width),
+    toggle: () => {
+      open.value = !open.value;
+    },
+    resize: (next: number) => {
+      width.value = clampPanelWidth(next);
+    },
+    resetWidth: () => {
+      width.value = DEFAULT_WIDTH[side];
+    },
+  };
+}

@@ -1,0 +1,352 @@
+//! The folders the user works in.
+
+mod files;
+mod kraken;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, mpsc},
+    thread,
+    time::Duration,
+};
+
+use files::{Entry, TextFile, Written};
+use kraken::{Item, KrakenSkill, Shelf};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
+use tauri_plugin_dialog::DialogExt;
+
+const EVENT: &str = "project-changed";
+const SAVED_NAME: &str = "projects.json";
+const OLD_SAVED_NAME: &str = "project";
+/// Tools write many files at once. One report is enough for all of them.
+const QUIET_TIME: Duration = Duration::from_millis(200);
+/// Full of changes that nobody looks at.
+const NOISY: [&str; 4] = [".git", "node_modules", "target", "dist"];
+
+/// The folders that the user opened. The webview can only name one of these.
+#[derive(Default)]
+pub struct Projects(Mutex<Contents>);
+
+#[derive(Default)]
+struct Contents {
+    known: Vec<PathBuf>,
+    open: Option<Open>,
+}
+
+/// The project in front. Only its files are watched.
+struct Open {
+    root: PathBuf,
+    /// Watches as long as it lives. `None` if the system cannot watch.
+    _watcher: Option<RecommendedWatcher>,
+}
+
+/// What is kept between launches.
+#[derive(Default, Deserialize, Serialize)]
+struct Saved {
+    projects: Vec<PathBuf>,
+    open: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectInfo {
+    name: String,
+    path: String,
+    /// The folder was moved or deleted.
+    is_missing: bool,
+}
+
+#[derive(Serialize)]
+pub struct ProjectList {
+    projects: Vec<ProjectInfo>,
+    open: Option<String>,
+}
+
+impl Projects {
+    /// The folder of a project in the list.
+    pub fn root(&self, project: &str) -> Result<PathBuf, String> {
+        let state = self.lock()?;
+        let root = state.known.iter().find(|known| *known == Path::new(project));
+        root.cloned().ok_or_else(|| "This project is not in the list. Open its folder again.".to_owned())
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Contents>, String> {
+        self.0.lock().map_err(|error| error.to_string())
+    }
+
+    /// Opens what was open last time. Call it once, at the start.
+    pub fn restore(&self, app: &AppHandle) -> Result<(), String> {
+        let folder = config_folder(app)?;
+        let saved = match fs::read_to_string(folder.join(SAVED_NAME)) {
+            Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
+            // Before there was a list, the file held the path of the one project.
+            Err(_) => {
+                let only = fs::read_to_string(folder.join(OLD_SAVED_NAME)).ok().map(PathBuf::from);
+                Saved { projects: only.clone().into_iter().collect(), open: only }
+            }
+        };
+        self.lock()?.known = saved.projects;
+        if let Some(open) = saved.open.filter(|open| open.is_dir()) {
+            self.open(app, open)?;
+        }
+        Ok(())
+    }
+
+    fn open(&self, app: &AppHandle, root: PathBuf) -> Result<(), String> {
+        let watcher = watch(app.clone(), &root)
+            .inspect_err(|error| eprintln!("cannot watch the project: {error}"))
+            .ok();
+        self.lock()?.open = Some(Open { root, _watcher: watcher });
+        Ok(())
+    }
+
+    fn save(&self, app: &AppHandle) -> Result<(), String> {
+        let state = self.lock()?;
+        let open = state.open.as_ref().map(|open| open.root.clone());
+        let saved = Saved { projects: state.known.clone(), open };
+        let text = serde_json::to_string_pretty(&saved).map_err(|error| error.to_string())?;
+        fs::write(config_folder(app)?.join(SAVED_NAME), text)
+            .map_err(|error| format!("Could not remember the projects: {error}"))
+    }
+}
+
+fn info(root: &Path) -> ProjectInfo {
+    let path = root.to_string_lossy().into_owned();
+    let name = root.file_name().map_or(path.clone(), |name| name.to_string_lossy().into_owned());
+    ProjectInfo { name, path, is_missing: !root.is_dir() }
+}
+
+fn watch(app: AppHandle, root: &Path) -> notify::Result<RecommendedWatcher> {
+    let (changes, inbox) = mpsc::channel();
+    let base = root.to_owned();
+    let project = root.to_string_lossy().into_owned();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let Ok(event) = event else { return };
+        let matters = event.paths.iter().any(|path| {
+            files::relative(&base, path).is_some_and(|path| {
+                !kraken::PRIVATE.iter().any(|private| path.starts_with(private))
+                    && !path.split('/').any(|part| NOISY.contains(&part))
+            })
+        });
+        if matters && !event.kind.is_access() {
+            let _ = changes.send(());
+        }
+    })?;
+    watcher.watch(root, RecursiveMode::Recursive)?;
+    // Ends with the watcher, which holds the sender.
+    thread::spawn(move || {
+        while inbox.recv().is_ok() {
+            while inbox.recv_timeout(QUIET_TIME).is_ok() {}
+            if let Err(error) = app.emit(EVENT, &project) {
+                eprintln!("could not report a project change: {error}");
+            }
+        }
+    });
+    Ok(watcher)
+}
+
+fn config_folder(app: &AppHandle) -> Result<PathBuf, String> {
+    let folder = app.path().app_config_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    Ok(folder)
+}
+
+/// Runs file work away from the async threads.
+async fn with_root<T: Send + 'static>(
+    projects: State<'_, Projects>,
+    project: String,
+    work: impl FnOnce(&Path) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let root = projects.root(&project)?;
+    spawn_blocking(move || work(&root)).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_list(projects: State<'_, Projects>) -> Result<ProjectList, String> {
+    let state = projects.lock()?;
+    let open = state.open.as_ref().map(|open| open.root.to_string_lossy().into_owned());
+    Ok(ProjectList { projects: state.known.iter().map(|root| info(root)).collect(), open })
+}
+
+/// Asks for a folder and adds it to the list. Only a folder chosen here can be
+/// read, so the webview cannot pick one by itself. Nothing after a cancel.
+#[tauri::command]
+pub async fn project_choose(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+) -> Result<Option<ProjectInfo>, String> {
+    let dialog = app.dialog().file().set_title("Open a project folder");
+    let choice = spawn_blocking(move || dialog.blocking_pick_folder())
+        .await
+        .map_err(|error| error.to_string())?;
+    let Some(choice) = choice else { return Ok(None) };
+    let folder = choice.into_path().map_err(|error| error.to_string())?;
+    let root = folder.canonicalize().map_err(|error| format!("Could not open this folder: {error}"))?;
+    {
+        let mut state = projects.lock()?;
+        if !state.known.contains(&root) {
+            state.known.push(root.clone());
+        }
+    }
+    projects.save(&app)?;
+    Ok(Some(info(&root)))
+}
+
+/// Puts a project in front.
+#[tauri::command]
+pub async fn project_open(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+) -> Result<(), String> {
+    let root = projects.root(&project)?;
+    if !root.is_dir() {
+        return Err(format!("The folder “{project}” is not there any more."));
+    }
+    projects.open(&app, root)?;
+    projects.save(&app)
+}
+
+/// Takes a project out of the list. Its files stay.
+#[tauri::command]
+pub async fn project_remove(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+) -> Result<(), String> {
+    let root = projects.root(&project)?;
+    {
+        let mut state = projects.lock()?;
+        state.known.retain(|known| *known != root);
+        if state.open.as_ref().is_some_and(|open| open.root == root) {
+            state.open = None;
+        }
+    }
+    projects.save(&app)
+}
+
+#[tauri::command]
+pub async fn project_entries(
+    projects: State<'_, Projects>,
+    project: String,
+    folder: String,
+) -> Result<Vec<Entry>, String> {
+    with_root(projects, project, move |root| files::entries(root, &folder)).await
+}
+
+#[tauri::command]
+pub async fn project_files(projects: State<'_, Projects>, project: String) -> Result<Vec<String>, String> {
+    with_root(projects, project, |root| Ok(files::all(root))).await
+}
+
+#[tauri::command]
+pub async fn project_read(projects: State<'_, Projects>, project: String, path: String) -> Result<TextFile, String> {
+    with_root(projects, project, move |root| files::read(root, &path)).await
+}
+
+#[tauri::command]
+pub async fn project_write(
+    projects: State<'_, Projects>,
+    project: String,
+    path: String,
+    text: String,
+    version: Option<String>,
+) -> Result<Written, String> {
+    with_root(projects, project, move |root| files::write(root, &path, &text, version.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn project_create(
+    projects: State<'_, Projects>,
+    project: String,
+    path: String,
+    is_folder: bool,
+) -> Result<(), String> {
+    with_root(projects, project, move |root| files::create(root, &path, is_folder)).await
+}
+
+#[tauri::command]
+pub async fn project_rename(
+    projects: State<'_, Projects>,
+    project: String,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    with_root(projects, project, move |root| files::rename(root, &from, &to)).await
+}
+
+#[tauri::command]
+pub async fn project_duplicate(projects: State<'_, Projects>, project: String, path: String) -> Result<String, String> {
+    with_root(projects, project, move |root| files::duplicate(root, &path)).await
+}
+
+#[tauri::command]
+pub async fn project_trash(projects: State<'_, Projects>, project: String, path: String) -> Result<(), String> {
+    with_root(projects, project, move |root| files::move_to_trash(root, &path)).await
+}
+
+#[tauri::command]
+pub async fn kraken_list(
+    projects: State<'_, Projects>,
+    project: String,
+    shelf: Shelf,
+) -> Result<Vec<Item>, String> {
+    with_root(projects, project, move |root| kraken::list(root, shelf)).await
+}
+
+#[tauri::command]
+pub async fn kraken_read(
+    projects: State<'_, Projects>,
+    project: String,
+    shelf: Shelf,
+    name: String,
+) -> Result<TextFile, String> {
+    with_root(projects, project, move |root| kraken::read(root, shelf, &name)).await
+}
+
+#[tauri::command]
+pub async fn kraken_write(
+    projects: State<'_, Projects>,
+    project: String,
+    shelf: Shelf,
+    name: String,
+    text: String,
+    version: Option<String>,
+) -> Result<Written, String> {
+    with_root(projects, project, move |root| {
+        kraken::write(root, shelf, &name, &text, version.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn kraken_rename(
+    projects: State<'_, Projects>,
+    project: String,
+    shelf: Shelf,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    with_root(projects, project, move |root| kraken::rename(root, shelf, &from, &to)).await
+}
+
+#[tauri::command]
+pub async fn kraken_trash(
+    projects: State<'_, Projects>,
+    project: String,
+    shelf: Shelf,
+    name: String,
+) -> Result<(), String> {
+    with_root(projects, project, move |root| kraken::move_to_trash(root, shelf, &name)).await
+}
+
+#[tauri::command]
+pub async fn kraken_skills(
+    projects: State<'_, Projects>,
+    project: String,
+) -> Result<Vec<KrakenSkill>, String> {
+    with_root(projects, project, kraken::skills).await
+}

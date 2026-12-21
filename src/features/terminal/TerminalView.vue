@@ -1,0 +1,202 @@
+<script setup lang="ts">
+import { storeToRefs } from "pinia";
+import { computed, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import { isMac } from "../../lib/platform";
+import Button from "../../ui/Button.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import WelcomeBanner from "../../ui/WelcomeBanner.vue";
+import type { GridSize } from "./api";
+import TerminalFind from "./TerminalFind.vue";
+import TerminalPane from "./TerminalPane.vue";
+import { useTerminalsStore } from "./terminals-store";
+
+const terminals = useTerminalsStore();
+const { tabs, activeId, error, gridSize, pendingClose } = storeToRefs(terminals);
+const { load, open, activate, close, requestClose } = terminals;
+
+const pane = useTemplateRef<InstanceType<typeof TerminalPane>>("pane");
+const find = useTemplateRef<InstanceType<typeof TerminalFind>>("find");
+
+const problem = shallowRef<string | null>(null);
+const ready = shallowRef(false);
+const finding = shallowRef(false);
+let started = false;
+const pendingPaste = shallowRef<string | null>(null);
+
+const message = computed(() => problem.value ?? error.value);
+const activeTab = computed(() => tabs.value.find(({ id }) => id === activeId.value));
+const pastedLines = computed(() => pendingPaste.value?.trimEnd().split(/\r\n|\r|\n/).length ?? 0);
+
+async function openTerminal() {
+  problem.value = null;
+  await open();
+  pane.value?.focus();
+}
+
+// The first terminal opens by itself, once the grid size is known.
+async function start(measured: GridSize) {
+  gridSize.value = measured;
+  if (started) return;
+  started = true;
+  try {
+    await load();
+    if (tabs.value.length === 0) await open();
+  } catch (reason) {
+    problem.value = String(reason);
+  }
+  ready.value = true;
+}
+
+function confirmPaste() {
+  const text = pendingPaste.value;
+  pendingPaste.value = null;
+  if (text !== null) void pane.value?.paste(text, true);
+}
+
+function showFind() {
+  if (activeId.value === null) return;
+  if (finding.value) find.value?.focus();
+  finding.value = true;
+}
+
+function hideFind() {
+  finding.value = false;
+  pane.value?.focus();
+}
+
+function selectAt(index: number) {
+  const tab = tabs.value[index];
+  if (tab) activate(tab.id);
+}
+
+function handleShortcut(event: KeyboardEvent) {
+  // Elsewhere Ctrl belongs to the programs in the terminal, so Shift is added.
+  const modifier = isMac ? event.metaKey && !event.altKey : event.ctrlKey && event.shiftKey;
+  if (!modifier) return;
+  const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
+  if (event.code === "KeyT") void openTerminal();
+  else if (event.code === "KeyW" && activeId.value !== null) void requestClose(activeId.value);
+  else if (event.code === "KeyF") showFind();
+  else if (digit) selectAt(Number(digit) - 1);
+  else return;
+  event.preventDefault();
+}
+
+onMounted(() => pane.value?.focus());
+// Ready to type after a choice in the sidebar, and after any answer to a question.
+watch([activeId, pendingClose, pendingPaste], () => pane.value?.focus(), { flush: "post" });
+</script>
+
+<template>
+  <section class="terminal" aria-label="Terminal" @keydown="handleShortcut">
+    <p v-if="message" class="notice" role="alert">{{ message }}</p>
+    <p v-else-if="activeTab?.failed" class="notice" role="alert">
+      The shell stopped right after it started. Check your shell profile, then open a new terminal.
+    </p>
+
+    <div class="body">
+      <TerminalPane
+        ref="pane"
+        :class="{ unused: activeId === null }"
+        :terminal-id="activeId"
+        @measured="start"
+        @confirm-paste="pendingPaste = $event"
+        @error="problem = $event"
+      />
+      <div v-if="ready && activeId === null" class="empty">
+        <WelcomeBanner />
+        <p>No terminal is open.</p>
+        <Button variant="primary" @click="openTerminal">New terminal</Button>
+      </div>
+      <TerminalFind
+        v-if="finding && activeId !== null"
+        ref="find"
+        class="find"
+        :terminal-id="activeId"
+        @close="hideFind"
+        @error="problem = $event"
+      />
+    </div>
+
+    <ConfirmDialog
+      v-if="pendingPaste !== null"
+      :title="pastedLines > 1 ? `Paste ${pastedLines} lines?` : 'Paste and run this command?'"
+      confirm-label="Paste"
+      @confirm="confirmPaste"
+      @cancel="pendingPaste = null"
+    >
+      The shell runs each line as soon as it is pasted.
+      <pre class="preview">{{ pendingPaste }}</pre>
+    </ConfirmDialog>
+    <ConfirmDialog
+      v-if="pendingClose !== null"
+      title="Close this terminal?"
+      confirm-label="Close terminal"
+      @confirm="close(pendingClose)"
+      @cancel="pendingClose = null"
+    >
+      A program is still running in it. Closing the terminal stops the program.
+    </ConfirmDialog>
+  </section>
+</template>
+
+<style scoped>
+/* Ends above the bottom bar, because the last line is where people type. */
+.terminal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-block: var(--space-1) var(--bottom-bar-clearance);
+}
+
+.notice {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-2);
+  color: var(--text-danger);
+  font-size: var(--text-small);
+}
+
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding-inline: var(--space-4);
+}
+
+.unused {
+  visibility: hidden;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  color: var(--text-secondary);
+}
+
+.empty p {
+  margin: 0;
+}
+
+.find {
+  position: absolute;
+  top: 0;
+  right: var(--space-4);
+}
+
+.preview {
+  max-height: 160px;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--bg-root);
+  color: var(--text-primary);
+  font: 12px/1.5 var(--font-mono);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+</style>

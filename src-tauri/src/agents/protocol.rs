@@ -1,0 +1,215 @@
+//! What every agent has in common. Keep in step with `src/features/chat/agents/api.ts`.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One step of a reply, in the order it happens. Each prompt ends with exactly
+/// one of `Done`, `Failed` or `Exited`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Event {
+    Text { text: String },
+    Thinking { text: String },
+    /// Sent again when more is known about the same tool.
+    ToolStart { id: String, kind: ToolKind, target: String },
+    ToolEnd {
+        id: String,
+        failed: bool,
+        #[serde(flatten)]
+        output: Option<Preview>,
+    },
+    SubagentStart { id: String, agent: String, task: String },
+    SubagentEnd { id: String, failed: bool },
+    /// What a subagent does: its text, its thinking and its tools.
+    SubagentWork { id: String, work: Box<Event> },
+    Approval(Approval),
+    /// The agent no longer needs the answer.
+    ApprovalEnd { id: String },
+    Done,
+    Failed { message: String },
+    /// The program is gone. Nothing more can be sent to it.
+    Exited { message: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolKind {
+    Read,
+    Edit,
+    Search,
+    Run,
+}
+
+/// Text to look at, such as the changes of an edit.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Preview {
+    pub output: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+}
+
+/// The agent waits until the user allows or denies this.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Approval {
+    pub id: String,
+    pub kind: ToolKind,
+    pub target: String,
+    #[serde(flatten)]
+    pub preview: Option<Preview>,
+    /// What "always" means for this agent. Missing when it cannot be chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub always: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Choice {
+    Once,
+    Always,
+    Deny,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Prompt {
+    pub text: String,
+    pub images: Vec<Image>,
+    /// The names of the skills to use. The text also holds them, as `$name`.
+    pub skills: Vec<String>,
+    /// A command of the agent itself, without the slash. The text is what follows it.
+    pub command: Option<String>,
+    /// `None` is the agent's own default.
+    pub model: Option<String>,
+    /// How much the model thinks. `None` is its own default.
+    pub effort: Option<String>,
+    /// The id of a `Mode`. `None` is the default one.
+    pub mode: Option<String>,
+}
+
+impl Prompt {
+    /// For agents that start a command or a skill with a slash in front of the message.
+    pub fn written(&self) -> String {
+        if let Some(command) = &self.command {
+            return format!("/{command} {}", self.text).trim_end().to_owned();
+        }
+        match self.skills.split_first() {
+            None => self.text.clone(),
+            Some((first, [])) => format!("/{first} {}", self.text),
+            Some((first, others)) => {
+                format!("/{first} {}\n\nAlso use these skills: {}.", self.text, others.join(", "))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Image {
+    pub media_type: String,
+    /// Base64.
+    pub data: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Model {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The model that answers when the user chose none.
+    pub is_default: bool,
+    /// The efforts to choose from, from low to high. Empty when there is no choice.
+    pub efforts: Vec<String>,
+    /// Missing when the agent does not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Skill {
+    /// What the agent calls it.
+    pub id: String,
+    pub description: String,
+}
+
+/// A command that the agent itself knows, such as `/compact`.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Command {
+    /// Without the slash.
+    pub id: String,
+    pub description: String,
+}
+
+/// What the user can start by name.
+#[derive(Debug, Default, Serialize)]
+pub struct Offer {
+    pub skills: Vec<Skill>,
+    pub commands: Vec<Command>,
+}
+
+/// How much the agent may do without asking.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mode {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+    /// Nothing is asked and nothing is protected.
+    pub is_risky: bool,
+}
+
+impl Mode {
+    /// The first one of an agent is its default.
+    pub fn list(modes: &[(&str, &str, &str)], risky: &str) -> Vec<Self> {
+        let modes = modes.iter().enumerate();
+        modes
+            .map(|(index, (id, name, description))| Self {
+                id: (*id).to_owned(),
+                name: (*name).to_owned(),
+                description: (*description).to_owned(),
+                is_default: index == 0,
+                is_risky: *id == risky,
+            })
+            .collect()
+    }
+}
+
+/// What a protocol wants to happen: messages for the agent, events for the chat.
+#[derive(Debug, Default)]
+pub struct Output {
+    pub messages: Vec<Value>,
+    pub events: Vec<Event>,
+}
+
+impl Output {
+    pub fn send(&mut self, message: Value) {
+        self.messages.push(message);
+    }
+
+    pub fn emit(&mut self, event: Event) {
+        self.events.push(event);
+    }
+}
+
+/// The language an agent speaks. It starts no process and does no I/O, so each
+/// one can be tested with plain messages. One prompt runs at a time.
+pub trait Protocol: Send {
+    fn start(&mut self, out: &mut Output);
+    fn prompt(&mut self, prompt: Prompt, out: &mut Output);
+    fn receive(&mut self, message: &Value, out: &mut Output);
+    /// Does nothing when the question is no longer open.
+    fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output);
+    /// Ends the running prompt, which then reports `Done`.
+    fn stop(&mut self, out: &mut Output);
+}
+
+/// The string at a JSON pointer, or an empty one.
+pub fn text<'a>(value: &'a Value, pointer: &str) -> &'a str {
+    value.pointer(pointer).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The list at a JSON pointer, or an empty one.
+pub fn list<'a>(value: &'a Value, pointer: &str) -> &'a [Value] {
+    value.pointer(pointer).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}

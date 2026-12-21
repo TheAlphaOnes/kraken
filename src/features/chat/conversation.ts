@@ -1,0 +1,326 @@
+/** What a chat holds. Free of Vue and of any agent, so both can change. */
+
+export interface Mention {
+  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path. */
+  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill";
+  id: string;
+  label: string;
+  /** What a terminal showed when the message was sent. */
+  text?: string;
+}
+
+export interface Attachment {
+  id: string;
+  name: string;
+  /** Where the file is. Missing for pasted content. */
+  path?: string;
+  /** The content, when it was picked or pasted. */
+  file?: File;
+  /** Shown as a thumbnail when the file is an image. */
+  previewUrl?: string;
+}
+
+export interface UserMessage {
+  id: string;
+  role: "user";
+  /** Text and mentions, in the order they were typed. */
+  content: (string | Mention)[];
+  /** The instruction chosen with a slash, such as "review". */
+  command?: string;
+  attachments: Attachment[];
+}
+
+/** When work began and ended, in milliseconds. */
+interface Timed {
+  startedAt: number;
+  endedAt?: number;
+}
+
+export interface ThinkingPart extends Timed {
+  type: "thinking";
+  text: string;
+}
+
+export type Step = ThinkingPart | ToolPart;
+export type Part = { type: "text"; text: string } | Step | SubagentsPart;
+
+export interface Subagent extends Timed {
+  id: string;
+  /** Who does it, such as "Claude". */
+  agent: string;
+  task: string;
+  status: "running" | "done" | "failed";
+  /** What it did. Missing in chats from before it was kept. */
+  parts?: Part[];
+}
+
+/** Agents that work at the same time. */
+export interface SubagentsPart {
+  type: "subagents";
+  agents: Subagent[];
+}
+
+export interface ToolPart extends Timed {
+  type: "tool";
+  id: string;
+  kind: "read" | "edit" | "search" | "run";
+  /** The file, the search or the command. */
+  target: string;
+  status: "running" | "done" | "failed";
+  output?: string;
+  /** The language of `output`, for highlighting. */
+  language?: string;
+}
+
+export type Choice = "once" | "always" | "deny";
+
+/** Something the agent may only do when the user agrees. It waits until then. */
+export interface Approval {
+  id: string;
+  kind: ToolPart["kind"];
+  target: string;
+  /** What it would do, such as the changes of an edit. */
+  output?: string;
+  language?: string;
+  /** What "always" means for this agent. Missing when it cannot be chosen. */
+  always?: string;
+  answer: (choice: Choice) => void;
+}
+
+export interface AgentMessage {
+  id: string;
+  role: "agent";
+  /** Who answers, such as "Claude". */
+  agent: string;
+  parts: Part[];
+  /** The questions that are still open. */
+  approvals: Approval[];
+  status: "working" | "done" | "stopped" | "failed";
+  error?: string;
+}
+
+export type Message = UserMessage | AgentMessage;
+
+/** One step of an agent's reply, in the order it happens. */
+export type AgentEvent =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  /** Comes again when more is known about the same tool. */
+  | { type: "toolStart"; id: string; kind: ToolPart["kind"]; target: string }
+  | {
+      type: "toolEnd";
+      id: string;
+      failed?: boolean;
+      output?: string;
+      language?: string;
+    }
+  | { type: "subagentStart"; id: string; agent: string; task: string }
+  | { type: "subagentEnd"; id: string; failed?: boolean }
+  /** Text, thinking or a tool of a subagent. */
+  | { type: "subagentWork"; id: string; work: AgentEvent }
+  | ({ type: "approval" } & Approval)
+  /** The agent no longer needs the answer. */
+  | { type: "approvalEnd"; id: string };
+
+/** Adds one event to a reply, in place. */
+export function applyEvent(message: AgentMessage, event: AgentEvent, now: number): void {
+  if (applyWork(message.parts, event, now)) return;
+  const last = message.parts[message.parts.length - 1];
+  switch (event.type) {
+    case "subagentStart": {
+      const { id, agent, task } = event;
+      // A subagent that runs again after its last turn keeps its row.
+      const known = subagentsOf(message).find((subagent) => subagent.id === id);
+      if (known) {
+        known.status = "running";
+        known.endedAt = undefined;
+        known.task = task;
+        return;
+      }
+      const started: Subagent = { id, agent, task, status: "running", startedAt: now, parts: [] };
+      if (last?.type === "subagents") last.agents.push(started);
+      else message.parts.push({ type: "subagents", agents: [started] });
+      return;
+    }
+    case "subagentWork": {
+      const subagent = subagentsOf(message).find(({ id }) => id === event.id);
+      if (subagent) applyWork((subagent.parts ??= []), event.work, now);
+      return;
+    }
+    case "subagentEnd": {
+      const subagent = subagentsOf(message).find(({ id }) => id === event.id);
+      if (!subagent) return;
+      subagent.status = event.failed ? "failed" : "done";
+      subagent.endedAt = now;
+      closeParts(subagent.parts ?? [], now);
+      return;
+    }
+    case "approval": {
+      const { type: _, ...approval } = event;
+      message.approvals.push(approval);
+      return;
+    }
+    case "approvalEnd":
+      closeApproval(message, event.id);
+  }
+}
+
+/** Adds what a reply or a subagent did. False for any other event. */
+function applyWork(parts: Part[], event: AgentEvent, now: number): boolean {
+  const last = parts[parts.length - 1];
+  if (last?.type === "thinking" && event.type !== "thinking") last.endedAt ??= now;
+  switch (event.type) {
+    case "text":
+      if (last?.type === "text") last.text += event.text;
+      else parts.push({ type: "text", text: event.text });
+      return true;
+    case "thinking":
+      if (last?.type === "thinking") last.text += event.text;
+      else
+        parts.push({
+          type: "thinking",
+          text: event.text,
+          startedAt: now,
+        });
+      return true;
+    case "toolStart": {
+      const known = parts.find((part) => part.type === "tool" && part.id === event.id);
+      if (known?.type === "tool") {
+        known.kind = event.kind;
+        known.target = event.target;
+        return true;
+      }
+      parts.push({
+        type: "tool",
+        id: event.id,
+        kind: event.kind,
+        target: event.target,
+        status: "running",
+        startedAt: now,
+      });
+      return true;
+    }
+    case "toolEnd": {
+      const tool = parts.find((part) => part.type === "tool" && part.id === event.id);
+      if (tool?.type !== "tool") return true;
+      tool.status = event.failed ? "failed" : "done";
+      tool.endedAt = now;
+      tool.output = event.output;
+      tool.language = event.language;
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+export function closeApproval(message: AgentMessage, id: string): void {
+  message.approvals = message.approvals.filter((approval) => approval.id !== id);
+}
+
+/** Every subagent of a chat, the first one first. */
+export function chatSubagents(messages: readonly Message[]): Subagent[] {
+  return messages.flatMap((message) => (message.role === "agent" ? subagentsOf(message) : []));
+}
+
+function subagentsOf(message: AgentMessage): Subagent[] {
+  return message.parts.flatMap((part) => (part.type === "subagents" ? part.agents : []));
+}
+
+/** Ends what is still open when a reply is over, for any reason. */
+export function closeReply(message: AgentMessage, now: number): void {
+  message.approvals = [];
+  closeParts(message.parts, now);
+  for (const subagent of subagentsOf(message)) {
+    if (subagent.status === "running") subagent.status = "failed";
+    subagent.endedAt ??= now;
+    closeParts(subagent.parts ?? [], now);
+  }
+}
+
+function closeParts(parts: Part[], now: number): void {
+  for (const part of parts) {
+    if (part.type === "thinking") part.endedAt ??= now;
+    if (part.type !== "tool") continue;
+    if (part.status === "running") part.status = "failed";
+    part.endedAt ??= now;
+  }
+}
+
+/** A piece of a reply as it is shown. Steps in a row are one piece. */
+export type Block = Exclude<Part, Step> | { type: "work"; steps: Step[] };
+
+export function toBlocks(parts: readonly Part[]): Block[] {
+  const blocks: Block[] = [];
+  for (const part of parts) {
+    const last = blocks[blocks.length - 1];
+    if (part.type === "text" || part.type === "subagents") blocks.push(part);
+    else if (last?.type === "work") last.steps.push(part);
+    else blocks.push({ type: "work", steps: [part] });
+  }
+  return blocks;
+}
+
+/** Whole seconds from the first start to the last end, or until now. */
+export function secondsOf(work: readonly Timed[], now: number): number {
+  const start = Math.min(...work.map(({ startedAt }) => startedAt));
+  const end = Math.max(...work.map(({ endedAt }) => endedAt ?? now));
+  return Math.max(1, Math.round((end - start) / 1000));
+}
+
+export function formatDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}
+
+/** What the agent does right now, for one line. */
+export function currentWork(message: AgentMessage): {
+  label: string;
+  detail: string;
+} {
+  if (message.approvals.length > 0) return { label: "Waiting for your answer", detail: "" };
+  const running = subagentsOf(message).filter(({ status }) => status === "running");
+  if (running.length > 0) {
+    const count = `${running.length} subagent${running.length === 1 ? "" : "s"}`;
+    return {
+      label: `Waiting on ${count}`,
+      detail: running.map(({ task }) => task).join(", "),
+    };
+  }
+  const last = message.parts[message.parts.length - 1];
+  if (last?.type === "tool" && last.status === "running") {
+    return { label: TOOL_LABELS[last.kind].running, detail: last.target };
+  }
+  if (last?.type === "thinking") return { label: "Thinking", detail: "" };
+  return { label: last?.type === "text" ? "Writing" : "Working", detail: "" };
+}
+
+export const TOOL_LABELS: Record<ToolPart["kind"], { running: string; done: string }> = {
+  read: { running: "Reading", done: "Read" },
+  edit: { running: "Editing", done: "Edited" },
+  search: { running: "Searching for", done: "Searched for" },
+  run: { running: "Running", done: "Ran" },
+};
+
+/** Names a chat after its first message. */
+export function chatTitle(messages: readonly Message[]): string {
+  const first = messages.find((message) => message.role === "user");
+  if (!first) return "";
+  const line = messageText(first).trim().split("\n")[0];
+  return line || first.attachments[0]?.name || "New chat";
+}
+
+/** As the user typed it. */
+export function mentionText({ kind, label }: Mention): string {
+  return `${kind === "skill" || kind === "projectSkill" ? "$" : "@"}${label}`;
+}
+
+function messageText(message: UserMessage): string {
+  const text = message.content.map((piece) => (typeof piece === "string" ? piece : mentionText(piece))).join("");
+  return message.command ? `/${message.command} ${text}`.trim() : text;
+}
+
+/** The text of a reply, for the clipboard. */
+export function replyText(message: AgentMessage): string {
+  return message.parts.flatMap((part) => (part.type === "text" ? [part.text.trim()] : [])).join("\n\n");
+}

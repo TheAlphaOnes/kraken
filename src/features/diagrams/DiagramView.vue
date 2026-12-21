@@ -1,0 +1,189 @@
+<script setup lang="ts">
+import { storeToRefs } from "pinia";
+import { onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
+import { OpenDraw } from "@opendrawjs/nuxt/vue";
+import OpenProject from "../project/OpenProject.vue";
+import { useProjectStore } from "../project/project-store";
+import { drawingText, parseDrawing, type DrawingFile } from "./drawing-file";
+import { useDrawingsStore } from "./drawings-store";
+
+const SAVE_DELAY = 500;
+
+/** The backgrounds that nobody chose: OpenDraw's own, and those of our themes. */
+const STOCK_BACKGROUNDS = new Set(["#121212", "#1c1c2a", "#0c0c0e", "#ffffff", "#fff"]);
+
+type OpenDrawEditor = InstanceType<typeof OpenDraw>["editor"];
+
+const view = useTemplateRef<HTMLElement>("view");
+const drawings = useDrawingsStore();
+const { active, error } = storeToRefs(drawings);
+const { openPath } = storeToRefs(useProjectStore());
+
+/** What the canvas shows. */
+const shown = shallowRef<{ key: string; id: string; reloads: number; file: DrawingFile | null } | null>(null);
+const problem = shallowRef<string | null>(null);
+
+/** Saves what was just drawn. Null when there is nothing new. */
+let saveNow: (() => void) | null = null;
+let timer: number | undefined;
+
+function flush() {
+  window.clearTimeout(timer);
+  saveNow?.();
+  saveNow = null;
+}
+
+// Another drawing is open, or an agent changed this one.
+watch(
+  () => (active.value ? `${active.value.id} ${active.value.reloads}` : null),
+  async (key) => {
+    flush();
+    problem.value = null;
+    shown.value = null;
+    if (!key || !active.value) return;
+    const { id, reloads } = active.value;
+    try {
+      const text = await drawings.read(id);
+      const file = text === null ? null : parseDrawing(text);
+      if (active.value && key === `${active.value.id} ${active.value.reloads}`) shown.value = { key, id, reloads, file };
+    } catch (reason) {
+      problem.value = `Could not open this drawing: ${String(reason)}`;
+    }
+  },
+  { immediate: true },
+);
+
+function prepare(editor: OpenDrawEditor) {
+  if (!shown.value) return;
+  const { id, reloads, file } = shown.value;
+  if (file) editor.loadFile(file);
+  matchAppBackground(editor);
+  const textOf = () => drawingText(editor.elements, editor.appState.viewBackgroundColor);
+  let saved = textOf();
+  // The subscription ends with the editor. It also reports zooming and selecting.
+  editor.subscribe(() => {
+    saveNow = () => {
+      const text = textOf();
+      if (text === saved) return;
+      saved = text;
+      void drawings.save(id, text, reloads);
+    };
+    window.clearTimeout(timer);
+    timer = window.setTimeout(flush, SAVE_DELAY);
+  });
+  addPinchZoom(editor);
+  // OpenDraw hears its shortcuts only while focus is inside it.
+  view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
+}
+
+window.addEventListener("pagehide", flush);
+onBeforeUnmount(() => {
+  flush();
+  window.removeEventListener("pagehide", flush);
+});
+
+/** WebKit only. Other engines report a pinch as Ctrl + wheel, which OpenDraw handles. */
+interface GestureEvent extends UIEvent {
+  scale: number;
+  clientX: number;
+  clientY: number;
+}
+
+// The listeners leave with the canvas they are on.
+function addPinchZoom(editor: OpenDrawEditor) {
+  const canvas = view.value?.querySelector<HTMLElement>(".opendraw-canvas");
+  if (!canvas) return;
+  let startZoom = 1;
+
+  canvas.addEventListener("gesturestart", (event) => {
+    event.preventDefault();
+    startZoom = editor.viewport.zoom;
+  });
+  canvas.addEventListener("gesturechange", (event) => {
+    event.preventDefault();
+    const { scale, clientX, clientY } = event as GestureEvent;
+    const { left, top } = canvas.getBoundingClientRect();
+    editor.zoomAt({ x: clientX - left, y: clientY - top }, startZoom * scale);
+  });
+}
+
+// A drawing with its own background keeps it. Only a stock one is replaced.
+function matchAppBackground(editor: OpenDrawEditor) {
+  if (!view.value || !STOCK_BACKGROUNDS.has(editor.appState.viewBackgroundColor)) return;
+  const background = getComputedStyle(view.value).getPropertyValue("--bg-panel").trim();
+  // An empty value would paint the canvas white.
+  if (!background) return;
+  STOCK_BACKGROUNDS.add(background);
+  editor.doc.setAppState({ viewBackgroundColor: background });
+}
+</script>
+
+<template>
+  <div ref="view" class="diagram-view">
+    <OpenProject v-if="!openPath" text="Drawings are kept in a project." />
+    <template v-else>
+      <p v-if="problem ?? error" class="problem" role="alert">{{ problem ?? error }}</p>
+      <!-- A new key per drawing also gives each one its own undo history. -->
+      <OpenDraw v-if="shown" :key="shown.key" theme="dark" :persist="false" @ready="prepare" />
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.diagram-view {
+  position: relative;
+  height: 100%;
+}
+
+.problem {
+  position: absolute;
+  inset: auto 0 calc(var(--bottom-bar-clearance) + var(--space-2));
+  z-index: 1;
+  width: fit-content;
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-panel);
+  color: var(--text-danger);
+  font-size: var(--text-small);
+}
+
+/* Maps OpenDraw's theme variables to the Kraken tokens. */
+.diagram-view :deep([data-theme="dark"]) {
+  --od-surface: var(--bg-root);
+  --od-surface-low: var(--bg-panel);
+  --od-ink: var(--text-primary);
+  --od-ink-soft: var(--text-secondary);
+  --od-keybinding: var(--text-secondary);
+  --od-divider: var(--border-default);
+  --od-accent: var(--text-secondary);
+  --od-accent-soft: var(--bg-selected);
+  --od-on-accent-soft: var(--text-primary);
+  --od-brand-active: var(--text-primary);
+  --od-hover: var(--bg-hover);
+  --od-shadow: var(--shadow-panel);
+  --od-radius: var(--radius-medium);
+}
+
+/* The corner controls share the row of the bottom bar, and move above it when
+   the center is too narrow for both. */
+.diagram-view :deep(:is(.footer-left, .footer-right)) {
+  bottom: var(--space-3);
+}
+
+@container center (max-width: 1320px) {
+  .diagram-view :deep(:is(.footer-left, .footer-right)) {
+    bottom: var(--bottom-bar-clearance);
+  }
+
+  .diagram-view :deep(.ui-panel--properties) {
+    max-height: calc(100% - var(--od-gutter) * 4 - var(--od-bar) * 2 - var(--bottom-bar-clearance));
+  }
+}
+
+/* "Saved in your browser" is wrong for a desktop app. */
+.diagram-view :deep(.welcome__heading) {
+  display: none;
+}
+</style>

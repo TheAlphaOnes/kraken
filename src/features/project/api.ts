@@ -1,0 +1,57 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+
+/** Mirrors `src-tauri/src/project`. A project is named by the full path of its folder. */
+
+export interface ProjectInfo {
+  name: string;
+  path: string;
+  /** The folder was moved or deleted. */
+  isMissing: boolean;
+}
+
+export interface Entry {
+  name: string;
+  path: string;
+  isFolder: boolean;
+}
+
+export interface TextFile {
+  text: string;
+  /** Changes when the file does. */
+  version: string;
+}
+
+export type Written = { type: "saved"; version: string } | { type: "changed" };
+
+export const projectApi = {
+  list: () => invoke<{ projects: ProjectInfo[]; open: string | null }>("project_list"),
+  /** Asks for a folder and adds it to the list. Null after a cancel. */
+  choose: () => invoke<ProjectInfo | null>("project_choose"),
+  open: (project: string) => invoke<void>("project_open", { project }),
+  /** Takes it out of the list. The files stay. */
+  remove: (project: string) => invoke<void>("project_remove", { project }),
+  /** Takes a full path. */
+  reveal: (fullPath: string) => revealItemInDir(fullPath),
+  /** Only the open project is watched. */
+  onChange: (handler: (project: string) => void) =>
+    listen<string>("project-changed", ({ payload }) => handler(payload)),
+};
+
+/** The files of one project. Their paths start at its folder. */
+export function filesOf(project: string) {
+  return {
+    entries: (folder: string) => invoke<Entry[]>("project_entries", { project, folder }),
+    all: () => invoke<string[]>("project_files", { project }),
+    read: (path: string) => invoke<TextFile>("project_read", { project, path }),
+    /** With a version, saves only when the file is still that version. */
+    write: (path: string, text: string, version: string | null) =>
+      invoke<Written>("project_write", { project, path, text, version }),
+    create: (path: string, isFolder: boolean) => invoke<void>("project_create", { project, path, isFolder }),
+    rename: (from: string, to: string) => invoke<void>("project_rename", { project, from, to }),
+    /** Returns the path of the copy. */
+    duplicate: (path: string) => invoke<string>("project_duplicate", { project, path }),
+    trash: (path: string) => invoke<void>("project_trash", { project, path }),
+  };
+}

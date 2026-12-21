@@ -1,0 +1,56 @@
+import { onMounted, onScopeDispose, readonly, shallowRef, type Ref } from "vue";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+
+const PICTURE_TYPES: Readonly<Record<string, string>> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+};
+
+/** A dropped picture, or null for any other file. */
+export async function readDroppedPicture(path: string): Promise<File | null> {
+  const name = path.split(/[\\/]/).pop() ?? path;
+  const type = PICTURE_TYPES[name.split(".").pop()?.toLowerCase() ?? ""];
+  if (!type) return null;
+  return new File([await invoke<ArrayBuffer>("dropped_file_read", { path })], name, { type });
+}
+
+/**
+ * Reports the paths of files dropped on an element. The system hands file
+ * drops to the window, not to the page, so DOM drop events never come.
+ */
+export function useFileDrop(
+  element: Readonly<Ref<HTMLElement | null>>,
+  onDrop: (paths: string[]) => void,
+) {
+  const isOver = shallowRef(false);
+  let stop: (() => void) | undefined;
+  let isGone = false;
+
+  function contains(position: { x: number; y: number }): boolean {
+    const bounds = element.value?.getBoundingClientRect();
+    if (!bounds) return false;
+    const x = position.x / window.devicePixelRatio;
+    const y = position.y / window.devicePixelRatio;
+    return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+  }
+
+  onMounted(async () => {
+    if (!isTauri()) return;
+    const unlisten = await getCurrentWebview().onDragDropEvent(({ payload }) => {
+      isOver.value = (payload.type === "enter" || payload.type === "over") && contains(payload.position);
+      if (payload.type === "drop" && contains(payload.position)) onDrop(payload.paths);
+    });
+    if (isGone) unlisten();
+    else stop = unlisten;
+  });
+  onScopeDispose(() => {
+    isGone = true;
+    stop?.();
+  });
+
+  return { isOver: readonly(isOver) };
+}

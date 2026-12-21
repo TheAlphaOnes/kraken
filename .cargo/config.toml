@@ -1,0 +1,3 @@
+# Lets Cargo find the engine that scripts/build-ghostty-vt.sh installs.
+[env]
+PKG_CONFIG_PATH = { value = "src-tauri/vendor/ghostty-vt/pkgconfig", relative = true }
