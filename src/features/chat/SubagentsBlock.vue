@@ -1,0 +1,188 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { ChevronDown } from "reicon-vue";
+import { useClock } from "../../lib/clock";
+import AgentLogo from "./AgentLogo.vue";
+import { formatDuration, secondsOf, type Subagent } from "./conversation";
+
+const { agents, provider } = defineProps<{
+  agents: Subagent[];
+  /** The id of the agent that started them, such as "claude". */
+  provider: string;
+}>();
+const emit = defineEmits<{ open: [id: string] }>();
+
+const MOST_FACES = 3;
+const STATUS: Record<Subagent["status"], string> = {
+  running: "Working",
+  done: "Done",
+  failed: "Failed",
+};
+
+const count = (status: Subagent["status"]) => agents.filter((agent) => agent.status === status).length;
+
+const working = computed(() => count("running"));
+const failed = computed(() => count("failed"));
+const now = useClock(() => working.value > 0);
+const faces = computed(() => agents.slice(0, MOST_FACES));
+</script>
+
+<template>
+  <details class="subagents">
+    <summary class="summary">
+      <span class="faces" aria-hidden="true">
+        <span v-for="agent in faces" :key="agent.id" class="face">
+          <AgentLogo :agent="provider" :size="13" />
+        </span>
+        <span v-if="agents.length > MOST_FACES" class="face">+{{ agents.length - MOST_FACES }}</span>
+      </span>
+      <span class="heading">
+        <span class="title">{{ agents.length }} subagent{{ agents.length === 1 ? "" : "s" }}</span>
+        <span v-if="working > 0" class="state running">{{ working }} working</span>
+        <span v-else-if="failed > 0" class="state failed">{{ failed }} failed</span>
+        <span v-else class="state">All done</span>
+      </span>
+      <span class="time">{{ formatDuration(secondsOf(agents, now)) }}</span>
+      <ChevronDown class="chevron" :size="14" aria-hidden="true" />
+    </summary>
+    <ul class="list">
+      <li v-for="agent in agents" :key="agent.id">
+        <button type="button" class="agent" :title="`Open the work of “${agent.task}”`" @click="emit('open', agent.id)">
+          <AgentLogo class="logo" :agent="provider" :size="13" />
+          <span class="task">{{ agent.task }}</span>
+          <span class="name">{{ agent.agent }}</span>
+          <span class="state" :class="agent.status">{{ STATUS[agent.status] }}</span>
+          <span class="time">{{ formatDuration(secondsOf([agent], now)) }}</span>
+        </button>
+      </li>
+    </ul>
+  </details>
+</template>
+
+<style scoped>
+.summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border-radius: var(--radius-medium);
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.faces {
+  display: flex;
+}
+
+.face {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-raised);
+  /* A ring in the color of the page separates the circles. */
+  box-shadow: 0 0 0 2px var(--bg-panel);
+  font-size: 11px;
+}
+
+.face + .face {
+  margin-left: -4px;
+}
+
+.heading {
+  display: grid;
+  flex: 1;
+  line-height: 1.35;
+}
+
+.title {
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.state {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.state.running {
+  color: var(--text-running);
+}
+
+.state.failed {
+  color: var(--text-danger);
+}
+
+.time,
+.chevron {
+  color: var(--text-secondary);
+}
+
+.time {
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.chevron {
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.subagents[open] > .summary > .chevron {
+  transform: rotate(180deg);
+}
+
+.list {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: calc(100% + 2 * var(--space-2));
+  height: 30px;
+  margin-inline: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-small);
+  text-align: left;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.agent:hover {
+  background: var(--bg-hover);
+}
+
+.agent:active {
+  transform: scale(0.99);
+}
+
+.logo {
+  opacity: 0.8;
+}
+
+.task {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  flex: 1;
+  color: var(--text-secondary);
+}
+
+.agent > .time {
+  min-width: 48px;
+  text-align: right;
+}
+</style>
