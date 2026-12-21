@@ -1,0 +1,184 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from "vue";
+import banner from "../../assets/brand/kraken.png";
+import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
+import type { ViewId } from "../views";
+import BottomBar from "./BottomBar.vue";
+import SidebarFooter from "./SidebarFooter.vue";
+import SidePanel from "./SidePanel.vue";
+import { useSidePanel } from "./side-panel";
+import { useWindowControls } from "./window-controls";
+
+const activeView = defineModel<ViewId>("activeView", { required: true });
+/** Shows the faint kraken watermark behind the right sidebar's content. */
+const { ghost } = defineProps<{ ghost?: boolean }>();
+
+const left = useSidePanel("left");
+const right = useSidePanel("right");
+const { open: leftOpen, width: leftWidth } = left;
+const { open: rightOpen, width: rightWidth } = right;
+
+// The window buttons belong to the left sidebar, so they leave with it.
+useWindowControls(leftOpen);
+
+const shortcuts = { left: shortcutLabel("B"), right: shortcutLabel("B", { alt: true }) };
+
+function handleShortcut(event: KeyboardEvent) {
+  // `code`, because Option changes `key` on macOS.
+  if (hasMainModifier(event) && event.code === "Comma") {
+    event.preventDefault();
+    activeView.value = "settings";
+    return;
+  }
+  if (!hasMainModifier(event) || event.shiftKey || event.repeat || event.code !== "KeyB") return;
+  event.preventDefault();
+  (event.altKey ? right : left).toggle();
+}
+
+onMounted(() => window.addEventListener("keydown", handleShortcut));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut));
+
+defineExpose({
+  showRight: () => {
+    if (!rightOpen.value) right.toggle();
+  },
+});
+</script>
+
+<template>
+  <div class="shell" data-tauri-drag-region>
+    <SidePanel
+      side="left"
+      label="Left sidebar"
+      :open="leftOpen"
+      :width="leftWidth"
+      @resize="left.resize"
+      @reset-width="left.resetWidth"
+    >
+      <div class="panel-header" :class="{ 'beside-window-controls': isMac }" data-tauri-drag-region>
+        <slot name="left-header" />
+      </div>
+      <div class="panel-body"><slot name="left" /></div>
+      <div class="panel-footer"><SidebarFooter v-model:active-view="activeView" /></div>
+    </SidePanel>
+
+    <main class="center">
+      <slot />
+      <div class="drag-strip" data-tauri-drag-region />
+      <div class="center-footer">
+        <BottomBar
+          v-model:active-view="activeView"
+          :left-open="leftOpen"
+          :right-open="rightOpen"
+          :shortcuts="shortcuts"
+          @toggle-left="left.toggle"
+          @toggle-right="right.toggle"
+        />
+      </div>
+    </main>
+
+    <SidePanel
+      side="right"
+      label="Right sidebar"
+      :open="rightOpen"
+      :width="rightWidth"
+      @resize="right.resize"
+      @reset-width="right.resetWidth"
+    >
+      <div v-if="ghost" class="ghost" aria-hidden="true">
+        <img :src="banner" alt="" draggable="false" />
+      </div>
+      <div class="panel-body">
+        <slot name="right"><div class="panel-header" data-tauri-drag-region /></slot>
+      </div>
+    </SidePanel>
+  </div>
+</template>
+
+<style scoped>
+.shell {
+  display: flex;
+  height: 100%;
+  padding-block: var(--space-2);
+  overflow: hidden;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  height: var(--header-height);
+  padding-inline: var(--space-4);
+}
+
+.panel-header.beside-window-controls {
+  padding-left: var(--window-controls-width);
+}
+
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Keeps the width still when the list grows a scrollbar. */
+  scrollbar-gutter: stable;
+}
+
+/* The bottom-right tentacles, faint behind the panel's content. */
+.ghost {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(110% 100% at 100% 100%, #000 25%, transparent 70%);
+  mask-image: radial-gradient(110% 100% at 100% 100%, #000 25%, transparent 70%);
+}
+
+.ghost img {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-width: none;
+  opacity: 0.24;
+}
+
+/* The shell already keeps this distance below, so both edges are as close. */
+.panel-footer {
+  padding-inline: var(--space-2);
+}
+
+.center {
+  position: relative;
+  flex: 1;
+  container: center / inline-size;
+  min-width: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-large);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+}
+
+/* With the gap above it, keeps the window movable while a view fills the
+   whole center. No higher than the padding of the terminal. */
+.drag-strip {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 20;
+  height: var(--space-1);
+}
+
+.center-footer {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3);
+  pointer-events: none; /* The view stays usable beside the bar. */
+}
+
+.center-footer > * {
+  pointer-events: auto;
+}
+</style>
