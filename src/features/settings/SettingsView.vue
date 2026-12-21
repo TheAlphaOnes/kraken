@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
+import { invoke } from "@tauri-apps/api/core";
 import { Magnifier } from "reicon-vue";
 import { shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
@@ -27,6 +28,7 @@ const ROWS = {
   fontSize: { title: "Text size", description: "In pixels, for every terminal." },
   blink: { title: "Blinking cursor", description: "A program can still turn blinking off." },
   copy: { title: "Copy on select", description: "Puts selected text on the clipboard at once." },
+  splash: { title: "Splash screen", description: "Shows the animated kraken while the app opens." },
 } as const;
 
 const SEND_KEYS = [
@@ -54,6 +56,8 @@ const shown = computed(() => ({
   fontSize: showsRow("fontSize", "Terminal"),
   blink: showsRow("blink", "Terminal"),
   copy: showsRow("copy", "Terminal"),
+  restart: matches("App", "Restart", "Boot"),
+  splash: showsRow("splash", "App"),
 }));
 const shortcuts = computed(() =>
   SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)),
@@ -65,6 +69,16 @@ const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shor
 function reset() {
   settings.reset();
   confirmingReset.value = false;
+}
+
+function restart() {
+  // In dev the webview reloads; the built app starts again from scratch.
+  if (import.meta.env.DEV) {
+    sessionStorage.removeItem("kraken-splash-at");
+    window.location.reload();
+    return;
+  }
+  void invoke("restart_app");
 }
 </script>
 
@@ -139,6 +153,18 @@ function reset() {
           </SettingRow>
           <SettingRow v-if="shown.copy" v-bind="ROWS.copy">
             <Switch v-model="settings.terminalCopiesOnSelect" :aria-label="ROWS.copy.title" />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section v-if="shown.restart" class="section">
+        <h2 class="section-title">App</h2>
+        <div class="rows">
+          <SettingRow v-if="shown.splash" v-bind="ROWS.splash">
+            <Switch v-model="settings.splash" :aria-label="ROWS.splash.title" />
+          </SettingRow>
+          <SettingRow title="Restart KrakenCode" description="Closes the app and opens it again.">
+            <Button @click="restart">Restart</Button>
           </SettingRow>
         </div>
       </section>

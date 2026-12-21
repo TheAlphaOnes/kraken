@@ -9,6 +9,12 @@ mod window_controls;
 
 use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
 
+/// Starts the app again, as if the user opened it anew.
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    app.restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     key_repeat::enable();
@@ -27,6 +33,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            restart_app,
             window_controls::set_window_controls_visible,
             project::project_list,
             project::project_choose,

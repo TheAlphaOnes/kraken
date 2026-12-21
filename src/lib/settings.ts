@@ -32,6 +32,8 @@ export interface Settings {
   theme: string;
   /** Off makes every movement happen at once. */
   animations: boolean;
+  /** Shows the animated kraken while the app opens. */
+  splash: boolean;
 }
 
 /** For the terminal and the editor. */
@@ -50,6 +52,7 @@ const DEFAULTS: Settings = {
   starredModels: {},
   theme: "Kraken",
   animations: true,
+  splash: true,
 };
 
 const STORAGE_KEY = "kraken.settings";
@@ -74,6 +77,7 @@ function load(): Settings {
     starredModels: asIdLists(saved.starredModels),
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
+    splash: asBoolean(saved.splash, DEFAULTS.splash),
   };
 }
 
