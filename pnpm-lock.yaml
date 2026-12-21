@@ -51,6 +51,9 @@ importers:
       '@opendrawjs/nuxt':
         specifier: ^0.1.1
         version: 0.1.1(vue@3.5.48(typescript@6.0.3))
+      '@paper-design/shaders':
+        specifier: ^0.0.84
+        version: 0.0.84
       '@tauri-apps/api':
         specifier: ^2
         version: 2.13.0
@@ -335,6 +338,9 @@ packages:
 
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
+
+  '@paper-design/shaders@0.0.84':
+    resolution: {integrity: sha512-Ujcxv+nMB6Mvp7Ew3fRWU/QtEXSxR4KOZTKrgMkVV7Q66EEuDlhpFasbMcmIs9Qd2mzfnIGDxpYCTS0Q1gdQxA==}
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     resolution: {integrity: sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ==}
@@ -1726,6 +1732,8 @@ snapshots:
       - vue
 
   '@oxc-project/types@0.163.0': {}
+
+  '@paper-design/shaders@0.0.84': {}
 
   '@rolldown/binding-android-arm-eabi@1.5.1':
     optional: true
