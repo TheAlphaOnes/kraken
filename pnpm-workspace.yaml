@@ -1,0 +1,5 @@
+# @opendrawjs/nuxt also ships the plain Vue component we use. It never loads Nuxt,
+# so Nuxt and its build tools are left out of the install.
+overrides:
+  "@opendrawjs/nuxt>nuxt": "-"
+  "@opendrawjs/nuxt>@nuxt/kit": "-"
