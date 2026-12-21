@@ -10,6 +10,7 @@ import { hasMainModifier } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { findMentions, readMention, useChatActions } from "./chat-context";
 import ProjectList from "./ProjectList.vue";
+import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import ViewStage from "./ViewStage.vue";
 import type { ViewId } from "./views";
@@ -67,6 +68,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 </script>
 
 <template>
+  <SplashScreen />
   <AppShell ref="shell" v-model:active-view="activeView" :ghost="ghost">
     <template #left-header>
       <span class="brand">KrakenCode</span>
