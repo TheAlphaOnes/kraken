@@ -1,0 +1,873 @@
+//! Codex, through the app server that OpenAI made for other apps.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
+
+use serde_json::{Value, json};
+
+use super::{
+    driver::Driver,
+    preview::{marked, short_path},
+    process,
+    protocol::{
+        Approval, Choice, Command, Event, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        text,
+    },
+    rpc::{self, Calls, Incoming},
+};
+
+pub const CODEX: Driver = Driver {
+    id: "codex",
+    name: "Codex",
+    program: "codex",
+    args: &["app-server"],
+    environment: &[],
+    hidden_environment: &[],
+    login_check: Some(&["login", "status"]),
+    login_command: "codex login",
+    install_url: "https://developers.openai.com/codex/cli",
+    protocol: |root| Box::new(Codex::new(root)),
+    models,
+    modes,
+    offer,
+};
+
+const READ_ONLY: &str = "read-only";
+const WORKSPACE: &str = "workspace";
+const REVIEWED: &str = "reviewed";
+const FULL_ACCESS: &str = "full-access";
+/// The permissions of Codex. The rules of each one are in `rules`.
+const MODES: [(&str, &str, &str); 4] = [
+    (READ_ONLY, "Read only", "Asks before it edits files or runs commands"),
+    (WORKSPACE, "Workspace", "Works freely in the project, and asks for the rest"),
+    (REVIEWED, "Approve for me", "Like Workspace, but a second agent answers the questions"),
+    (FULL_ACCESS, "Full access", "Does everything without asking"),
+];
+const COMPACT: &str = "compact";
+const REVIEW: &str = "review";
+/// Codex does not list its commands. These are the ones it lets other apps start.
+const COMMANDS: [(&str, &str); 2] = [
+    (COMPACT, "Summarize the chat to free up context"),
+    (REVIEW, "Review the changes that are not committed, or what you write after it"),
+];
+
+/// When Codex asks, who answers, and what its commands can reach. A mode that is
+/// not known gets the strictest rules.
+fn rules(mode: Option<&str>) -> (&'static str, &'static str, Value) {
+    let workspace = json!({
+        "type": "workspaceWrite",
+        "writableRoots": [],
+        "networkAccess": false,
+        "excludeTmpdirEnvVar": false,
+        "excludeSlashTmp": false,
+    });
+    match mode {
+        Some(WORKSPACE) => ("on-request", "user", workspace),
+        Some(REVIEWED) => ("on-request", "auto_review", workspace),
+        Some(FULL_ACCESS) => ("never", "user", json!({ "type": "dangerFullAccess" })),
+        _ => ("untrusted", "user", json!({ "type": "readOnly", "networkAccess": false })),
+    }
+}
+
+enum Call {
+    Initialize,
+    StartThread,
+    StartTurn,
+    Other,
+}
+
+fn client_info() -> Value {
+    let version = env!("CARGO_PKG_VERSION");
+    json!({ "clientInfo": { "name": "kraken_code", "title": "KrakenCode", "version": version } })
+}
+
+fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
+    let models = ask(driver, root, "model/list", json!({}))?;
+    Ok(models
+        .iter()
+        .filter(|model| model["hidden"] != true)
+        .map(|model| Model {
+            id: text(model, "/model").to_owned(),
+            name: text(model, "/displayName").to_owned(),
+            detail: None,
+            is_default: model["isDefault"] == true,
+            efforts: list(model, "/supportedReasoningEfforts")
+                .iter()
+                .map(|effort| text(effort, "/reasoningEffort").to_owned())
+                .collect(),
+            default_effort: Some(text(model, "/defaultReasoningEffort").to_owned()),
+        })
+        .collect())
+}
+
+fn modes(_: &Driver, _: &Path) -> Result<Vec<Mode>, String> {
+    Ok(Mode::list(&MODES, FULL_ACCESS))
+}
+
+fn offer(driver: &Driver, root: &Path) -> Result<Offer, String> {
+    let commands = COMMANDS.map(|(id, description)| Command { id: id.to_owned(), description: description.to_owned() });
+    Ok(Offer { skills: skills(driver, root)?, commands: commands.into() })
+}
+
+fn skills(driver: &Driver, root: &Path) -> Result<Vec<Skill>, String> {
+    let folders = ask(driver, root, "skills/list", json!({ "cwds": [root] }))?;
+    Ok(folders
+        .iter()
+        .flat_map(|folder| list(folder, "/skills"))
+        .filter(|skill| skill["enabled"] != false)
+        .map(|skill| Skill {
+            id: text(skill, "/name").to_owned(),
+            description: text(skill, "/description").to_owned(),
+        })
+        .collect())
+}
+
+/// One list, from an app server that is started only for it.
+fn ask(driver: &Driver, root: &Path, method: &str, params: Value) -> Result<Vec<Value>, String> {
+    let mut calls = Calls::default();
+    let messages = vec![
+        calls.call((), "initialize", client_info()),
+        rpc::notice("initialized", json!({})),
+        calls.call((), method, params),
+    ];
+    process::ask(&mut driver.command(root)?, messages, |message| {
+        message.pointer("/result/data")?.as_array().cloned()
+    })
+}
+
+/// How long an answer counts, in the words of Codex.
+const SESSION: &str = "session";
+
+fn mcp_answer(action: &str, details: Value) -> Value {
+    let content = if action == "accept" { json!({}) } else { Value::Null };
+    json!({ "action": action, "content": content, "_meta": details })
+}
+
+/// What Codex asked permission for. The kinds want different answers.
+enum Question {
+    Action { id: Value },
+    Permissions { id: Value, wanted: Value },
+    McpTool { id: Value },
+}
+
+/// A subagent that runs in a child thread of its own.
+struct Subagent {
+    text_item: Option<String>,
+}
+
+struct Codex {
+    root: PathBuf,
+    calls: Calls<Call>,
+    thread: Option<String>,
+    /// A prompt that waits until the thread is there.
+    waiting: Option<Prompt>,
+    turn: Option<String>,
+    is_running: bool,
+    is_stopping: bool,
+    /// The text that arrives now, to keep two in a row apart.
+    text_item: Option<String>,
+    /// The changes of each edit, which a question about it does not repeat.
+    edits: HashMap<String, (String, Option<Preview>)>,
+    questions: HashMap<String, Question>,
+    /// The last problem, which a failed turn does not always repeat.
+    problem: String,
+    /// Subagents by the id of their thread.
+    subagents: HashMap<String, Subagent>,
+    /// Child threads that Codex named before their subagent was known.
+    child_threads: HashSet<String>,
+    /// The names of child threads, when Codex gave one.
+    child_names: HashMap<String, String>,
+}
+
+impl Codex {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            calls: Calls::default(),
+            thread: None,
+            waiting: None,
+            turn: None,
+            is_running: false,
+            is_stopping: false,
+            text_item: None,
+            edits: HashMap::new(),
+            questions: HashMap::new(),
+            problem: String::new(),
+            subagents: HashMap::new(),
+            child_threads: HashSet::new(),
+            child_names: HashMap::new(),
+        }
+    }
+
+    fn finish(&mut self, event: Event, out: &mut Output) {
+        self.is_running = false;
+        self.turn = None;
+        self.edits.clear();
+        self.questions.clear();
+        let failed = matches!(event, Event::Failed { .. });
+        for id in self.subagents.keys().cloned().collect::<Vec<_>>() {
+            out.emit(Event::SubagentEnd { id, failed });
+        }
+        self.subagents.clear();
+        self.child_threads.clear();
+        self.child_names.clear();
+        out.emit(event);
+    }
+
+    fn start_turn(&mut self, thread: &str, prompt: Prompt, out: &mut Output) {
+        match prompt.command.as_deref() {
+            Some(COMPACT) => {
+                let params = json!({ "threadId": thread });
+                out.send(self.calls.call(Call::StartTurn, "thread/compact/start", params));
+                return;
+            }
+            Some(REVIEW) => {
+                let target = match prompt.text.trim() {
+                    "" => json!({ "type": "uncommittedChanges" }),
+                    instructions => json!({ "type": "custom", "instructions": instructions }),
+                };
+                let params = json!({ "threadId": thread, "target": target });
+                out.send(self.calls.call(Call::StartTurn, "review/start", params));
+                return;
+            }
+            _ => {}
+        }
+        let (policy, reviewer, sandbox) = rules(prompt.mode.as_deref());
+        let images = prompt.images.iter().map(|image| {
+            json!({ "type": "image", "url": format!("data:{};base64,{}", image.media_type, image.data) })
+        });
+        // Codex finds the skills itself, by their `$name` in the text.
+        let text = if prompt.command.is_some() { prompt.written() } else { prompt.text };
+        let text = json!({ "type": "text", "text": text, "text_elements": [] });
+        let input: Vec<Value> = images.chain([text]).collect();
+        let params = json!({
+            "threadId": thread,
+            "input": input,
+            "model": prompt.model,
+            "effort": prompt.effort,
+            "approvalPolicy": policy,
+            "approvalsReviewer": reviewer,
+            "sandboxPolicy": sandbox,
+            "summary": "auto",
+        });
+        out.send(self.calls.call(Call::StartTurn, "turn/start", params));
+    }
+
+    fn interrupt(&mut self, out: &mut Output) {
+        if let (Some(thread), Some(turn)) = (&self.thread, &self.turn) {
+            let params = json!({ "threadId": thread, "turnId": turn });
+            out.send(self.calls.call(Call::Other, "turn/interrupt", params));
+        }
+    }
+
+    /// The turn gets its name after it starts, which may be after a stop.
+    fn turn_started(&mut self, turn: &str, out: &mut Output) {
+        if !self.is_running || self.turn.is_some() {
+            return;
+        }
+        self.turn = Some(turn.to_owned());
+        if self.is_stopping {
+            self.interrupt(out);
+        }
+    }
+
+    fn reply(&mut self, call: Call, result: Result<&Value, String>, out: &mut Output) {
+        match (call, result) {
+            (Call::Initialize, Ok(_)) => {
+                out.send(rpc::notice("initialized", json!({})));
+                // The strictest rules. Each turn brings its own.
+                let params = json!({
+                    "cwd": self.root,
+                    "approvalPolicy": "untrusted",
+                    "approvalsReviewer": "user",
+                    "sandbox": "read-only",
+                });
+                out.send(self.calls.call(Call::StartThread, "thread/start", params));
+            }
+            (Call::StartThread, Ok(result)) => {
+                let thread = text(result, "/thread/id").to_owned();
+                if let Some(prompt) = self.waiting.take() {
+                    self.start_turn(&thread, prompt, out);
+                }
+                self.thread = Some(thread);
+            }
+            // A summary only tells its name in a notice.
+            (Call::StartTurn, Ok(result)) if text(result, "/turn/id").is_empty() => {}
+            (Call::StartTurn, Ok(result)) => self.turn_started(text(result, "/turn/id"), out),
+            (Call::Other, _) => {}
+            (_, Err(message)) => {
+                self.waiting = None;
+                self.finish(Event::Failed { message }, out);
+            }
+        }
+    }
+
+    fn notice(&mut self, method: &str, params: &Value, out: &mut Output) {
+        if method == "thread/started" {
+            let id = text(params, "/thread/id");
+            if !text(params, "/thread/parentThreadId").is_empty() {
+                let name = [
+                    text(params, "/thread/name"),
+                    text(params, "/thread/agentNickname"),
+                    text(params, "/thread/agentRole"),
+                ]
+                .into_iter()
+                .find(|name| !name.is_empty())
+                .unwrap_or("Subagent");
+                self.child_threads.insert(id.to_owned());
+                self.child_names.insert(id.to_owned(), name.to_owned());
+            }
+            return;
+        }
+        // Subagents have threads of their own.
+        let thread = text(params, "/threadId");
+        if self.thread.as_deref() != Some(thread) {
+            if self.subagents.contains_key(thread) || self.child_threads.contains(thread) {
+                if !self.subagents.contains_key(thread) {
+                    let task = self.child_names.get(thread).cloned().unwrap_or_else(|| "Subagent".to_owned());
+                    self.ensure_subagent(thread, &task, out);
+                }
+                self.child_notice(thread, method, params, out);
+            }
+            return;
+        }
+        let item = &params["item"];
+        match method {
+            "turn/started" => self.turn_started(text(params, "/turn/id"), out),
+            "item/agentMessage/delta" => {
+                self.add_text(text(params, "/itemId"), text(params, "/delta"), out);
+            }
+            // Short texts can arrive whole, without any piece before.
+            "item/completed" if text(item, "/type") == "agentMessage" => {
+                if self.text_item.as_deref() != Some(text(item, "/id")) {
+                    self.add_text(text(item, "/id"), text(item, "/text"), out);
+                }
+            }
+            "error" => {
+                let details = text(params, "/error/additionalDetails");
+                let message = text(params, "/error/message");
+                self.problem = if details.is_empty() { message } else { details }.to_owned();
+                if params["willRetry"] == true {
+                    out.emit(Event::Thinking { text: format!("{message}\n") });
+                }
+            }
+            "item/reasoning/summaryTextDelta" => {
+                out.emit(Event::Thinking { text: text(params, "/delta").to_owned() });
+            }
+            "item/completed" if text(item, "/type") == "exitedReviewMode" => {
+                self.add_text(text(item, "/id"), text(item, "/review"), out);
+            }
+            "item/completed" if text(item, "/type") == "contextCompaction" => {
+                self.add_text(text(item, "/id"), "The chat was summarized.", out);
+            }
+            "item/started" if text(item, "/type") == "collabAgentToolCall" => {
+                self.collab_tool_call(item, out);
+            }
+            "item/completed" if text(item, "/type") == "collabAgentToolCall" => {
+                self.collab_tool_call(item, out);
+            }
+            "item/started" if text(item, "/type") == "subAgentActivity" => {
+                self.subagent_activity(item, out);
+            }
+            "item/completed" if text(item, "/type") == "subAgentActivity" => {
+                self.subagent_activity(item, out);
+            }
+            "item/started" => {
+                if let Some(event) = self.start_item(item) {
+                    out.emit(event);
+                }
+            }
+            "item/completed" => {
+                for event in self.end_item(item) {
+                    out.emit(event);
+                }
+            }
+            "serverRequest/resolved" => {
+                let id = params["requestId"].to_string();
+                if self.questions.remove(&id).is_some() {
+                    out.emit(Event::ApprovalEnd { id });
+                }
+            }
+            "turn/completed" if self.is_running => {
+                let event = match text(params, "/turn/status") {
+                    "failed" => {
+                        let reported = text(params, "/turn/error/message");
+                        let reasons = [reported, &self.problem, "Codex stopped because of an error."];
+                        let message = reasons.into_iter().find(|reason| !reason.is_empty());
+                        Event::Failed { message: message.unwrap_or_default().to_owned() }
+                    }
+                    _ => Event::Done,
+                };
+                self.finish(event, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// A message of a subagent, which is not part of the reply itself.
+    fn child_notice(&mut self, thread: &str, method: &str, params: &Value, out: &mut Output) {
+        let item = &params["item"];
+        match method {
+            "item/agentMessage/delta" => {
+                self.add_child_text(thread, text(params, "/itemId"), text(params, "/delta"), out);
+            }
+            "item/completed" if text(item, "/type") == "agentMessage" => {
+                let id = text(item, "/id");
+                let is_new = self.subagents.get(thread).is_some_and(|subagent| subagent.text_item.as_deref() != Some(id));
+                if is_new {
+                    self.add_child_text(thread, id, text(item, "/text"), out);
+                }
+            }
+            "item/reasoning/summaryTextDelta" => {
+                let work = Event::Thinking { text: text(params, "/delta").to_owned() };
+                out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(work) });
+            }
+            "item/started" => {
+                if let Some(event) = self.start_item(item) {
+                    out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(event) });
+                }
+            }
+            "item/completed" => {
+                for event in self.end_item(item) {
+                    out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(event) });
+                }
+            }
+            "turn/completed" if text(params, "/turn/status") == "failed" => {
+                self.end_subagent(thread, true, out);
+            }
+            _ => {}
+        }
+    }
+
+    fn add_child_text(&mut self, thread: &str, item: &str, piece: &str, out: &mut Output) {
+        let Some(subagent) = self.subagents.get_mut(thread) else { return };
+        if subagent.text_item.as_deref().is_some_and(|last| last != item) {
+            let gap = Event::Text { text: "\n\n".to_owned() };
+            out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(gap) });
+        }
+        subagent.text_item = Some(item.to_owned());
+        let text = Event::Text { text: piece.to_owned() };
+        out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(text) });
+    }
+
+    fn ensure_subagent(&mut self, id: &str, task: &str, out: &mut Output) {
+        if self.subagents.contains_key(id) {
+            return;
+        }
+        let task = if task.is_empty() { "Subagent" } else { task };
+        self.subagents.insert(id.to_owned(), Subagent { text_item: None });
+        out.emit(Event::SubagentStart {
+            id: id.to_owned(),
+            agent: "Codex".to_owned(),
+            task: task.to_owned(),
+        });
+    }
+
+    fn end_subagent(&mut self, id: &str, failed: bool, out: &mut Output) {
+        if self.subagents.remove(id).is_some() {
+            out.emit(Event::SubagentEnd { id: id.to_owned(), failed });
+        }
+    }
+
+    fn subagent_activity(&mut self, item: &Value, out: &mut Output) {
+        let id = text(item, "/agentThreadId");
+        if id.is_empty() || self.thread.as_deref() == Some(id) {
+            return;
+        }
+        match text(item, "/kind") {
+            "started" | "interacted" => {
+                let path = text(item, "/agentPath");
+                let task = path.trim_start_matches("/root/").trim_start_matches('/');
+                self.ensure_subagent(id, task, out);
+            }
+            "completed" | "interrupted" => self.end_subagent(id, false, out),
+            _ => {}
+        }
+    }
+
+    fn collab_tool_call(&mut self, item: &Value, out: &mut Output) {
+        if text(item, "/tool") == "spawnAgent" {
+            let prompt = text(item, "/prompt");
+            for id in list(item, "/receiverThreadIds") {
+                if let Some(id) = id.as_str() {
+                    self.ensure_subagent(id, prompt, out);
+                }
+            }
+        }
+        let Some(states) = item["agentsStates"].as_object() else { return };
+        for (id, state) in states {
+            if !self.subagents.contains_key(id) {
+                continue;
+            }
+            match text(state, "/status") {
+                "completed" | "interrupted" | "shutdown" => self.end_subagent(id, false, out),
+                "errored" | "notFound" => self.end_subagent(id, true, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn add_text(&mut self, item: &str, piece: &str, out: &mut Output) {
+        if self.text_item.as_deref().is_some_and(|last| last != item) {
+            out.emit(Event::Text { text: "\n\n".to_owned() });
+        }
+        self.text_item = Some(item.to_owned());
+        out.emit(Event::Text { text: piece.to_owned() });
+    }
+
+    fn start_item(&mut self, item: &Value) -> Option<Event> {
+        let id = text(item, "/id").to_owned();
+        let (kind, target) = match text(item, "/type") {
+            "commandExecution" => describe_command(&self.root, item),
+            "fileChange" => {
+                let (paths, preview) = describe_changes(&self.root, list(item, "/changes"));
+                self.edits.insert(id.clone(), (paths.clone(), preview));
+                (ToolKind::Edit, paths)
+            }
+            "mcpToolCall" => {
+                (ToolKind::Run, format!("{}: {}", text(item, "/server"), text(item, "/tool")))
+            }
+            "webSearch" => (ToolKind::Search, text(item, "/query").to_owned()),
+            _ => return None,
+        };
+        Some(Event::ToolStart { id, kind, target })
+    }
+
+    fn end_item(&mut self, item: &Value) -> Vec<Event> {
+        let id = text(item, "/id").to_owned();
+        let failed = matches!(text(item, "/status"), "failed" | "declined");
+        let output = match text(item, "/type") {
+            "commandExecution" => Preview::plain(text(item, "/aggregatedOutput")),
+            "fileChange" => describe_changes(&self.root, list(item, "/changes")).1,
+            "mcpToolCall" => {
+                let texts: Vec<&str> =
+                    list(item, "/result/content").iter().map(|block| text(block, "/text")).collect();
+                Preview::plain(&texts.join("\n")).or_else(|| Preview::plain(text(item, "/error/message")))
+            }
+            // Its words are known only now.
+            "webSearch" => {
+                let start = self.start_item(item);
+                let end = Event::ToolEnd { id, failed, output: None };
+                return start.into_iter().chain([end]).collect();
+            }
+            _ => return Vec::new(),
+        };
+        vec![Event::ToolEnd { id, failed, output }]
+    }
+
+    fn request(&mut self, id: &Value, method: &str, params: &Value, out: &mut Output) {
+        let question = Question::Action { id: id.clone() };
+        let mut always = Some("Allow for this chat");
+        let (kind, target, preview, question) = match method {
+            "item/commandExecution/requestApproval" if text(params, "/command").is_empty() => {
+                let target = "Send input to a running command".to_owned();
+                (ToolKind::Run, target, Preview::plain(text(params, "/reason")), question)
+            }
+            "item/commandExecution/requestApproval" => {
+                let command = unwrap_shell(text(params, "/command")).to_owned();
+                let reason = Preview::plain(text(params, "/reason"));
+                (ToolKind::Run, command, reason, question)
+            }
+            "item/fileChange/requestApproval" => {
+                let (paths, preview) =
+                    self.edits.get(text(params, "/itemId")).cloned().unwrap_or_default();
+                (ToolKind::Edit, paths, preview, question)
+            }
+            "item/permissions/requestApproval" => {
+                let wanted = params["permissions"].clone();
+                let preview = Preview::plain(&format!("{wanted:#}"));
+                let target = match text(params, "/reason") {
+                    "" => "More access",
+                    reason => reason,
+                };
+                (ToolKind::Run, target.to_owned(), preview, Question::Permissions { id: id.clone(), wanted })
+            }
+            "mcpServer/elicitation/request" => {
+                let details = &params["_meta"];
+                if text(details, "/codex_approval_kind") != "mcp_tool_call" {
+                    // A form of an MCP server, which this app cannot show.
+                    out.send(rpc::reply(id, mcp_answer("cancel", Value::Null)));
+                    return;
+                }
+                if !list(details, "/persist").contains(&json!(SESSION)) {
+                    always = None;
+                }
+                let target = format!("{}: {}", text(params, "/serverName"), text(details, "/tool_name"));
+                let input = &details["tool_params"];
+                let input = if input.is_null() { String::new() } else { format!("{input:#}") };
+                let preview = Preview::plain(&[text(params, "/message"), &input].join("\n"));
+                (ToolKind::Run, target, preview, Question::McpTool { id: id.clone() })
+            }
+            _ => {
+                out.send(rpc::refuse(id, method));
+                return;
+            }
+        };
+        let approval = id.to_string();
+        self.questions.insert(approval.clone(), question);
+        out.emit(Event::Approval(Approval { id: approval, kind, target, preview, always }));
+    }
+}
+
+impl Protocol for Codex {
+    fn start(&mut self, out: &mut Output) {
+        out.send(self.calls.call(Call::Initialize, "initialize", client_info()));
+    }
+
+    fn prompt(&mut self, prompt: Prompt, out: &mut Output) {
+        self.is_running = true;
+        self.is_stopping = false;
+        self.text_item = None;
+        self.problem.clear();
+        match self.thread.clone() {
+            Some(thread) => self.start_turn(&thread, prompt, out),
+            None => self.waiting = Some(prompt),
+        }
+    }
+
+    fn receive(&mut self, message: &Value, out: &mut Output) {
+        match rpc::read(message) {
+            Some(Incoming::Reply { id, result }) => {
+                if let Some(call) = self.calls.finish(id) {
+                    self.reply(call, result, out);
+                }
+            }
+            Some(Incoming::Notice { method, params }) => self.notice(method, params, out),
+            Some(Incoming::Request { id, method, params }) => self.request(id, method, params, out),
+            None => {}
+        }
+    }
+
+    fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output) {
+        match self.questions.remove(approval) {
+            Some(Question::Action { id }) => {
+                let decision = match choice {
+                    Choice::Once => "accept",
+                    Choice::Always => "acceptForSession",
+                    Choice::Deny => "decline",
+                };
+                out.send(rpc::reply(&id, json!({ "decision": decision })));
+            }
+            Some(Question::Permissions { id, wanted }) => {
+                let granted = if choice == Choice::Deny { json!({}) } else { wanted };
+                let scope = if choice == Choice::Always { SESSION } else { "turn" };
+                out.send(rpc::reply(&id, json!({ "permissions": granted, "scope": scope })));
+            }
+            Some(Question::McpTool { id }) => {
+                let action = if choice == Choice::Deny { "decline" } else { "accept" };
+                let keep = if choice == Choice::Always { json!({ "persist": SESSION }) } else { Value::Null };
+                out.send(rpc::reply(&id, mcp_answer(action, keep)));
+            }
+            None => {}
+        }
+    }
+
+    fn stop(&mut self, out: &mut Output) {
+        if self.waiting.take().is_some() {
+            self.finish(Event::Done, out);
+        } else if self.is_running {
+            self.is_stopping = true;
+            self.interrupt(out);
+        }
+    }
+}
+
+/// `/bin/zsh -lc 'ls -a'` as `ls -a`. Anything less simple stays as it is, so
+/// that the user always sees what really runs.
+fn unwrap_shell(command: &str) -> &str {
+    let Some((shell, script)) = command.split_once(" -lc ") else { return command };
+    if shell.contains(' ') {
+        return command;
+    }
+    let is_word = |text: &str| !text.contains([' ', '\'', '"', '\\', '$', '`', ';', '&', '|']);
+    match script.strip_prefix('\'').and_then(|script| script.strip_suffix('\'')) {
+        Some(inner) if !inner.contains('\'') => inner,
+        None if is_word(script) => script,
+        _ => command,
+    }
+}
+
+fn describe_command(root: &Path, item: &Value) -> (ToolKind, String) {
+    if let [action] = list(item, "/commandActions") {
+        match text(action, "/type") {
+            "read" => return (ToolKind::Read, short_path(root, text(action, "/path"))),
+            "search" if !text(action, "/query").is_empty() => {
+                return (ToolKind::Search, text(action, "/query").to_owned());
+            }
+            _ => {}
+        }
+    }
+    (ToolKind::Run, unwrap_shell(text(item, "/command")).to_owned())
+}
+
+/// The names of the changed files, and what changes in them.
+fn describe_changes(root: &Path, files: &[Value]) -> (String, Option<Preview>) {
+    let names: Vec<String> = files.iter().map(|file| short_path(root, text(file, "/path"))).collect();
+    let diffs: Vec<String> = files
+        .iter()
+        .map(|file| {
+            let diff = text(file, "/diff");
+            let lines: Vec<&str> = diff.lines().collect();
+            // A new or deleted file comes as its content, without marks.
+            match text(file, "/kind/type") {
+                "add" => marked("+", &lines).collect::<Vec<_>>().join("\n"),
+                "delete" => marked("-", &lines).collect::<Vec<_>>().join("\n"),
+                _ => diff.to_owned(),
+            }
+        })
+        .collect();
+    (names.join(", "), Preview::diff(&diffs.join("\n\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receive(codex: &mut Codex, message: Value) -> Output {
+        let mut out = Output::default();
+        codex.receive(&message, &mut out);
+        out
+    }
+
+    /// Through the handshake, up to a running turn.
+    fn running() -> Codex {
+        let mut codex = Codex::new(Path::new("/app"));
+        let mut out = Output::default();
+        codex.start(&mut out);
+        codex.prompt(Prompt::default(), &mut out);
+        assert_eq!(out.messages.len(), 1, "the prompt waits for the thread");
+        let start = receive(&mut codex, json!({ "id": 1, "result": {} })).messages;
+        assert_eq!(start[1]["method"], "thread/start");
+        let turn = receive(&mut codex, json!({ "id": 2, "result": { "thread": { "id": "T" } } })).messages;
+        assert_eq!(turn[0]["params"]["threadId"], "T");
+        codex
+    }
+
+    #[test]
+    fn streams_a_reply() {
+        let mut codex = running();
+        let delta = |item: &str| json!({ "method": "item/agentMessage/delta",
+            "params": { "threadId": "T", "itemId": item, "delta": item } });
+        assert_eq!(receive(&mut codex, delta("a")).events, [Event::Text { text: "a".into() }]);
+        assert_eq!(receive(&mut codex, delta("b")).events.len(), 2, "a gap between two texts");
+        let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "completed" } } });
+        assert_eq!(receive(&mut codex, end).events, [Event::Done]);
+    }
+
+    #[test]
+    fn a_question_shows_the_change() {
+        let mut codex = running();
+        receive(&mut codex, json!({ "method": "item/started", "params": { "threadId": "T", "item": {
+            "type": "fileChange", "id": "f", "changes": [{ "path": "/app/a", "kind": { "type": "add" }, "diff": "x" }] } } }));
+        let ask = json!({ "id": 0, "method": "item/fileChange/requestApproval", "params": { "threadId": "T", "itemId": "f" } });
+        let events = receive(&mut codex, ask).events;
+        let [Event::Approval(approval)] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!((approval.target.as_str(), &approval.preview), ("a", &Preview::diff("+x")));
+        let mut out = Output::default();
+        codex.answer(&approval.id, Choice::Deny, &mut out);
+        assert_eq!(out.messages, [json!({ "jsonrpc": "2.0", "id": 0, "result": { "decision": "decline" } })]);
+    }
+
+    #[test]
+    fn a_stop_before_the_turn_has_a_name_still_works() {
+        let mut codex = running();
+        let mut out = Output::default();
+        codex.stop(&mut out);
+        assert!(out.messages.is_empty());
+        let sent = receive(&mut codex, json!({ "id": 3, "result": { "turn": { "id": "U" } } })).messages;
+        assert_eq!(sent[0]["method"], "turn/interrupt");
+        assert_eq!(sent[0]["params"]["turnId"], "U");
+    }
+
+    #[test]
+    fn asks_before_a_tool_of_an_mcp_server() {
+        let mut codex = running();
+        let ask = json!({ "id": 4, "method": "mcpServer/elicitation/request", "params": { "threadId": "T",
+            "serverName": "mail", "message": "Allow?", "mode": "form",
+            "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": "send", "persist": ["session"] } } });
+        let events = receive(&mut codex, ask).events;
+        let [Event::Approval(approval)] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!(approval.target, "mail: send");
+        let mut out = Output::default();
+        codex.answer(&approval.id, Choice::Always, &mut out);
+        assert_eq!(out.messages[0]["result"]["action"], "accept");
+        assert_eq!(out.messages[0]["result"]["_meta"]["persist"], "session");
+    }
+
+    #[test]
+    fn a_failure_always_has_a_reason() {
+        let mut codex = running();
+        receive(&mut codex, json!({ "method": "error", "params": { "threadId": "T", "willRetry": false,
+            "error": { "message": "Offline" } } }));
+        let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "failed", "error": null } } });
+        assert_eq!(receive(&mut codex, end).events, [Event::Failed { message: "Offline".into() }]);
+    }
+
+    #[test]
+    fn unknown_requests_are_refused() {
+        let sent = receive(&mut running(), json!({ "id": 9, "method": "item/tool/call", "params": {} })).messages;
+        assert!(sent[0]["error"].is_object());
+    }
+
+    #[test]
+    fn shows_commands_without_the_shell() {
+        assert_eq!(unwrap_shell("/bin/zsh -lc 'ls -a | wc'"), "ls -a | wc");
+        assert_eq!(unwrap_shell("/bin/zsh -lc ls"), "ls");
+        let odd = r#"/bin/zsh -lc "rm '$HOME'""#;
+        assert_eq!(unwrap_shell(odd), odd);
+    }
+
+    #[test]
+    fn shows_the_work_of_a_subagent() {
+        let mut codex = running();
+        let activity = |kind: &str| {
+            json!({ "method": "item/completed", "params": { "threadId": "T", "item": {
+                "type": "subAgentActivity", "id": "a", "kind": kind,
+                "agentThreadId": "C", "agentPath": "/root/alpha" } } })
+        };
+        let started = Event::SubagentStart { id: "C".into(), agent: "Codex".into(), task: "alpha".into() };
+        assert_eq!(receive(&mut codex, activity("started")).events, [started]);
+
+        let delta = json!({ "method": "item/agentMessage/delta",
+            "params": { "threadId": "C", "itemId": "m", "delta": "Looking" } });
+        let work = |event| Event::SubagentWork { id: "C".into(), work: Box::new(event) };
+        assert_eq!(receive(&mut codex, delta).events, [work(Event::Text { text: "Looking".into() })]);
+
+        let tool = json!({ "method": "item/started", "params": { "threadId": "C", "item": {
+            "type": "commandExecution", "id": "cmd", "command": "ls", "commandActions": [] } } });
+        let start = Event::ToolStart { id: "cmd".into(), kind: ToolKind::Run, target: "ls".into() };
+        assert_eq!(receive(&mut codex, tool).events, [work(start)]);
+
+        let done = json!({ "method": "item/completed", "params": { "threadId": "C", "item": {
+            "type": "commandExecution", "id": "cmd", "command": "ls", "aggregatedOutput": "a.rs", "status": "completed" } } });
+        let end = Event::ToolEnd { id: "cmd".into(), failed: false, output: Preview::plain("a.rs") };
+        assert_eq!(receive(&mut codex, done).events, [work(end)]);
+
+        let completed = json!({ "method": "item/completed", "params": { "threadId": "T", "item": {
+            "type": "subAgentActivity", "id": "b", "kind": "completed",
+            "agentThreadId": "C", "agentPath": "/root/alpha" } } });
+        assert_eq!(receive(&mut codex, completed).events, [Event::SubagentEnd { id: "C".into(), failed: false }]);
+
+        let root = json!({ "method": "item/completed", "params": { "threadId": "T", "item": {
+            "type": "subAgentActivity", "id": "r", "kind": "interacted",
+            "agentThreadId": "T", "agentPath": "/root" } } });
+        assert!(receive(&mut codex, root).events.is_empty(), "the root thread is not a subagent");
+    }
+
+    #[test]
+    fn a_spawned_subagent_gets_its_prompt() {
+        let mut codex = running();
+        let spawn = json!({ "method": "item/started", "params": { "threadId": "T", "item": {
+            "type": "collabAgentToolCall", "id": "call", "tool": "spawnAgent",
+            "receiverThreadIds": ["C"], "prompt": "Map it", "agentsStates": {} } } });
+        let started = Event::SubagentStart { id: "C".into(), agent: "Codex".into(), task: "Map it".into() };
+        assert_eq!(receive(&mut codex, spawn).events, [started]);
+
+        let done = json!({ "method": "item/completed", "params": { "threadId": "T", "item": {
+            "type": "collabAgentToolCall", "id": "call", "tool": "wait",
+            "receiverThreadIds": ["C"], "agentsStates": { "C": { "status": "completed" } } } } });
+        assert_eq!(receive(&mut codex, done).events, [Event::SubagentEnd { id: "C".into(), failed: false }]);
+    }
+}
