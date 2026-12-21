@@ -1,0 +1,44 @@
+use tauri::WebviewWindow;
+
+/// Shows or hides the macOS window buttons. Other systems keep their own frame.
+#[tauri::command]
+pub fn set_window_controls_visible(window: WebviewWindow, visible: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let target = window.clone();
+        window
+            .run_on_main_thread(move || {
+                if let Err(error) = set_buttons_hidden(&target, !visible) {
+                    eprintln!("could not update the window buttons: {error}");
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, visible);
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_buttons_hidden(window: &WebviewWindow, hidden: bool) -> tauri::Result<()> {
+    use objc2_app_kit::{NSWindow, NSWindowButton};
+
+    let pointer = window.ns_window()?.cast::<NSWindow>();
+    // SAFETY: Tauri returns the live NSWindow of `window`, which outlives this
+    // call, and the caller runs it on the main thread, as AppKit requires.
+    let ns_window = unsafe { &*pointer };
+
+    // Hide the title bar around the buttons, not the buttons. AppKit moves
+    // buttons that are shown again back to its own default position.
+    let title_bar = ns_window
+        .standardWindowButton(NSWindowButton::CloseButton)
+        // SAFETY: Reads the view tree on the main thread.
+        .and_then(|button| unsafe { button.superview() })
+        .and_then(|view| unsafe { view.superview() });
+    if let Some(title_bar) = title_bar {
+        title_bar.setHidden(hidden);
+    }
+    Ok(())
+}
