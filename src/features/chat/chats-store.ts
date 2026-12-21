@@ -1,0 +1,438 @@
+import { defineStore, storeToRefs } from "pinia";
+import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
+import { krakenOf } from "../project/kraken-api";
+import { useProjectStore } from "../project/project-store";
+import type { Connection } from "./agents/agent";
+import { useAgentsStore, type Setup } from "./agents/agents-store";
+import { releasePreview } from "./attachments";
+import { readHeader, readMessages, replaceHeader, writeChat } from "./chat-file";
+import { useDraftStore } from "./composer/draft-store";
+import {
+  applyEvent,
+  chatSubagents,
+  chatTitle,
+  closeApproval,
+  closeReply,
+  type AgentMessage,
+  type Approval,
+  type Choice,
+  type Message,
+  type Subagent,
+  type UserMessage,
+} from "./conversation";
+
+export type Draft = Omit<UserMessage, "id" | "role">;
+
+export interface Chat {
+  /** Also the name of its file. */
+  id: string;
+  /** The path of the project it belongs to. */
+  project: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: Message[];
+  /** Who answers, with which model, effort and mode. */
+  setup: Setup;
+  /** Those of the file, until its messages are read. */
+  savedSubagents: Subagent[];
+  /** The messages of an older chat are read when it is opened. */
+  isLoaded: boolean;
+  /** There is a file. */
+  isSaved: boolean;
+  /** Kept out of the list; its messages are not read until it is opened. */
+  isArchived: boolean;
+  isWorking: boolean;
+}
+
+/** While an agent writes, the chat is saved this often. */
+const SAVE_DELAY = 2000;
+/** Agents that wait for a next message. Each one is a running program. */
+const MOST_WAITING = 3;
+
+/** The chats of each project, in `.kraken/chats`. A reply goes on while another chat is open. */
+export const useChatsStore = defineStore("chats", () => {
+  const agents = useAgentsStore();
+  const drafts = useDraftStore();
+  const { openPath } = storeToRefs(useProjectStore());
+
+  const all: Map<string, Chat> = reactive(new Map<string, Chat>());
+  /** The open chat of each project. */
+  const activeIds = shallowReactive(new Map<string, string>());
+  const error = shallowRef<string | null>(null);
+
+  const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
+
+  /** Every chat of every project, newest first. A chat without a message is not in the list. */
+  function allChats(): Chat[] {
+    return [...all.values()]
+      .filter((chat) => !chat.isArchived && (chat.isSaved || chat.messages.length > 0))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /** The chats that were put away, newest first. */
+  function archivedChats(): Chat[] {
+    return [...all.values()].filter((chat) => chat.isArchived).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  function subagentsOf(chat: Chat): Subagent[] {
+    return chat.isLoaded ? chatSubagents(chat.messages) : chat.savedSubagents;
+  }
+
+  /** The subagent whose work the open chat shows. Null shows the chat. */
+  const shownSubagent = shallowRef<string | null>(null);
+
+  function showSubagent(chat: Chat, id: string): void {
+    open(chat.id);
+    shownSubagent.value = id;
+  }
+
+  const isWaiting = ({ messages }: Chat): boolean => {
+    const last = messages[messages.length - 1];
+    return last?.role === "agent" && last.approvals.length > 0;
+  };
+
+  // Files
+
+  const filesOf = (project: string) => krakenOf(project, "chats");
+  const timers = new Map<string, number>();
+
+  // One after the other, so that a deleted chat is not written again.
+  let last: Promise<unknown> = Promise.resolve();
+  function inOrder(work: () => Promise<void>): Promise<void> {
+    const next = last.then(work).catch((reason) => {
+      error.value = String(reason);
+    });
+    last = next;
+    return next;
+  }
+
+  function save(id: string): Promise<void> {
+    window.clearTimeout(timers.get(id));
+    timers.delete(id);
+    return inOrder(async () => {
+      const chat = all.get(id);
+      if (!chat || !chat.isLoaded || chat.messages.length === 0) return;
+      await filesOf(chat.project).write(id, await writeChat({ ...chat, archived: chat.isArchived }, chat.messages));
+      chat.isSaved = true;
+      error.value = null;
+    });
+  }
+
+  function saveSoon(id: string): void {
+    if (!timers.has(id))
+      timers.set(
+        id,
+        window.setTimeout(() => void save(id), SAVE_DELAY),
+      );
+  }
+  window.addEventListener("pagehide", () => [...timers.keys()].forEach((id) => void save(id)));
+
+  const loaded = new Set<string>();
+
+  /** Lists the chats of a project. Reads each project once. */
+  async function load(project: string): Promise<void> {
+    if (loaded.has(project)) return;
+    loaded.add(project);
+    try {
+      for (const { name, firstLine } of await filesOf(project).list()) {
+        if (all.has(name)) continue;
+        const header = readHeader(firstLine) ?? {
+          title: "Damaged chat",
+          createdAt: 0,
+          updatedAt: 0,
+          subagents: [],
+        };
+        const { setup = agents.newSetup(), subagents: savedSubagents, archived = false, ...rest } = header;
+        add(project, {
+          id: name,
+          ...rest,
+          setup,
+          savedSubagents,
+          isLoaded: false,
+          isSaved: true,
+          isArchived: archived,
+        });
+      }
+    } catch (reason) {
+      loaded.delete(project);
+      error.value = String(reason);
+    }
+  }
+
+  async function loadMessages(chat: Chat): Promise<void> {
+    if (chat.isLoaded) return;
+    const messages = readMessages((await filesOf(chat.project).read(chat.id)).text);
+    if (chat.isLoaded) return; // Asked for twice.
+    chat.messages = messages;
+    chat.isLoaded = true;
+  }
+
+  // The list
+
+  function add(project: string, known: Partial<Chat> = {}): Chat {
+    const id = known.id ?? crypto.randomUUID();
+    const now = Date.now();
+    all.set(id, {
+      id,
+      project,
+      title: "",
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      setup: agents.newSetup(),
+      savedSubagents: [],
+      isLoaded: true,
+      isSaved: false,
+      isArchived: false,
+      isWorking: false,
+      ...known,
+    });
+    return all.get(id) as Chat;
+  }
+
+  function open(id: string): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    activeIds.set(chat.project, id);
+    shownSubagent.value = null;
+    error.value = null;
+    loadMessages(chat).catch((reason) => {
+      error.value = `Could not open “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
+    });
+  }
+
+  /** Opens an empty chat. One that was never used is taken again. */
+  function create(project: string): void {
+    const unused = [...all.values()].find(
+      (chat) => chat.project === project && chat.isLoaded && !chat.isSaved && chat.messages.length === 0,
+    );
+    // An empty chat takes the last choices, also one that waited.
+    if (unused) unused.setup = agents.newSetup();
+    open((unused ?? add(project)).id);
+  }
+
+  async function rename(id: string, title: string): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || chat.title === title) return;
+    try {
+      await loadMessages(chat); // The file is written as a whole.
+      chat.title = title;
+      await save(id);
+    } catch (reason) {
+      error.value = String(reason);
+    }
+  }
+
+  /** Changes who answers the next message. A running reply goes on as it began. */
+  function setUp(id: string, setup: Setup): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    chat.setup = setup;
+    if (chat.isSaved) void save(id);
+  }
+
+  /** Puts a chat away, or brings it back. An archived chat keeps only its header in memory. */
+  async function setArchived(id: string, archived: boolean): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || chat.isArchived === archived) return;
+    chat.isArchived = archived;
+    try {
+      if (chat.isLoaded && chat.messages.length > 0) {
+        await save(id);
+      } else if (chat.isSaved) {
+        const files = filesOf(chat.project);
+        const text = (await files.read(id)).text;
+        const header = readHeader(text.split("\n")[0] ?? null);
+        if (header) await files.write(id, replaceHeader(text, { ...header, archived }));
+      }
+    } catch (reason) {
+      error.value = String(reason);
+      return;
+    }
+    if (!archived) return;
+    // Free the messages; they are read again when the chat is opened.
+    stop(id);
+    disconnect(id);
+    release(chat);
+    chat.messages = [];
+    chat.isLoaded = false;
+    if (activeIds.get(chat.project) === id) create(chat.project);
+  }
+
+  /** Ends the work on a chat and takes it out of the app. Its file stays. */  function forget(chat: Chat): void {
+    stop(chat.id);
+    disconnect(chat.id);
+    release(chat);
+    drafts.remove(chat.id);
+    window.clearTimeout(timers.get(chat.id));
+    timers.delete(chat.id);
+    all.delete(chat.id);
+  }
+
+  function remove(id: string): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    const { project } = chat;
+    forget(chat);
+    if (activeIds.get(project) === id) create(project);
+    // After a save that is still going on, which may create the file.
+    void inOrder(async () => {
+      const files = filesOf(project);
+      if ((await files.list()).some(({ name }) => name === id)) await files.trash(id);
+    });
+  }
+
+  /** For a project that leaves the list. */
+  async function closeAll(project: string): Promise<void> {
+    const chats = [...all.values()].filter((chat) => chat.project === project);
+    chats.forEach(({ id }) => stop(id));
+    await Promise.all(chats.map(({ id }) => save(id)));
+    chats.forEach(forget);
+    activeIds.delete(project);
+    loaded.delete(project);
+  }
+
+  // Replies
+
+  const running = new Map<string, AbortController>();
+  /** Who answers in each chat, the last used at the end. */
+  const connections = new Map<string, { agent: string; connection: Connection }>();
+
+  function connect(chat: Chat): Connection {
+    const agent = agents.agentOf(chat.setup);
+    let current = connections.get(chat.id);
+    if (current?.agent !== agent.id) {
+      disconnect(chat.id);
+      current = { agent: agent.id, connection: agent.connect(chat.project) };
+    }
+    connections.delete(chat.id);
+    connections.set(chat.id, current);
+    return current.connection;
+  }
+
+  function disconnect(id: string): void {
+    connections.get(id)?.connection.close();
+    connections.delete(id);
+  }
+
+  /** A chat whose agent was closed goes on with a new one, which gets the messages. */
+  function closeOldest(): void {
+    const waiting = [...connections.keys()].filter((id) => !running.has(id));
+    waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
+  }
+
+  async function reply(chat: Chat): Promise<void> {
+    const answer = connect(chat).answer;
+    const agent = agents.agentOf(chat.setup).name;
+    const { id: model = null, effort = null } = chat.setup.model ?? {};
+    const { mode } = chat.setup;
+    const history = [...chat.messages];
+    chat.messages.push({
+      id: crypto.randomUUID(),
+      role: "agent",
+      agent,
+      parts: [],
+      approvals: [],
+      status: "working",
+    });
+    // Read back, because only the reactive copy updates the view.
+    const message = chat.messages[chat.messages.length - 1] as AgentMessage;
+
+    const abort = new AbortController();
+    running.set(chat.id, abort);
+    chat.isWorking = true;
+    void save(chat.id);
+    try {
+      for await (const event of answer(history, {
+        model,
+        effort,
+        mode,
+        signal: abort.signal,
+      })) {
+        if (abort.signal.aborted) break;
+        applyEvent(message, event, Date.now());
+        saveSoon(chat.id);
+      }
+      message.status = abort.signal.aborted ? "stopped" : "done";
+    } catch (reason) {
+      message.status = abort.signal.aborted ? "stopped" : "failed";
+      if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
+    } finally {
+      closeReply(message, Date.now());
+      if (running.get(chat.id) === abort) running.delete(chat.id);
+      chat.isWorking = false;
+      chat.updatedAt = Date.now();
+      void save(chat.id);
+      closeOldest();
+    }
+  }
+
+  function send(id: string, draft: Draft): void {
+    const chat = all.get(id);
+    if (!chat || chat.isWorking || !chat.isLoaded) return;
+    chat.messages.push({ id: crypto.randomUUID(), role: "user", ...draft });
+    chat.title ||= chatTitle(chat.messages);
+    chat.updatedAt = Date.now();
+    void reply(chat);
+  }
+
+  /** Answers the last message again. */
+  function retry(id: string): void {
+    const chat = all.get(id);
+    if (!chat || chat.isWorking) return;
+    while (chat.messages[chat.messages.length - 1]?.role === "agent") chat.messages.pop();
+    if (chat.messages.length > 0) void reply(chat);
+  }
+
+  function stop(id: string): void {
+    running.get(id)?.abort();
+  }
+
+  function answerApproval(id: string, { id: approval, answer }: Approval, choice: Choice): void {
+    const messages = all.get(id)?.messages ?? [];
+    const message = messages[messages.length - 1];
+    if (message?.role !== "agent") return;
+    closeApproval(message, approval);
+    answer(choice);
+  }
+
+  function release({ messages }: Chat): void {
+    for (const message of messages) {
+      if (message.role === "user") message.attachments.forEach(releasePreview);
+    }
+  }
+
+  watch(
+    openPath,
+    (project) => {
+      if (!project) return;
+      void load(project);
+      if (!active.value) create(project);
+    },
+    { immediate: true, flush: "sync" },
+  );
+
+  return {
+    active,
+    error,
+    allChats,
+    archivedChats,
+    setArchived,
+    subagentsOf,
+    shownSubagent,
+    showSubagent,
+    isWaiting,
+    setUp,
+    load,
+    open,
+    create,
+    rename,
+    remove,
+    closeAll,
+    send,
+    retry,
+    stop,
+    answerApproval,
+  };
+});
