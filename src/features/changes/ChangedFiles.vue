@@ -272,7 +272,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
 }
 
 .commented {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .name,

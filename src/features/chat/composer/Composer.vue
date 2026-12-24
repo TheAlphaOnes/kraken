@@ -385,7 +385,7 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
   padding: 1px 5px;
   border-radius: var(--radius-small);
   background: var(--bg-selected);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 

@@ -178,7 +178,7 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
 }
 
 .chosen {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 

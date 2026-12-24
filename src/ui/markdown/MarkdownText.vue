@@ -119,7 +119,7 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
 }
 
 .markdown :deep(a) {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration-color: var(--border-strong);
   text-underline-offset: 3px;
   cursor: pointer;
