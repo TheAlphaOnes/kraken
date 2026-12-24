@@ -262,12 +262,17 @@ pub struct Commit {
     time: i64,
 }
 
-/// The last ones, the newest first.
+/// The last ones that changed the project, the newest first. The repository can be of a folder above it.
 pub fn commits(root: &Path) -> Result<Vec<Commit>, String> {
     if head(root)?.is_none_or(|head| head.commit.is_none()) {
         return Ok(Vec::new());
     }
-    let output = run(root, None, &["log", "--max-count=50", "-z", "--format=%H%x09%ct%x09%an%x09%s"], b"")?;
+    let mut args = vec!["log", "--max-count=50", "-z", "--format=%H%x09%ct%x09%an%x09%s"];
+    // Only then, because a path leaves out the merges and the empty ones.
+    if !root.join(".git").exists() {
+        args.extend(["--", "."]);
+    }
+    let output = run(root, None, &args, b"")?;
     let commits = words(&output).filter_map(|line| {
         let [name, time, author, subject] = line.splitn(4, '\t').collect::<Vec<_>>()[..] else { return None };
         let time = time.parse::<i64>().ok()? * 1000;
@@ -678,6 +683,13 @@ pub(super) mod tests {
         assert_eq!(changes_in(&root, Some(&of(0))).unwrap(), Some(vec![change("a.txt", Kind::Changed, 1, 1)]));
         assert_eq!(changes_in(&root, Some(&of(1))).unwrap().unwrap().len(), 3, "the first commit");
         assert!(patch_in(&root, "a.txt", Some(&of(0))).unwrap().contains("-two\n+2"));
+
+        // The project is a folder of the repository, so a commit elsewhere says nothing about it.
+        repo.commit();
+        repo.write("elsewhere.txt", "x\n");
+        repo.commit();
+        assert_eq!(commits(&root).unwrap().len(), 3);
+        assert_eq!(commits(&repo.0).unwrap().len(), 4);
     }
 
     #[test]

@@ -26,6 +26,8 @@ const list = useTemplateRef<HTMLElement>("list");
 const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => button.value?.focus());
 
 const commits = shallowRef<Commit[]>([]);
+/** Its repository can be of a folder above, with commits that are not about this one. */
+const hasNone = shallowRef(false);
 const query = shallowRef("");
 const problem = shallowRef("");
 const activeIndex = shallowRef(0);
@@ -80,6 +82,7 @@ async function show() {
   if (!folder.value) return;
   try {
     commits.value = await gitOf(folder.value).commits();
+    hasNone.value = commits.value.length === 0;
   } catch (reason) {
     problem.value = String(reason);
   }
@@ -157,6 +160,7 @@ function handleKey(event: KeyboardEvent) {
             <span v-else-if="option.note" class="age">{{ option.note }}</span>
           </div>
           <p v-if="options.length === 0" class="note">Nothing matches your search.</p>
+          <p v-else-if="hasNone" class="note">No commit has changed this folder yet.</p>
         </div>
       </div>
     </Transition>

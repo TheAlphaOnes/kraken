@@ -6,7 +6,8 @@
 /* Also the base of every other theme, so that a preview of one inherits nothing
    from the theme in use. */
 :root,
-[data-theme] {
+/* Not `data-theme`, which OpenDraw has too: its canvas would go back to these colors. */
+[data-base] {
   color-scheme: dark;
 
   --bg-root: #0a0d18;
@@ -85,7 +86,7 @@
   --terminal-bright-white: #f1f3ff;
 }
 
-[data-theme="black"] {
+[data-base="black"] {
   --bg-root: #000000;
   --bg-panel: #0c0c0e;
   --bg-raised: #161618;
