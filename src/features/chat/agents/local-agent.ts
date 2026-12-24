@@ -1,6 +1,6 @@
 import { useSettingsStore } from "../../../lib/settings";
 import type { AgentEvent } from "../conversation";
-import type { Agent, Connection } from "./agent";
+import type { Agent, Connection, Listener } from "./agent";
 import { agentApi, type LocalEvent } from "./api";
 import { EventQueue } from "./event-queue";
 import { toPrompt } from "./prompt";
@@ -8,9 +8,12 @@ import { toPrompt } from "./prompt";
 /** An agent that does not stop by itself is ended after this time. */
 const STOP_TIME = 5000;
 
+/** `tasks` go to the listener at once. */
+type ReplyEvent = Exclude<LocalEvent, { type: "tasks" }>;
+
 interface Session {
   id: number;
-  events: EventQueue<LocalEvent>;
+  events: EventQueue<ReplyEvent>;
 }
 
 /** A coding agent that is installed on this machine. Rust runs it. */
@@ -25,29 +28,45 @@ export function localAgent(id: string, name: string, command?: string, icon?: st
     offer: (project) => agentApi.offer(project, id),
     pastSessions: (project) => agentApi.pastSessions(project, id),
     recall: (project, session) => agentApi.recall(project, id, session),
-    connect: (project, worktree, earlier) => connect(project, worktree, id, earlier),
+    connect: (project, listener, worktree, earlier) => connect(project, listener, worktree, id, earlier),
   };
 }
 
 function connect(
   project: string,
+  listener: Listener,
   worktree: string | undefined,
   agent: string,
   earlier: string | null = null,
 ): Connection {
   let session: Session | null = null;
   let isClosed = false;
+  let isReading = false;
 
   async function open(others: string[], earlier: string | null): Promise<Session> {
-    const events = new EventQueue<LocalEvent>();
-    const id = await agentApi.open(
-      worktree ?? project,
-      agent,
-      useSettingsStore().creditsKraken,
-      earlier,
-      others,
-      (event) => events.push(event),
-    );
+    const events: Session["events"] = new EventQueue();
+    const key = crypto.randomUUID();
+    // Rust can tell something before it answers with the id.
+    let id = 0;
+    /** Whatever comes from the session, also after it was closed. */
+    const hear = (event: LocalEvent) => {
+      if (event.type !== "tasks") {
+        events.push(event);
+        if (event.type === "woke" && !isReading) listener.woke();
+        return;
+      }
+      const { of } = event;
+      const source = `${key}/${of ?? ""}`;
+      const tasks = event.tasks.map((task) => ({
+        ...task,
+        source,
+        subagent: of ?? task.subagent,
+        stop: () => agentApi.stopTask(id, of, task.id),
+        output: () => agentApi.taskOutput(id, of, task.id),
+      }));
+      listener.tasks(source, tasks);
+    };
+    id = await agentApi.open(worktree ?? project, agent, useSettingsStore().creditsKraken, earlier, others, hear);
     session = { id, events };
     // The chat can be closed while the agent starts.
     if (isClosed) end();
@@ -102,7 +121,18 @@ function connect(
     const { id, events } = session ?? (await open(others, resumed));
     const fail = (reason: unknown) => events.push({ type: "failed", message: String(reason) });
     if (signal.aborted) return;
+    yield* read({ id, events }, signal, () => void agentApi.prompt(id, prompt).catch(fail));
+  }
 
+  const isAwake = () => session?.events.has(({ type }) => type === "woke") ?? false;
+
+  async function* goOn(signal: AbortSignal): AsyncGenerator<AgentEvent> {
+    if (session && isAwake()) yield* read(session, signal);
+  }
+
+  /** Reads until the end of the reply that `begin` asks for, or of the one that waits. */
+  async function* read({ id, events }: Session, signal: AbortSignal, begin?: () => void): AsyncGenerator<AgentEvent> {
+    const fail = (reason: unknown) => events.push({ type: "failed", message: String(reason) });
     let giveUp: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
       agentApi.stop(id).catch(fail);
@@ -111,9 +141,15 @@ function connect(
     signal.addEventListener("abort", stop, { once: true });
 
     let isOver = false;
+    /** The agent can go on by itself before it sees the message. Then both are one reply, with two ends. */
+    let ends = begin ? 1 : 0;
     /** The next event, or null at the end of the reply. */
-    async function next(): Promise<Exclude<LocalEvent, { type: "done" | "failed" | "exited" }> | null> {
+    async function next(): Promise<Exclude<ReplyEvent, { type: "done" | "failed" | "exited" | "woke" }> | null> {
       const event = await events.next();
+      if (event.type === "woke") ends += 1;
+      if (event.type === "done" || event.type === "failed") ends -= 1;
+      if (event.type === "woke" || (event.type === "done" && ends > 0)) return next();
+      if (event.type === "failed" && ends > 0) return { type: "text", text: `\n\n${event.message}\n\n` };
       if (event.type !== "done" && event.type !== "failed" && event.type !== "exited") return event;
       isOver = true;
       if (event.type === "exited" && session?.id === id) end();
@@ -121,8 +157,9 @@ function connect(
       throw new Error(event.message);
     }
 
+    isReading = true;
     try {
-      agentApi.prompt(id, prompt).catch(fail);
+      begin?.();
       for (let event = await next(); event; event = await next()) {
         if (event.type === "session") earlier = event.id;
         if (event.type !== "approval") yield event;
@@ -137,10 +174,11 @@ function connect(
     } finally {
       // What still arrives after a stop must not end up in the next reply.
       while (!isOver) await next().catch(() => null);
+      isReading = false;
       clearTimeout(giveUp);
       signal.removeEventListener("abort", stop);
     }
   }
 
-  return { answer, close };
+  return { answer, goOn, isAwake, close };
 }

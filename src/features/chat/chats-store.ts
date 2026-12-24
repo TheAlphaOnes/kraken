@@ -5,7 +5,7 @@ import { notify } from "../../lib/notify";
 import { krakenOf } from "../project/kraken-api";
 import { gitOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
-import type { Agent, Connection, PastSession } from "./agents/agent";
+import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
@@ -18,6 +18,7 @@ import {
   chatTitle,
   closeApproval,
   closeReply,
+  type AgentEvent,
   type AgentMessage,
   type Approval,
   type Choice,
@@ -60,6 +61,8 @@ export interface Chat {
   session?: AgentSession;
   /** How full the memory of the agent is. Not saved, because the agent tells it again. */
   context?: Context;
+  /** What its agents left running, and what ended a moment ago. Not saved, because they end with the app. */
+  tasks: BackgroundTask[];
 }
 
 export interface Context {
@@ -113,6 +116,8 @@ export const useChatsStore = defineStore("chats", () => {
     open(chat.id);
     shownSubagent.value = id;
   }
+
+  const runningTasks = ({ tasks }: Chat): BackgroundTask[] => tasks.filter(({ endedAt }) => endedAt === undefined);
 
   const isWaiting = ({ messages }: Chat): boolean => {
     const last = messages[messages.length - 1];
@@ -218,6 +223,7 @@ export const useChatsStore = defineStore("chats", () => {
       isSaved: false,
       isArchived: false,
       isWorking: false,
+      tasks: [],
       ...known,
     });
     return all.get(id) as Chat;
@@ -352,6 +358,7 @@ export const useChatsStore = defineStore("chats", () => {
     chat.messages = [];
     chat.queue = [];
     chat.isLoaded = false;
+    chat.tasks = [];
     if (activeIds.get(chat.project) === id) create(chat.project);
   }
 
@@ -422,6 +429,7 @@ export const useChatsStore = defineStore("chats", () => {
         agent: agent.id,
         connection: agent.connect(
           chat.project,
+          listenerOf(chat, agent),
           chat.worktree,
           chat.session?.agent === agent.id ? chat.session.id : undefined,
         ),
@@ -432,23 +440,70 @@ export const useChatsStore = defineStore("chats", () => {
     return current.connection;
   }
 
+  function listenerOf(chat: Chat, agent: Agent): Listener {
+    return {
+      tasks: (source, tasks) => {
+        // An archived chat has no list any more.
+        if (chat.isLoaded) chat.tasks = [...chat.tasks.filter((task) => task.source !== source), ...tasks];
+      },
+      // A reply that still ends looks for it by itself.
+      woke: () => {
+        if (!running.has(chat.id)) void goOn(chat, agent);
+      },
+    };
+  }
+
   function disconnect(id: string): void {
     connections.get(id)?.connection.close();
     connections.delete(id);
   }
 
-  /** A chat whose agent was closed goes on with a new one, which gets the messages. */
+  /** A chat whose agent was closed goes on with a new one, which gets the messages. Its background tasks would end. */
   function closeOldest(): void {
-    const waiting = [...connections.keys()].filter((id) => !running.has(id));
+    const isIdle = (id: string) => {
+      const chat = all.get(id);
+      return !running.has(id) && (!chat || runningTasks(chat).length === 0);
+    };
+    const waiting = [...connections.keys()].filter(isIdle);
     waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
   }
 
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
-    const { id: agentId, name: agent } = agents.agentOf(chat.setup);
+    const agent = agents.agentOf(chat.setup);
     const { id: model = null, effort = null } = chat.setup.model ?? {};
     const { mode } = chat.setup;
     const history = [...chat.messages];
+    await follow(chat, agent, async (signal) => {
+      if (chat.worktreeFrom && !chat.worktree) {
+        chat.worktree = (await gitOf(chat.project).addWorktree(chat.title, chat.worktreeFrom)).path;
+        chat.worktreeFrom = undefined;
+      }
+      // Stopped before the agent began.
+      if (signal.aborted) return [];
+      return connect(chat).answer(history, {
+        model,
+        effort,
+        mode,
+        isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
+        others: agents.kept.map(({ id }) => id).filter((id) => id !== agent.id),
+        signal,
+      });
+    });
+  }
+
+  /** The agent works by itself, because a background task ended. */
+  async function goOn(chat: Chat, agent: Agent): Promise<void> {
+    await follow(chat, agent, async (signal) => connections.get(chat.id)?.connection.goOn(signal) ?? []);
+  }
+
+  /** Writes a reply into the chat until it ends. */
+  async function follow(
+    chat: Chat,
+    agentInCharge: Agent,
+    begin: (signal: AbortSignal) => Promise<AsyncIterable<AgentEvent> | AgentEvent[]>,
+  ): Promise<void> {
+    const { id: agentId, name: agent } = agentInCharge;
     chat.messages.push({
       id: crypto.randomUUID(),
       role: "agent",
@@ -465,22 +520,7 @@ export const useChatsStore = defineStore("chats", () => {
     chat.isWorking = true;
     void save(chat.id);
     try {
-      if (chat.worktreeFrom && !chat.worktree) {
-        chat.worktree = (await gitOf(chat.project).addWorktree(chat.title, chat.worktreeFrom)).path;
-        chat.worktreeFrom = undefined;
-      }
-      // Stopped before the agent began.
-      const events = abort.signal.aborted
-        ? []
-        : connect(chat).answer(history, {
-            model,
-            effort,
-            mode,
-            isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
-            others: agents.kept.map(({ id }) => id).filter((id) => id !== agentId),
-            signal: abort.signal,
-          });
-      for await (const event of events) {
+      for await (const event of await begin(abort.signal)) {
         if (abort.signal.aborted) break;
         if (event.type === "context") {
           chat.context = { agent: agentId, used: event.used, size: event.size };
@@ -511,8 +551,12 @@ export const useChatsStore = defineStore("chats", () => {
       void save(chat.id);
       closeOldest();
     }
+    // Subagents of other agents live as long as the reply, and so do their tasks.
+    const subagents = new Set(chatSubagents([message]).flatMap(({ id, provider }) => (provider ? [id] : [])));
+    chat.tasks = chat.tasks.filter(({ subagent }) => !subagent || !subagents.has(subagent));
     const goesOn = hurried.delete(chat.id) || message.status === "done";
     if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
+    else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
     else if (message.status === "done") void notify(`${agent} is done`, chat.title);
     else if (message.status === "failed") void notify(`${agent} could not finish`, chat.title);
   }
@@ -611,6 +655,7 @@ export const useChatsStore = defineStore("chats", () => {
     archivedChats,
     setArchived,
     subagentsOf,
+    runningTasks,
     shownSubagent,
     showSubagent,
     isResuming,
