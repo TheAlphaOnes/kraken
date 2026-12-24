@@ -1,8 +1,8 @@
 import type { Agent } from "./agent";
 import { localAgent } from "./local-agent";
 
-/** Everything that can answer. The ids are those in `driver.rs`. */
-export const AGENTS: readonly Agent[] = [
+/** The agents that come with the app. The ids are those in `driver.rs`. The user can add others. */
+export const BUILT_IN: readonly Agent[] = [
   localAgent("claude", "Claude"),
   localAgent("codex", "Codex"),
   localAgent("opencode", "OpenCode"),

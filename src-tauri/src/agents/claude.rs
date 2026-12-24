@@ -9,58 +9,64 @@ use serde_json::{Value, json};
 
 use super::{
     credit::Credit,
-    driver::Driver,
+    driver::{Driver, Login},
     preview::{changes, short_path},
     process,
     protocol::{
-        Approval, Choice, Command, Event, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Choice, Command, Event, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
 };
 
-pub const CLAUDE: Driver = Driver {
-    id: "claude",
-    name: "Claude",
-    program: "claude",
-    args: &[
-        "--print",
-        "--verbose",
-        "--input-format=stream-json",
-        "--output-format=stream-json",
-        "--include-partial-messages",
-        "--permission-prompt-tool=stdio",
-        "--permission-mode=default",
-        // Only lets the user choose that mode later. It does not turn it on.
-        "--allow-dangerously-skip-permissions",
-        // These need a dialog of their own. Without them Claude asks in its reply.
-        "--disallowedTools=AskUserQuestion,EnterPlanMode,ExitPlanMode",
-    ],
-    // A background task wakes Claude after the reply has ended, when nobody
-    // listens. Without them, a reply ends only when all of its work has.
-    environment: &[("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1")],
-    // Set when the app itself was started from Claude Code. A new Claude would
-    // take them as its own and act as part of that session.
-    hidden_environment: &[
-        "CLAUDECODE",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_SESSION_ATTENDED",
-        "CLAUDE_CODE_MESSAGING_SOCKET",
-        "CLAUDE_CODE_MESSAGING_TOKEN",
-        "CLAUDE_CODE_EXECPATH",
-        "CLAUDE_EFFORT",
-        "CLAUDE_PID",
-    ],
-    login_check: Some(&["auth", "status"]),
-    login_command: "claude auth login",
-    install_url: "https://code.claude.com/docs/en/setup",
-    credit: Credit::ClaudeSettings,
-    protocol: |root| Box::new(Claude::new(root)),
-    models,
-    modes,
-    offer,
-};
+const LOGIN_COMMAND: &str = "claude auth login";
+const ARGS: [&str; 9] = [
+    "--print",
+    "--verbose",
+    "--input-format=stream-json",
+    "--output-format=stream-json",
+    "--include-partial-messages",
+    "--permission-prompt-tool=stdio",
+    "--permission-mode=default",
+    // Only lets the user choose that mode later. It does not turn it on.
+    "--allow-dangerously-skip-permissions",
+    // These need a dialog of their own. Without them Claude asks in its reply.
+    "--disallowedTools=AskUserQuestion,EnterPlanMode,ExitPlanMode",
+];
+
+pub fn driver() -> Driver {
+    Driver {
+        id: "claude".to_owned(),
+        name: "Claude".to_owned(),
+        program: "claude".to_owned(),
+        args: ARGS.map(str::to_owned).into(),
+        // A background task wakes Claude after the reply has ended, when nobody
+        // listens. Without them, a reply ends only when all of its work has.
+        environment: vec![("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_owned(), "1".to_owned())],
+        // Set when the app itself was started from Claude Code. A new Claude would
+        // take them as its own and act as part of that session.
+        hidden_environment: &[
+            "CLAUDECODE",
+            "CLAUDE_CODE_ENTRYPOINT",
+            "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_CHILD_SESSION",
+            "CLAUDE_CODE_SESSION_ATTENDED",
+            "CLAUDE_CODE_MESSAGING_SOCKET",
+            "CLAUDE_CODE_MESSAGING_TOKEN",
+            "CLAUDE_CODE_EXECPATH",
+            "CLAUDE_EFFORT",
+            "CLAUDE_PID",
+        ],
+        login: Some(Login { check: &["auth", "status"], command: LOGIN_COMMAND }),
+        install_url: Some("https://code.claude.com/docs/en/setup".to_owned()),
+        credit: Credit::ClaudeSettings,
+        protocol: |_, root| Box::new(Claude::new(root)),
+        listing: |driver, root| {
+            let modes = Mode::list(&MODES, "bypassPermissions");
+            Ok(Listing::Ready { models: models(driver, root)?, modes })
+        },
+        offer,
+    }
+}
 
 const DEFAULT_MODE: &str = "default";
 /// Those of `claude --permission-mode`.
@@ -107,10 +113,6 @@ fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
             default_effort: None,
         })
         .collect())
-}
-
-fn modes(_: &Driver, _: &Path) -> Result<Vec<Mode>, String> {
-    Ok(Mode::list(&MODES, "bypassPermissions"))
 }
 
 /// Claude lists its skills between its own commands, such as `/compact`. Both
@@ -352,7 +354,8 @@ impl Claude {
             kind,
             target,
             preview: preview(name, input).or_else(|| explanation(name, request)),
-            always: (!suggestions.is_empty()).then_some("Allow for this chat"),
+            always: (!suggestions.is_empty()).then(|| "Allow for this chat".to_owned()),
+            options: Vec::new(),
         }));
         let question = Question { input: input.clone(), suggestions: suggestions.to_vec() };
         self.questions.insert(id.to_owned(), question);
@@ -492,7 +495,7 @@ impl Protocol for Claude {
                     .collect();
                 json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": rules })
             }
-            Choice::Deny => json!({ "behavior": "deny", "message": "The user denied this." }),
+            Choice::Deny | Choice::Option(_) => json!({ "behavior": "deny", "message": "The user denied this." }),
         };
         out.send(respond(approval, answer));
     }
@@ -515,7 +518,7 @@ fn outcome(result: &Value) -> Event {
     let errors: Vec<&str> = list(result, "/errors").iter().filter_map(Value::as_str).collect();
     let message = match (text(result, "/result"), errors.join("\n")) {
         (reason, _) if reason.contains("/login") => {
-            format!("Claude is not signed in. Run “{}” in a terminal, then try again.", CLAUDE.login_command)
+            format!("Claude is not signed in. Run “{}” in a terminal, then try again.", LOGIN_COMMAND)
         }
         (reason, _) if !reason.is_empty() => reason.to_owned(),
         (_, errors) if !errors.is_empty() => errors,

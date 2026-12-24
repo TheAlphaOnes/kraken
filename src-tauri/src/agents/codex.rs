@@ -9,32 +9,34 @@ use serde_json::{Value, json};
 
 use super::{
     credit::Credit,
-    driver::Driver,
+    driver::{Driver, Login},
     preview::{marked, short_path},
     process,
     protocol::{
-        Approval, Choice, Command, Event, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Choice, Command, Event, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
     rpc::{self, Calls, Incoming},
 };
 
-pub const CODEX: Driver = Driver {
-    id: "codex",
-    name: "Codex",
-    program: "codex",
-    args: &["app-server"],
-    environment: &[],
-    hidden_environment: &[],
-    login_check: Some(&["login", "status"]),
-    login_command: "codex login",
-    install_url: "https://developers.openai.com/codex/cli",
-    credit: Credit::Note,
-    protocol: |root| Box::new(Codex::new(root)),
-    models,
-    modes,
-    offer,
-};
+pub fn driver() -> Driver {
+    Driver {
+        id: "codex".to_owned(),
+        name: "Codex".to_owned(),
+        program: "codex".to_owned(),
+        args: vec!["app-server".to_owned()],
+        environment: Vec::new(),
+        hidden_environment: &[],
+        login: Some(Login { check: &["login", "status"], command: "codex login" }),
+        install_url: Some("https://developers.openai.com/codex/cli".to_owned()),
+        credit: Credit::Note,
+        protocol: |_, root| Box::new(Codex::new(root)),
+        listing: |driver, root| {
+            Ok(Listing::Ready { models: models(driver, root)?, modes: Mode::list(&MODES, FULL_ACCESS) })
+        },
+        offer,
+    }
+}
 
 const READ_ONLY: &str = "read-only";
 const WORKSPACE: &str = "workspace";
@@ -102,10 +104,6 @@ fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
             default_effort: Some(text(model, "/defaultReasoningEffort").to_owned()),
         })
         .collect())
-}
-
-fn modes(_: &Driver, _: &Path) -> Result<Vec<Mode>, String> {
-    Ok(Mode::list(&MODES, FULL_ACCESS))
 }
 
 fn offer(driver: &Driver, root: &Path) -> Result<Offer, String> {
@@ -661,7 +659,8 @@ impl Codex {
         };
         let approval = id.to_string();
         self.questions.insert(approval.clone(), question);
-        out.emit(Event::Approval(Approval { id: approval, kind, target, preview, always }));
+        let always = always.map(str::to_owned);
+        out.emit(Event::Approval(Approval { id: approval, kind, target, preview, always, options: Vec::new() }));
     }
 }
 
@@ -700,17 +699,17 @@ impl Protocol for Codex {
                 let decision = match choice {
                     Choice::Once => "accept",
                     Choice::Always => "acceptForSession",
-                    Choice::Deny => "decline",
+                    Choice::Deny | Choice::Option(_) => "decline",
                 };
                 out.send(rpc::reply(&id, json!({ "decision": decision })));
             }
             Some(Question::Permissions { id, wanted }) => {
-                let granted = if choice == Choice::Deny { json!({}) } else { wanted };
+                let granted = if choice.allows() { wanted } else { json!({}) };
                 let scope = if choice == Choice::Always { SESSION } else { "turn" };
                 out.send(rpc::reply(&id, json!({ "permissions": granted, "scope": scope })));
             }
             Some(Question::McpTool { id }) => {
-                let action = if choice == Choice::Deny { "decline" } else { "accept" };
+                let action = if choice.allows() { "accept" } else { "decline" };
                 let keep = if choice == Choice::Always { json!({ "persist": SESSION }) } else { Value::Null };
                 out.send(rpc::reply(&id, mcp_answer(action, keep)));
             }

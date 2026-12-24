@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { Check, Star } from "reicon-vue";
-import { AGENTS } from "../agents";
 import type { Agent, Model } from "../agents/agent";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
-import ExternalLink from "../markdown/ExternalLink.vue";
+import AgentNotReady from "../AgentNotReady.vue";
 
 const { agent, setup } = defineProps<{ agent: Agent; setup: Setup }>();
 const emit = defineEmits<{
@@ -58,7 +57,7 @@ function agentRows(): Row[] {
 
 /** A search looks at every agent, the chosen one first. */
 function foundRows(text: string): Row[] {
-  return [agent, ...AGENTS.filter((other) => other !== agent)]
+  return [agent, ...agents.all.filter((other) => other !== agent)]
     .flatMap((owner) => rowsOf(owner, () => owner.name))
     .filter(({ model: { name, detail = "" } }) => `${detail} ${name}`.toLowerCase().includes(text));
 }
@@ -157,15 +156,10 @@ defineExpose({ focus: () => search.value?.focus() });
         <p v-else-if="listing.type === 'failed'" class="note" role="alert">
           {{ listing.message }}
         </p>
-        <p v-else-if="listing.type === 'missing'" class="note">
-          {{ agent.name }} is not installed.
-          <ExternalLink :href="listing.installUrl">How to install it</ExternalLink>
-        </p>
-        <p v-else-if="listing.type === 'signedOut'" class="note">
-          {{ agent.name }} is not signed in. Run <code class="command">{{ listing.command }}</code> in a terminal, then
-          open this again.
-        </p>
-        <p v-else class="note">{{ agent.name }} has no models yet.</p>
+        <div v-else-if="listing.type !== 'ready'" class="note">
+          <AgentNotReady :agent="agent" :listing="listing" />
+        </div>
+        <p v-else class="note">{{ agent.name }} chooses its own model.</p>
       </template>
     </div>
   </div>
@@ -277,12 +271,6 @@ defineExpose({ focus: () => search.value?.focus() });
 
 .star.starred {
   color: var(--accent);
-}
-
-.command {
-  color: var(--text-primary);
-  font: 12px var(--font-mono);
-  user-select: text;
 }
 
 .note {

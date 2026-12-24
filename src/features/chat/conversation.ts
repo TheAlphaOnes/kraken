@@ -72,7 +72,8 @@ export interface ToolPart extends Timed {
   language?: string;
 }
 
-export type Choice = "once" | "always" | "deny";
+/** `option` is the id of an answer that the agent itself offered. */
+export type Choice = "once" | "always" | "deny" | { option: string };
 
 /** Something the agent may only do when the user agrees. It waits until then. */
 export interface Approval {
@@ -84,6 +85,8 @@ export interface Approval {
   language?: string;
   /** What "always" means for this agent. Missing when it cannot be chosen. */
   always?: string;
+  /** The answers of the agent itself, for a question that yes and no do not answer. */
+  options?: { id: string; name: string }[];
   answer: (choice: Choice) => void;
 }
 

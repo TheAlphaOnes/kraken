@@ -1,17 +1,15 @@
 import { defineStore } from "pinia";
-import { shallowReactive, watch } from "vue";
+import { computed, shallowReactive, shallowRef, watch } from "vue";
 import { useSettingsStore, type ChosenModel } from "../../../lib/settings";
 import { krakenSkills } from "../../project/kraken-api";
 import { useProjectStore } from "../../project/project-store";
-import { AGENTS } from ".";
-import type { Agent, AgentState, Command, Mode, Model, Offer, Skill } from "./agent";
+import { BUILT_IN } from ".";
+import type { Agent, AgentListing, Command, Mode, Model, Offer, Skill } from "./agent";
+import { agentApi, type AddedAgent, type CustomAgent } from "./api";
+import { localAgent } from "./local-agent";
 
 /** What is known about the models and the modes of an agent. */
-export type Listing =
-  | { type: "loading" }
-  | { type: "ready"; models: Model[]; modes: Mode[] }
-  | Exclude<AgentState, { type: "ready" }>
-  | { type: "failed"; message: string };
+export type Listing = AgentListing | { type: "loading" } | { type: "failed"; message: string };
 
 /** Who answers in one chat, and how. Each chat keeps its own. */
 export interface Setup {
@@ -28,8 +26,56 @@ export const useAgentsStore = defineStore("agents", () => {
   const settings = useSettingsStore();
   const projects = useProjectStore();
 
+  const added = shallowRef<AddedAgent[]>([]);
+  /** Those of the app, then those that the user added. */
+  const all = computed(() => [
+    ...BUILT_IN,
+    ...added.value.map(({ id, name, command }) => localAgent(id, name, command)),
+  ]);
+  /** Why the added agents are not there. */
+  const addedError = shallowRef("");
+
+  async function loadAdded(): Promise<void> {
+    try {
+      added.value = await agentApi.added();
+      addedError.value = "";
+    } catch (reason) {
+      addedError.value = String(reason);
+    }
+  }
+  void loadAdded();
+
   function agentOf({ agent }: Pick<Setup, "agent">): Agent {
-    return AGENTS.find(({ id }) => id === agent) ?? AGENTS[0];
+    return all.value.find(({ id }) => id === agent) ?? BUILT_IN[0];
+  }
+
+  /** The setup that a chat works with, also after its agent was removed. */
+  function usable(setup: Setup): Setup {
+    const { id } = agentOf(setup);
+    return id === setup.agent ? setup : newSetup(id);
+  }
+
+  /** False when the user changed their mind. */
+  async function add(agent: CustomAgent): Promise<boolean> {
+    const isAdded = await agentApi.add(agent);
+    if (isAdded) await loadAdded();
+    return isAdded;
+  }
+
+  /** Adds or updates one of the public list. */
+  async function addListed(id: string): Promise<boolean> {
+    const isAdded = await agentApi.addListed(id);
+    if (isAdded) {
+      forget(id);
+      await loadAdded();
+    }
+    return isAdded;
+  }
+
+  async function remove({ id }: Agent): Promise<void> {
+    await agentApi.remove(id);
+    forget(id);
+    await loadAdded();
   }
 
   /** The last choices of the user. */
@@ -113,7 +159,7 @@ export const useAgentsStore = defineStore("agents", () => {
 
   /** Asks all agents at once. One that was not ready is asked again. */
   function loadListings(): void {
-    for (const agent of AGENTS) {
+    for (const agent of all.value) {
       const known = listings[agent.id]?.type;
       if (known !== "ready" && known !== "loading") void loadListing(agent);
     }
@@ -130,13 +176,7 @@ export const useAgentsStore = defineStore("agents", () => {
     }
     listings[agent.id] = { type: "loading" };
     try {
-      const state = await agent.state(project);
-      if (state.type !== "ready") {
-        listings[agent.id] = state;
-        return;
-      }
-      const [models, modes] = await Promise.all([agent.models(project), agent.modes(project)]);
-      listings[agent.id] = { type: "ready", models, modes };
+      listings[agent.id] = await agent.listing(project);
     } catch (reason) {
       listings[agent.id] = {
         type: "failed",
@@ -145,9 +185,15 @@ export const useAgentsStore = defineStore("agents", () => {
     }
   }
 
-  // What was asked for too early can now be answered.
+  async function signIn(agent: Agent, method: string): Promise<void> {
+    if (!projects.openPath) throw new Error("Open a folder first. The agent works in it.");
+    await agent.signIn(projects.openPath, method);
+    await loadListing(agent);
+  }
+
+  // What was asked for too early can now be answered, and an added agent is new.
   watch(
-    () => projects.openPath,
+    () => [projects.openPath, added.value],
     () => {
       if (Object.keys(listings).length > 0) loadListings();
     },
@@ -165,6 +211,12 @@ export const useAgentsStore = defineStore("agents", () => {
       offer.catch(() => offers.delete(key)); // The next time asks again.
     }
     return offer;
+  }
+
+  /** What was known about an agent that now runs something else. */
+  function forget(id: string): void {
+    delete listings[id];
+    for (const key of offers.keys()) if (key.startsWith(`${id} `)) offers.delete(key);
   }
 
   function openProject(): string {
@@ -189,8 +241,14 @@ export const useAgentsStore = defineStore("agents", () => {
   }
 
   return {
-    listings,
+    all,
+    addedError,
+    add,
+    addListed,
+    remove,
+    signIn,
     agentOf,
+    usable,
     newSetup,
     chooseDefault,
     withAgent,

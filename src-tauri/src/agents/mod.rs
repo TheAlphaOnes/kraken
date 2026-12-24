@@ -1,6 +1,8 @@
 //! Coding agents on this machine. The chat sees one kind of event, whichever
 //! agent answers.
 
+mod acp;
+pub mod added;
 mod claude;
 mod codex;
 mod credit;
@@ -10,6 +12,7 @@ mod opencode;
 mod preview;
 mod process;
 mod protocol;
+pub mod registry;
 mod rpc;
 mod session;
 
@@ -23,10 +26,10 @@ use std::{
     time::Duration,
 };
 
-use driver::{AgentState, Driver};
-use protocol::{Choice, Event, Mode, Model, Offer, Prompt};
+use driver::Driver;
+use protocol::{Choice, Event, Listing, Offer, Prompt};
 use session::Session;
-use tauri::{State, async_runtime::spawn_blocking, ipc::Channel};
+use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
 
 use crate::project::Projects;
 
@@ -68,43 +71,49 @@ impl Agents {
 
 /// Runs slow work for one agent away from the async threads.
 async fn with_agent<T: Send + 'static>(
+    app: &AppHandle,
     projects: State<'_, Projects>,
     project: String,
     agent: String,
-    work: impl FnOnce(&'static Driver, PathBuf) -> Result<T, String> + Send + 'static,
+    work: impl FnOnce(&Driver, PathBuf) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let driver = Driver::find(&agent)?;
+    let driver = added::find(app, &agent)?;
     let root = projects.root(&project)?;
-    spawn_blocking(move || work(driver, root)).await.map_err(|error| error.to_string())?
+    spawn_blocking(move || work(&driver, root)).await.map_err(|error| error.to_string())?
 }
 
+/// Whether an agent can work, with its models and its modes.
 #[tauri::command]
-pub async fn agent_state(projects: State<'_, Projects>, project: String, agent: String) -> Result<AgentState, String> {
-    with_agent(projects, project, agent, |driver, root| driver.state(&root)).await
+pub async fn agent_listing(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+) -> Result<Listing, String> {
+    with_agent(&app, projects, project, agent, |driver, root| driver.list(&root)).await
 }
 
+/// Ends when the user has signed in, with a method that the listing named.
 #[tauri::command]
-pub async fn agent_models(projects: State<'_, Projects>, project: String, agent: String) -> Result<Vec<Model>, String> {
-    with_agent(projects, project, agent, |driver, root| {
-        (driver.models)(driver, &root)
-            .map_err(|error| format!("Could not list the models of {}. {error}", driver.name))
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn agent_modes(projects: State<'_, Projects>, project: String, agent: String) -> Result<Vec<Mode>, String> {
-    with_agent(projects, project, agent, |driver, root| {
-        (driver.modes)(driver, &root)
-            .map_err(|error| format!("Could not list the permissions of {}. {error}", driver.name))
-    })
-    .await
+pub async fn agent_sign_in(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+    method: String,
+) -> Result<(), String> {
+    with_agent(&app, projects, project, agent, move |driver, root| acp::sign_in(driver, &root, &method)).await
 }
 
 /// The skills and the commands.
 #[tauri::command]
-pub async fn agent_offer(projects: State<'_, Projects>, project: String, agent: String) -> Result<Offer, String> {
-    with_agent(projects, project, agent, |driver, root| {
+pub async fn agent_offer(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+) -> Result<Offer, String> {
+    with_agent(&app, projects, project, agent, |driver, root| {
         (driver.offer)(driver, &root)
             .map_err(|error| format!("Could not list the skills and commands of {}. {error}", driver.name))
     })
@@ -114,6 +123,7 @@ pub async fn agent_offer(projects: State<'_, Projects>, project: String, agent: 
 /// Starts an agent in the project folder. `credits` names KrakenCode in its commits.
 #[tauri::command]
 pub async fn agent_open(
+    app: AppHandle,
     agents: State<'_, Agents>,
     projects: State<'_, Projects>,
     project: String,
@@ -121,7 +131,7 @@ pub async fn agent_open(
     credits: bool,
     events: Channel<Event>,
 ) -> Result<u32, String> {
-    let session = with_agent(projects, project, agent, move |driver, root| {
+    let session = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {
             if let Err(error) = events.send(event) {
                 eprintln!("could not report an agent event: {error}");

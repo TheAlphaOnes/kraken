@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import Button from "../../ui/Button.vue";
-import { AGENTS } from "./agents";
+import { useAgentsStore } from "./agents/agents-store";
 import ApprovalCard from "./ApprovalCard.vue";
 import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
 import CopyButton from "./CopyButton.vue";
@@ -21,9 +21,10 @@ const emit = defineEmits<{
   openSubagent: [id: string];
 }>();
 
+const agents = useAgentsStore();
 const isWorking = computed(() => message.status === "working");
 /** The message keeps the name of its agent. */
-const provider = computed(() => AGENTS.find(({ name }) => name === message.agent)?.id ?? "");
+const provider = computed(() => agents.all.find(({ name }) => name === message.agent)?.id ?? "");
 const blocks = computed(() => toBlocks(message.parts));
 
 const text = computed(() => (isWorking.value ? "" : replyText(message)));

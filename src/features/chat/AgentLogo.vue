@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Cpu } from "reicon-vue";
+
 /** The marks belong to their owners. They only say which agent it is. */
 const LOGOS: Readonly<Record<string, { box: string; path: string }>> = {
   claude: {
@@ -30,6 +32,8 @@ const { agent, size } = defineProps<{ agent: string; size: number }>();
   >
     <path :d="LOGOS[agent].path" fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" />
   </svg>
+  <!-- An agent that the user added. -->
+  <Cpu v-else class="logo" :size="size" aria-hidden="true" />
 </template>
 
 <style scoped>

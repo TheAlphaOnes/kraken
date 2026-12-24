@@ -1,84 +1,74 @@
-//! What differs between the agents. A new one is a file like `codex.rs` and an
-//! entry in `AGENTS`.
+//! What differs between the agents. A new one is a file like `codex.rs`, or like
+//! `opencode.rs` when it speaks ACP, and an entry in `built_in`.
 
 use std::{
     path::Path,
     process::{Command, Stdio},
 };
 
-use serde::Serialize;
-
 use super::{
-    claude::CLAUDE,
-    codex::CODEX,
+    claude, codex,
     credit::Credit,
-    environment,
-    opencode::OPENCODE,
-    protocol::{Mode, Model, Offer, Protocol},
+    environment, opencode,
+    protocol::{Listing, Offer, Protocol},
 };
 
-static AGENTS: [Driver; 3] = [CLAUDE, CODEX, OPENCODE];
+/// Those that come with the app. The user can add others, see `added.rs`.
+pub fn built_in() -> [Driver; 3] {
+    [claude::driver(), codex::driver(), opencode::driver()]
+}
 
 pub struct Driver {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub program: &'static str,
-    pub args: &'static [&'static str],
-    pub environment: &'static [(&'static str, &'static str)],
+    pub id: String,
+    pub name: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub environment: Vec<(String, String)>,
     pub hidden_environment: &'static [&'static str],
-    /// Succeeds when the user is signed in. `None` if no login is needed.
-    pub login_check: Option<&'static [&'static str]>,
-    pub login_command: &'static str,
-    pub install_url: &'static str,
+    /// `None` if no login is needed, or if the listing tells.
+    pub login: Option<Login>,
+    pub install_url: Option<String>,
     pub credit: Credit,
-    pub protocol: fn(&Path) -> Box<dyn Protocol>,
-    pub models: fn(&Driver, &Path) -> Result<Vec<Model>, String>,
-    pub modes: fn(&Driver, &Path) -> Result<Vec<Mode>, String>,
+    pub protocol: fn(&Driver, &Path) -> Box<dyn Protocol>,
+    /// Only asked when the program is there.
+    pub listing: fn(&Driver, &Path) -> Result<Listing, String>,
     pub offer: fn(&Driver, &Path) -> Result<Offer, String>,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum AgentState {
-    Ready,
-    Missing { install_url: &'static str },
-    SignedOut { command: &'static str },
+pub struct Login {
+    /// Succeeds when the user is signed in.
+    pub check: &'static [&'static str],
+    pub command: &'static str,
 }
 
 impl Driver {
-    pub fn find(id: &str) -> Result<&'static Self, String> {
-        AGENTS
-            .iter()
-            .find(|agent| agent.id == id)
-            .ok_or_else(|| format!("KrakenCode does not know the agent “{id}”."))
-    }
-
-    pub fn state(&self, root: &Path) -> Result<AgentState, String> {
-        if environment::find(self.program).is_none() {
-            return Ok(AgentState::Missing { install_url: self.install_url });
+    pub fn list(&self, root: &Path) -> Result<Listing, String> {
+        if environment::find(&self.program).is_none() {
+            return Ok(Listing::Missing { install_url: self.install_url.clone() });
         }
-        let Some(check) = self.login_check else { return Ok(AgentState::Ready) };
-        let status = self
-            .program(root)?
-            .args(check)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|error| format!("Could not start {}: {error}", self.name))?;
-        Ok(if status.success() {
-            AgentState::Ready
-        } else {
-            AgentState::SignedOut { command: self.login_command }
-        })
+        if let Some(login) = &self.login {
+            let status = self
+                .program(root)?
+                .args(login.check)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|error| format!("Could not start {}: {error}", self.name))?;
+            if !status.success() {
+                return Ok(Listing::SignedOut { command: Some(login.command.to_owned()), methods: Vec::new() });
+            }
+        }
+        (self.listing)(self, root)
+            .map_err(|error| format!("Could not list the models of {}. {error}", self.name))
     }
 
     /// The program alone, in the user's environment.
     pub fn program(&self, root: &Path) -> Result<Command, String> {
-        let path = environment::find(self.program)
+        let path = environment::find(&self.program)
             .ok_or_else(|| format!("{} is not installed.", self.name))?;
         let mut command = Command::new(path);
-        command.env_clear().envs(environment::variables()).envs(self.environment.iter().copied());
+        command.env_clear().envs(environment::variables()).envs(self.environment.iter().cloned());
         for name in self.hidden_environment {
             command.env_remove(name);
         }
@@ -89,7 +79,7 @@ impl Driver {
     /// The program, ready to talk.
     pub fn command(&self, root: &Path) -> Result<Command, String> {
         let mut command = self.program(root)?;
-        command.args(self.args);
+        command.args(&self.args);
         Ok(command)
     }
 }
@@ -105,25 +95,37 @@ mod tests {
     fn installed_agents_tell_what_they_offer() {
         let root = std::env::temp_dir();
         std::thread::scope(|scope| {
-            for agent in &AGENTS {
+            for agent in built_in() {
                 let root = &root;
                 scope.spawn(move || {
-                    let state = agent.state(root).unwrap();
-                    assert!(matches!(state, AgentState::Ready), "{} is not ready", agent.name);
-                    let models = (agent.models)(agent, root).unwrap();
+                    let listing = agent.list(root).unwrap();
+                    let Listing::Ready { models, modes } = listing else { panic!("{} is not ready", agent.name) };
                     println!("{}: {} models, first {:?}", agent.name, models.len(), models.first());
                     assert!(models.iter().all(|model| !model.id.is_empty() && !model.name.is_empty()));
                     assert!(models.iter().any(|model| model.efforts.len() > 1), "{} has no efforts", agent.name);
-                    let modes = (agent.modes)(agent, root).unwrap();
                     println!("{}: modes {:?}", agent.name, modes.iter().map(|mode| &mode.name).collect::<Vec<_>>());
                     assert_eq!(modes.iter().filter(|mode| mode.is_default).count(), 1);
                     assert!(modes.iter().all(|mode| !(mode.is_default && mode.is_risky)));
-                    let Offer { skills, commands } = (agent.offer)(agent, root).unwrap();
+                    let Offer { skills, commands } = (agent.offer)(&agent, root).unwrap();
                     println!("{}: {} skills, {} commands", agent.name, skills.len(), commands.len());
                     assert!(skills.iter().all(|skill| !skill.id.is_empty()));
                     assert!(!commands.is_empty() && commands.iter().all(|command| !command.id.is_empty()));
                 });
             }
         });
+    }
+
+    /// OpenCode stands in for the agents that the user can add.
+    #[test]
+    #[ignore = "needs OpenCode on this machine"]
+    fn an_agent_tells_everything_through_the_protocol_alone() {
+        let (driver, root) = (opencode::driver(), std::env::temp_dir());
+        let listing = super::super::acp::listing(&driver, &root).unwrap();
+        let Listing::Ready { models, modes } = listing else { panic!("{listing:?}") };
+        println!("{} models, modes {modes:?}", models.len());
+        assert_eq!(models.iter().filter(|model| model.is_default).count(), 1);
+        let offer = super::super::acp::offer(&driver, &root).unwrap();
+        println!("{} commands", offer.commands.len());
+        assert!(!offer.commands.is_empty());
     }
 }
