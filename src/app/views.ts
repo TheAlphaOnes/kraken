@@ -22,12 +22,12 @@ export const VIEWS: readonly View[] = [
   { id: "editor", label: "Editor", icon: Code },
   { id: "graph", label: "Graph", icon: Hierarchy },
   { id: "terminal", label: "Terminal", icon: TerminalSquare },
-  { id: "usage", label: "Usage", icon: ChartBar },
 ];
 
-/** Opens from the left sidebar, so the bottom bar has no button for it. */
+/** These open from the left sidebar, so the bottom bar has no button for them. */
+export const USAGE_VIEW: View = { id: "usage", label: "Usage", icon: ChartBar };
 export const SETTINGS_VIEW: View = { id: "settings", label: "Settings", icon: Gear };
 
 export function viewLabel(id: ViewId): string {
-  return [...VIEWS, SETTINGS_VIEW].find((view) => view.id === id)?.label ?? "";
+  return [...VIEWS, USAGE_VIEW, SETTINGS_VIEW].find((view) => view.id === id)?.label ?? "";
 }

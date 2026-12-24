@@ -57,6 +57,12 @@ pub trait Dialect: Send {
         Ok(())
     }
 
+    /// The way to use the login that the user has already, for an agent that
+    /// wants to be told before a session is opened.
+    fn known_login(&self, _answer: &Value) -> Option<Value> {
+        None
+    }
+
     /// The mode to work in when the user chose none.
     fn start_mode(&self) -> Option<&str> {
         None
@@ -100,7 +106,11 @@ pub fn protocol(driver: &Driver, root: &Path) -> Box<dyn Protocol> {
 
 /// Asks the agent itself, in a session that is closed again.
 pub fn listing(driver: &Driver, root: &Path) -> Result<Listing, String> {
-    let acp = probe(driver, root, None, START_TIME, Duration::ZERO)?;
+    listing_as(driver, root, Box::new(Plain))
+}
+
+pub fn listing_as(driver: &Driver, root: &Path, dialect: Box<dyn Dialect>) -> Result<Listing, String> {
+    let acp = probe(driver, root, dialect, None, START_TIME, Duration::ZERO)?;
     if acp.is_signed_out {
         return Ok(Listing::SignedOut { command: acp.sign_in_command(driver), methods: acp.sign_in_methods() });
     }
@@ -108,13 +118,17 @@ pub fn listing(driver: &Driver, root: &Path) -> Result<Listing, String> {
 }
 
 pub fn offer(driver: &Driver, root: &Path) -> Result<Offer, String> {
-    let acp = probe(driver, root, None, START_TIME, COMMANDS_TIME)?;
+    offer_as(driver, root, Box::new(Plain))
+}
+
+pub fn offer_as(driver: &Driver, root: &Path, dialect: Box<dyn Dialect>) -> Result<Offer, String> {
+    let acp = probe(driver, root, dialect, None, START_TIME, COMMANDS_TIME)?;
     Ok(Offer { skills: Vec::new(), commands: acp.commands })
 }
 
 /// Waits until the user has signed in, which most agents do in a browser.
 pub fn sign_in(driver: &Driver, root: &Path, method: &str) -> Result<(), String> {
-    let acp = probe(driver, root, Some(method), SIGN_IN_TIME, Duration::ZERO)?;
+    let acp = probe(driver, root, Box::new(Plain), Some(method), SIGN_IN_TIME, Duration::ZERO)?;
     if acp.is_signed_out { Err(format!("{} is still not signed in.", driver.name)) } else { Ok(()) }
 }
 
@@ -122,11 +136,12 @@ pub fn sign_in(driver: &Driver, root: &Path, method: &str) -> Result<(), String>
 fn probe(
     driver: &Driver,
     root: &Path,
+    dialect: Box<dyn Dialect>,
     sign_in: Option<&str>,
     time: Duration,
     commands_time: Duration,
 ) -> Result<Acp, String> {
-    let mut acp = Acp::new(root, &driver.name, Box::new(Plain));
+    let mut acp = Acp::new(root, &driver.name, dialect);
     acp.sign_in = sign_in.map(str::to_owned);
     let (process, received) = Process::spawn(&mut driver.command(root)?)?;
     let mut out = Output::default();
@@ -654,10 +669,9 @@ impl Acp {
                 if let Err(message) = self.dialect.accept(result) {
                     return self.give_up(message, out);
                 }
-                match self.sign_in.take() {
-                    Some(method) => {
-                        out.send(self.calls.call(Call::Authenticate, "authenticate", json!({ "methodId": method })));
-                    }
+                let chosen = self.sign_in.take().map(|method| json!({ "methodId": method }));
+                match chosen.or_else(|| self.dialect.known_login(result)) {
+                    Some(login) => out.send(self.calls.call(Call::Authenticate, "authenticate", login)),
                     None => self.open_session(out),
                 }
             }

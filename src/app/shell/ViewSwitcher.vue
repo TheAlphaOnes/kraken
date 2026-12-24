@@ -15,7 +15,7 @@ const end = useCssMotionValue(highlight, "--end", Math.max(0, activeIndex.value)
 // The front edge leaves first and the back edge follows, so the highlight
 // stretches across the icons between the two views.
 watch(activeIndex, (next, previous) => {
-  if (next < 0) return; // Settings has no button here. The highlight fades out.
+  if (next < 0) return; // Usage and settings have no button here. The highlight fades out.
   if (previous < 0) {
     start.jump(next);
     end.jump(next);

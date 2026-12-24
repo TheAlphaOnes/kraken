@@ -1,0 +1,28 @@
+//! Sarvam Code, through the Agent Client Protocol.
+//! <https://www.sarvam.ai/products/coding-agents>
+
+use super::{
+    acp,
+    credit::Credit,
+    driver::{Driver, Login},
+    history,
+};
+
+pub fn driver() -> Driver {
+    Driver {
+        id: "sarvam".to_owned(),
+        name: "Sarvam Code".to_owned(),
+        program: "sarvam-code".to_owned(),
+        args: vec!["acp".to_owned()],
+        environment: Vec::new(),
+        hidden_environment: &[],
+        login: Some(Login { check: &["login", "status"], command: "sarvam-code login" }),
+        install_url: Some("https://www.sarvam.ai/products/coding-agents".to_owned()),
+        credit: Credit::Note,
+        protocol: acp::protocol,
+        listing: acp::listing,
+        offer: acp::offer,
+        limits: None,
+        history: Some(history::sarvam),
+    }
+}

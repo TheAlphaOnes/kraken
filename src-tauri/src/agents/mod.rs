@@ -7,8 +7,10 @@ mod antigravity;
 mod claude;
 mod codex;
 mod credit;
+mod cursor;
 mod driver;
 mod environment;
+mod grok;
 mod history;
 mod iso_time;
 mod opencode;
@@ -16,6 +18,7 @@ mod preview;
 mod process;
 mod protocol;
 pub mod registry;
+mod sarvam;
 mod rpc;
 mod session;
 
