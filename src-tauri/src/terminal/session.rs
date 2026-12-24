@@ -42,7 +42,6 @@ use super::{
     frame::Encoder,
     images::{self, ImageFilter},
     input::InputEncoder,
-    logo,
     protocol::{
         Event, FindResult, FindStep, Input, Link, PasteResult, PointerAction, PointerButton,
         PointerInput, Size, Theme,
@@ -288,9 +287,6 @@ impl Engine {
         // Image data comes through the terminal itself. Programs cannot make
         // the app read files, because output can come from another machine.
         terminal.set_kitty_image_storage_limit(IMAGE_MEMORY)?;
-
-        // The logo goes in before the shell's first prompt, so it stays above it.
-        terminal.vt_write(logo::banner(size.cols).as_bytes());
 
         let output = shell.clone();
         let size_source = reported_size.clone();
