@@ -4,7 +4,6 @@
 mod frame;
 mod images;
 mod input;
-mod logo;
 mod protocol;
 mod session;
 mod shell;
