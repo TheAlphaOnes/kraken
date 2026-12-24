@@ -73,6 +73,17 @@ export interface ReplyOptions {
   signal: AbortSignal;
 }
 
+/** What the agent already did in a folder, also outside KrakenCode. */
+export interface PastSession {
+  id: string;
+  title: string;
+  /** In milliseconds. */
+  updatedAt: number;
+}
+
+/** What was said in one, in order. */
+export type Said = { by: "user"; text: string } | { by: "agent"; event: AgentEvent };
+
 /** Answers the last message. After an abort it ends as soon as it can. */
 export type Answer = (messages: readonly Message[], options: ReplyOptions) => AsyncIterable<AgentEvent>;
 
@@ -94,5 +105,8 @@ export interface Agent {
   /** Waits for the user. `method` is the id of a way to sign in. */
   signIn: (project: string, method: string) => Promise<void>;
   offer: (project: string) => Promise<Offer>;
-  connect: (project: string) => Connection;
+  pastSessions: (project: string) => Promise<PastSession[]>;
+  recall: (project: string, session: string) => Promise<Said[]>;
+  /** `earlier` is the id of a session to go on with. */
+  connect: (project: string, earlier?: string) => Connection;
 }

@@ -10,6 +10,7 @@ import {
   ChevronRight,
   FolderAdd,
   FolderOpen,
+  History,
   Magnifier,
   MinusCircle,
   MoreH,
@@ -174,6 +175,11 @@ async function createChat(path: string) {
   emit("chat");
 }
 
+async function continueSession(path: string) {
+  await createChat(path);
+  if (openPath.value === path) chats.isContinuing = true;
+}
+
 /** A new chat in the open project, or the first one there is. */
 async function newChat() {
   const current = projects.value.find(({ path }) => path === openPath.value);
@@ -231,6 +237,7 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
   };
   const use = [
     { label: "New chat", icon: ChatPlus, run: () => void createChat(path) },
+    { label: "Continue a session", icon: History, run: () => void continueSession(path) },
     { label: "Show in Finder", icon: FolderOpen, run: () => void reveal(path) },
   ];
   openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : [...use, remove]);

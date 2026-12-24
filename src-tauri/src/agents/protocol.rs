@@ -33,6 +33,8 @@ pub enum Event {
     SubagentEnd { id: String, failed: bool },
     /// What a subagent does: its text, its thinking and its tools.
     SubagentWork { id: String, work: Box<Event> },
+    /// Where the agent keeps what was said. With it, the chat can go on later.
+    Session { id: String },
     Approval(Approval),
     /// The agent no longer needs the answer.
     ApprovalEnd { id: String },
@@ -276,6 +278,8 @@ impl Output {
 /// The language an agent speaks. It starts no process and does no I/O, so each
 /// one can be tested with plain messages. One prompt runs at a time.
 pub trait Protocol: Send {
+    /// Goes on with an earlier session, whose id was checked. Before the program starts.
+    fn resume(&mut self, session: &str, program: &mut Program);
     /// Gives the agent the tools of the app, before the program starts.
     fn connect(&mut self, _bridge: &Bridge, _program: &mut Program) {}
     fn start(&mut self, out: &mut Output);

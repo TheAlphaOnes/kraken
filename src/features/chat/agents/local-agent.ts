@@ -23,17 +23,19 @@ export function localAgent(id: string, name: string, command?: string, icon?: st
     listing: (project) => agentApi.listing(project, id),
     signIn: (project, method) => agentApi.signIn(project, id, method),
     offer: (project) => agentApi.offer(project, id),
-    connect: (project) => connect(project, id),
+    pastSessions: (project) => agentApi.pastSessions(project, id),
+    recall: (project, session) => agentApi.recall(project, id, session),
+    connect: (project, earlier) => connect(project, id, earlier),
   };
 }
 
-function connect(project: string, agent: string): Connection {
+function connect(project: string, agent: string, earlier: string | null = null): Connection {
   let session: Session | null = null;
   let isClosed = false;
 
-  async function open(others: string[]): Promise<Session> {
+  async function open(others: string[], earlier: string | null): Promise<Session> {
     const events = new EventQueue<LocalEvent>();
-    const id = await agentApi.open(project, agent, useSettingsStore().creditsKraken, others, (event) =>
+    const id = await agentApi.open(project, agent, useSettingsStore().creditsKraken, earlier, others, (event) =>
       events.push(event),
     );
     session = { id, events };
@@ -42,7 +44,7 @@ function connect(project: string, agent: string): Connection {
     return { id, events };
   }
 
-  /** The next message starts a new session. */
+  /** The next message goes on with the same session, in a new program. */
   function end() {
     if (!session) return;
     session.events.push({ type: "exited", message: "This chat was closed." });
@@ -55,12 +57,30 @@ function connect(project: string, agent: string): Connection {
     end();
   }
 
-  async function* answer(
+  async function* answer(...[messages, options]: Parameters<Connection["answer"]>): AsyncGenerator<AgentEvent> {
+    if (session || earlier === null) return yield* reply(messages, options, null);
+    let isThere = false;
+    try {
+      for await (const event of reply(messages, options, earlier)) {
+        isThere ||= event.type === "session";
+        yield event;
+      }
+    } catch (reason) {
+      if (isThere || options.signal.aborted || isClosed) throw reason;
+      // The agent no longer has it. A new one gets the messages instead.
+      console.error("Could not go on with the session of the agent.", reason);
+      end();
+      yield* reply(messages, options, null);
+    }
+  }
+
+  async function* reply(
     messages: Parameters<Connection["answer"]>[0],
     { model, effort, mode, isRisky, others, signal }: Parameters<Connection["answer"]>[1],
+    resumed: string | null,
   ): AsyncGenerator<AgentEvent> {
     // A new session knows nothing, also after a switch from another agent.
-    const isNew = session === null;
+    const isNew = session === null && resumed === null;
     const prompt = {
       ...(await toPrompt(messages, isNew)),
       model,
@@ -69,7 +89,7 @@ function connect(project: string, agent: string): Connection {
       isRisky,
     };
     if (signal.aborted) return;
-    const { id, events } = session ?? (await open(others));
+    const { id, events } = session ?? (await open(others, resumed));
     const fail = (reason: unknown) => events.push({ type: "failed", message: String(reason) });
     if (signal.aborted) return;
 
@@ -94,6 +114,7 @@ function connect(project: string, agent: string): Connection {
     try {
       agentApi.prompt(id, prompt).catch(fail);
       for (let event = await next(); event; event = await next()) {
+        if (event.type === "session") earlier = event.id;
         if (event.type !== "approval") yield event;
         else {
           const { id: approval } = event;

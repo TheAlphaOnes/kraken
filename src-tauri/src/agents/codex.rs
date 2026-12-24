@@ -10,6 +10,7 @@ use std::{
 use serde_json::{Map, Value, json};
 
 use super::{
+    past::{self, PastSession, Said},
     bridge::{self, Bridge},
     credit::Credit,
     driver::{Driver, Login},
@@ -47,6 +48,8 @@ pub fn driver() -> Driver {
         offer,
         limits: Some(limits),
         history: Some(history::codex),
+        past: past_sessions,
+        recall,
     }
 }
 
@@ -222,6 +225,8 @@ struct Codex {
     /// Added to those of the user.
     settings: Value,
     thread: Option<String>,
+    /// A thread to go on with, in place of a new one.
+    earlier: Option<String>,
     /// A prompt that waits until the thread is there.
     waiting: Option<Prompt>,
     turn: Option<String>,
@@ -255,6 +260,7 @@ impl Codex {
             calls: Calls::default(),
             settings: json!({}),
             thread: None,
+            earlier: None,
             waiting: None,
             turn: None,
             is_running: false,
@@ -362,17 +368,26 @@ impl Codex {
             (Call::Initialize, Ok(_)) => {
                 out.send(rpc::notice("initialized", json!({})));
                 // The strictest rules. Each turn brings its own.
-                let params = json!({
+                let mut params = json!({
                     "cwd": self.root,
                     "approvalPolicy": "untrusted",
                     "approvalsReviewer": "user",
                     "sandbox": "read-only",
                     "config": self.settings,
                 });
-                out.send(self.calls.call(Call::StartThread, "thread/start", params));
+                let method = match self.earlier.take() {
+                    Some(thread) => {
+                        params["threadId"] = json!(thread);
+                        params["excludeTurns"] = json!(true);
+                        "thread/resume"
+                    }
+                    None => "thread/start",
+                };
+                out.send(self.calls.call(Call::StartThread, method, params));
             }
             (Call::StartThread, Ok(result)) => {
                 let thread = text(result, "/thread/id").to_owned();
+                out.emit(Event::Session { id: thread.clone() });
                 if let Some(prompt) = self.waiting.take() {
                     self.start_turn(&thread, prompt, out);
                 }
@@ -740,7 +755,54 @@ impl Codex {
     }
 }
 
+/// Those that the user began. Codex leaves out what other programs did with it.
+fn past_sessions(driver: &Driver, root: &Path) -> Result<Vec<PastSession>, String> {
+    let params = json!({ "cwd": root, "limit": 100, "sortKey": "updated_at" });
+    Ok(ask(driver, root, "thread/list", params)?
+        .iter()
+        .filter_map(|thread| {
+            let name = Some(text(thread, "/name")).filter(|name| !name.is_empty()).unwrap_or(text(thread, "/preview"));
+            let title = Some(past::title(name)).filter(|title| !title.is_empty())?;
+            Some(PastSession { id: text(thread, "/id").to_owned(), title, updated_at: thread["updatedAt"].as_i64()? * 1000 })
+        })
+        .collect())
+}
+
+fn recall(driver: &Driver, root: &Path, id: &str) -> Result<Vec<Said>, String> {
+    past::check_id(id)?;
+    let answer = ask_for(driver, root, "thread/read", json!({ "threadId": id, "includeTurns": true }), |message| {
+        let is_answer = message.pointer("/result/thread").is_some() || message.get("error").is_some();
+        is_answer.then(|| message.clone())
+    })?;
+    if answer.get("error").is_some() {
+        return Err(text(&answer, "/error/message").to_owned());
+    }
+    let mut codex = Codex::new(root);
+    let mut said = Vec::new();
+    for item in list(&answer, "/result/thread/turns").iter().flat_map(|turn| list(turn, "/items")) {
+        let events = match text(item, "/type") {
+            "userMessage" => {
+                let words: Vec<_> = list(item, "/content").iter().map(|input| text(input, "/text")).collect();
+                let words = past::spoken(&words.join("\n")).to_owned();
+                if !words.is_empty() {
+                    said.push(Said::User { text: words });
+                }
+                continue;
+            }
+            "agentMessage" => vec![Event::Text { text: format!("{}\n\n", text(item, "/text")) }],
+            "webSearch" => codex.end_item(item),
+            _ => codex.start_item(item).into_iter().chain(codex.end_item(item)).collect(),
+        };
+        said.extend(events.into_iter().map(|event| Said::Agent { event }));
+    }
+    Ok(past::newest(said))
+}
+
 impl Protocol for Codex {
+    fn resume(&mut self, session: &str, _program: &mut Program) {
+        self.earlier = Some(session.to_owned());
+    }
+
     fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {
         let server = json!({
             "command": bridge.program,

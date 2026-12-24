@@ -92,7 +92,7 @@ pub fn sarvam(_: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> 
 }
 
 /// Where an agent keeps its files, unless the user moved them.
-fn home(variable: &str, usual: &str) -> Result<PathBuf, String> {
+pub fn home(variable: &str, usual: &str) -> Result<PathBuf, String> {
     match environment::variables().get(variable) {
         Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
         _ => Ok(std::env::home_dir().ok_or("The home folder was not found.")?.join(usual)),
