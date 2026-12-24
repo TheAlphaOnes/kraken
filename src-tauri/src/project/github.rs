@@ -488,8 +488,8 @@ pub fn create(root: &Path, branch: &str, new: &NewPullRequest) -> Result<PullReq
 }
 
 /// A folder of its own with the branch of the pull request, or the one that already has it.
-pub fn check_out(root: &Path, home: &Path, number: u64) -> Result<Worktree, String> {
-    let gh = Gh::find(root)?;
+fn check_out(gh: Gh, home: &Path, number: u64) -> Result<Worktree, String> {
+    let root = &gh.root.clone();
     let found = gh.json(&["pr", "view", &number.to_string(), "--json", "headRefName,isCrossRepository"])?;
     if found["isCrossRepository"] == false
         && let Some(open) = worktrees::find(root, home, words_of(&found, "headRefName"))?
@@ -661,7 +661,7 @@ pub async fn github_check_out(
 ) -> Result<Worktree, String> {
     let (home, config) = (projects.worktrees()?, config_folder(&app)?);
     with_root(projects, project, move |root| {
-        let mut made = check_out(root, &home, number)?;
+        let mut made = check_out(Gh::find(root)?, &home, number)?;
         worktrees::prepare(root, &mut made, worktrees::setup_of(&config, root));
         Ok(made)
     })
@@ -827,6 +827,25 @@ mod tests {
         let work = work(&root, "main").unwrap();
         assert!(work.patch.contains("+2") && work.template.is_some());
         assert!(super::work(&root, "--output=x").is_err());
+    }
+
+    #[test]
+    fn a_branch_that_is_open_is_not_opened_twice() {
+        let pair = Pair::new("gh-open");
+        let root = pair.repo.root();
+        let (home, other) = (pair.server.join("worktrees"), pair.server.join("other"));
+        let check_out = |name: &str| {
+            let answer = format!("echo '{{\"headRefName\":\"{name}\",\"isCrossRepository\":false}}'");
+            super::check_out(fake(&pair, &answer), &home, 12)
+        };
+        let path = |made: Worktree| serde_json::to_value(&made).unwrap()["path"].as_str().unwrap().to_owned();
+        assert_eq!(path(check_out("main").unwrap()), root.to_string_lossy(), "the project itself");
+        pair.repo.git(&["worktree", "add", "-q", "-b", "elsewhere", &other.to_string_lossy()]);
+        assert!(check_out("elsewhere").unwrap_err().contains("other. Open that folder"));
+        let own = worktrees::add(&root, &home, "own", "main").unwrap();
+        let expected = path(own);
+        assert_eq!(path(check_out("kraken/own").unwrap()), expected);
+        assert!(!asked(&pair).contains("pr checkout"));
     }
 
     #[test]
