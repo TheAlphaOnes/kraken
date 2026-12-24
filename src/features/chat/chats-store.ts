@@ -213,7 +213,7 @@ export const useChatsStore = defineStore("chats", () => {
   function open(id: string): void {
     const chat = all.get(id);
     if (!chat) return;
-    isContinuing.value = false;
+    isResuming.value = false;
     activeIds.set(chat.project, id);
     shownSubagent.value = null;
     error.value = null;
@@ -233,7 +233,7 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /** The open chat is empty, and shows the sessions that the agents already have. */
-  const isContinuing = shallowRef(false);
+  const isResuming = shallowRef(false);
 
   /** Whether a session of an agent belongs to a chat here. */
   function hasSession(project: string, agent: Agent, { id }: PastSession): boolean {
@@ -243,7 +243,7 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /** Makes a chat of a session that an agent already has. Throws when the agent cannot tell what was said. */
-  async function continueSession(project: string, agent: Agent, past: PastSession): Promise<void> {
+  async function resumeSession(project: string, agent: Agent, past: PastSession): Promise<void> {
     const messages = recalledMessages(await agent.recall(project, past.id), agent.name, past.updatedAt);
     const { id } = add(project, {
       title: past.title,
@@ -515,9 +515,9 @@ export const useChatsStore = defineStore("chats", () => {
     subagentsOf,
     shownSubagent,
     showSubagent,
-    isContinuing,
+    isResuming,
     hasSession,
-    continueSession,
+    resumeSession,
     isWaiting,
     setUp,
     load,
