@@ -3,7 +3,7 @@ import type { Hub, PullRequest } from "./github-api";
 import type { Sync } from "./publish-api";
 
 export type ActionId =
-  "commit" | "commitAndPush" | "push" | "pull" | "pullRequest" | "publishRepository" | "setUpGithub";
+  "commit" | "commitAndPush" | "push" | "pull" | "join" | "pullRequest" | "publishRepository" | "setUpGithub";
 
 export interface Action {
   id: ActionId;
@@ -31,7 +31,7 @@ export function actionsFor({ head, sync, hub, picked, hasMessage }: State): Acti
   const noFiles = picked === 0 ? "Choose the files first" : "";
   const noMessage = hasMessage ? "" : "Write a message first";
   const noServer = remote ? "" : "The repository has no server";
-  const isApart = behind > 0 ? (ahead > 0 ? "The server has other new commits" : "Pull what is new first") : "";
+  const isApart = behind > 0 ? (ahead > 0 ? "Get the new commits of the server first" : "Pull what is new first") : "";
   const open = openPullRequest(hub);
   const isMain = head?.branch === sync?.defaultBranch;
   const forGithub: Action[] =
@@ -68,14 +68,13 @@ export function actionsFor({ head, sync, hub, picked, hasMessage }: State): Acti
       label: !isPublished ? "Publish the branch" : ahead > 0 ? `Push ${counted(ahead, "commit")}` : "Push",
       reason: noBranch || noServer || isApart || (isPublished && ahead === 0 ? "Nothing to push" : ""),
     },
-    {
-      id: "pull",
-      label: behind > 0 ? `Pull ${counted(behind, "commit")}` : "Pull",
-      reason:
-        noBranch ||
-        noServer ||
-        (behind === 0 ? "Nothing new on the server" : ahead > 0 ? "Both sides have new commits" : ""),
-    },
+    ahead > 0 && behind > 0
+      ? { id: "join", label: `Get ${counted(behind, "new commit")}`, reason: noBranch }
+      : {
+          id: "pull",
+          label: behind > 0 ? `Pull ${counted(behind, "commit")}` : "Pull",
+          reason: noBranch || noServer || (behind === 0 ? "Nothing new on the server" : ""),
+        },
     ...forGithub,
   ];
 }
@@ -97,7 +96,7 @@ export function nextAction(state: State, pushesCommits: boolean): Action | null 
   const { ahead = 0, behind = 0, remote = null, isPublished = false } = state.sync ?? {};
   if (!state.head?.branch) return null;
   if (!remote) return find("publishRepository");
-  if (behind > 0) return find("pull");
+  if (behind > 0) return find(ahead > 0 ? "join" : "pull");
   if (ahead > 0) return find("push");
   // One that is merged or closed is finished, and everything of the branch is in it.
   const isNew = isPublished && state.hub?.type === "ready" && !state.hub.pullRequest;
