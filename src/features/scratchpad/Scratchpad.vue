@@ -8,6 +8,7 @@ import { Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import Suggestion from "@tiptap/suggestion";
 import { Editor, EditorContent } from "@tiptap/vue-3";
+import { beforeLeaving } from "../../lib/leaving";
 import { readValue } from "../../lib/local-store";
 import { krakenOf } from "../project/kraken-api";
 import SuggestionMenu from "../../ui/suggestions/SuggestionMenu.vue";
@@ -122,7 +123,9 @@ onMounted(async () => {
   });
 });
 
+const forget = beforeLeaving(() => timer !== undefined && store());
 onBeforeUnmount(() => {
+  forget();
   isGone = true;
   if (timer !== undefined) void store();
   editor.value?.destroy();

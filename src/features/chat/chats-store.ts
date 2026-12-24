@@ -1,5 +1,6 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
+import { beforeLeaving } from "../../lib/leaving";
 import { krakenOf } from "../project/kraken-api";
 import { useProjectStore } from "../project/project-store";
 import type { Connection } from "./agents/agent";
@@ -126,7 +127,7 @@ export const useChatsStore = defineStore("chats", () => {
         window.setTimeout(() => void save(id), SAVE_DELAY),
       );
   }
-  window.addEventListener("pagehide", () => [...timers.keys()].forEach((id) => void save(id)));
+  beforeLeaving(() => Promise.all([...timers.keys()].map(save)));
 
   const loaded = new Set<string>();
 

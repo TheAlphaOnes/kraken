@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, shallowRef, watch } from "vue";
+import { beforeLeaving } from "../../lib/leaving";
 import { useSettingsStore } from "../../lib/settings";
 import { paintTheme } from "../../lib/theme";
 import { themesApi } from "./api";
@@ -54,7 +55,7 @@ export const useThemesStore = defineStore("themes", () => {
     watch(current, ({ base, colors }) => paintTheme(base, colors), { immediate: true });
     void read();
     themesApi.onChange(read).catch((reason) => (problem.value = String(reason)));
-    window.addEventListener("pagehide", () => timer !== undefined && void save());
+    beforeLeaving(() => timer !== undefined && save());
   }
 
   function choose({ name }: Theme): void {

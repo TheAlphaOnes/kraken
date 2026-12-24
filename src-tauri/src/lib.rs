@@ -2,6 +2,7 @@ mod agents;
 mod downloads;
 mod dropped_files;
 mod key_repeat;
+mod leaving;
 mod project;
 mod terminal;
 mod themes;
@@ -9,16 +10,13 @@ mod window_controls;
 
 use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
 
-/// Starts the app again, as if the user opened it anew.
-#[tauri::command]
-fn restart_app(app: tauri::AppHandle) {
-    app.restart();
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     key_repeat::enable();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(leaving::menu).on_menu_event(leaving::on_menu_event);
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(project::Projects::default())
@@ -26,6 +24,8 @@ pub fn run() {
         .manage(terminal::Terminals::default())
         .manage(agents::Agents::default())
         .manage(dropped_files::DroppedFiles::default())
+        .manage(leaving::Leaving::default())
+        .on_window_event(leaving::on_window_event)
         .on_window_event(dropped_files::remember)
         .on_page_load(|webview, page| {
             if page.event() == PageLoadEvent::Started {
@@ -33,7 +33,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            restart_app,
+            leaving::restart_app,
+            leaving::leave_now,
             window_controls::set_window_controls_visible,
             project::project_list,
             project::project_choose,

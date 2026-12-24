@@ -1,6 +1,7 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, shallowReactive, shallowRef, watch } from "vue";
 import { Text, type ChangeSpec, type EditorState, type StateEffect } from "@codemirror/state";
+import { beforeLeaving } from "../../lib/leaving";
 import { readValue, writeValue } from "../../lib/local-store";
 import { filesOf } from "../project/api";
 import { baseName, parentFolder, useProjectStore } from "../project/project-store";
@@ -280,7 +281,7 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
     },
     { immediate: true },
   );
-  window.addEventListener("pagehide", () => void storeSession());
+  beforeLeaving(storeSession);
 
   return {
     files: computed(() => [...files.values()]),
