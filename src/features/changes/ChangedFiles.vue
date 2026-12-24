@@ -11,13 +11,14 @@ import type { Change } from "../project/git-api";
 import { baseName, parentFolder } from "../project/project-store";
 import { useChangesStore } from "./changes-store";
 import LineCount from "./LineCount.vue";
+import ScopePicker from "./ScopePicker.vue";
 
 /** The right sidebar of the changes: the files of the next commit, and its message. */
 const { agent } = defineProps<{ agent?: string }>();
 
 const changes = useChangesStore();
 const publish = usePublishStore();
-const { files, active, chosen, comments, picked } = storeToRefs(changes);
+const { scope, files, active, chosen, comments, picked } = storeToRefs(changes);
 const query = shallowRef("");
 const shown = computed(() =>
   (files.value ?? []).filter(({ path }) => path.toLowerCase().includes(query.value.trim().toLowerCase())),
@@ -32,6 +33,7 @@ async function discard() {
 }
 
 function handleKey(event: KeyboardEvent, file: Change) {
+  if (scope.value) return;
   if (event.key === " ") changes.pick(file.path);
   else if (event.key === "Backspace" || event.key === "Delete") discarding.value = file;
   else return;
@@ -43,7 +45,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
   <section class="files" aria-label="Changed files">
     <header class="header" data-tauri-drag-region>
       <CheckBox
-        v-if="files?.length"
+        v-if="files?.length && !scope"
         class="all"
         :on="picked.length === files.length"
         :some="picked.length > 0"
@@ -51,9 +53,9 @@ function handleKey(event: KeyboardEvent, file: Change) {
         title="All files of the next commit"
         @toggle="changes.pick()"
       />
-      <h2 class="title">Changed files</h2>
+      <ScopePicker class="scope" />
       <span v-if="files?.length" class="count">{{
-        picked.length === files.length ? files.length : `${picked.length} of ${files.length}`
+        scope || picked.length === files.length ? files.length : `${picked.length} of ${files.length}`
       }}</span>
     </header>
     <label v-if="files && files.length > 1" class="search">
@@ -70,8 +72,9 @@ function handleKey(event: KeyboardEvent, file: Change) {
       />
     </label>
     <ul v-if="shown.length > 0" class="list">
-      <li v-for="file in shown" :key="file.path" class="row">
+      <li v-for="file in shown" :key="file.path" class="row" :class="{ fixed: scope }">
         <CheckBox
+          v-if="!scope"
           class="pick"
           :on="changes.isPicked(file.path)"
           tabindex="-1"
@@ -94,6 +97,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
           <LineCount class="lines" :change="file" />
         </button>
         <button
+          v-if="!scope"
           type="button"
           class="discard"
           tabindex="-1"
@@ -106,7 +110,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
       </li>
     </ul>
     <p v-else-if="files?.length" class="empty">Nothing matches your search.</p>
-    <CommitBox class="bottom" :paths="picked" :agent="agent" />
+    <CommitBox v-if="!scope" class="bottom" :paths="picked" :agent="agent" />
     <ConfirmDialog
       v-if="discarding"
       title="Discard the changes?"
@@ -139,7 +143,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
   font-size: var(--text-small);
 }
 
-.header > :not(.all) {
+.header > .count {
   pointer-events: none;
 }
 
@@ -154,7 +158,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
   z-index: 1;
 }
 
-.row .file {
+.row:not(.fixed) .file {
   padding-left: 32px;
 }
 
@@ -184,19 +188,13 @@ function handleKey(event: KeyboardEvent, file: Change) {
   opacity: 1;
 }
 
-.row:hover .lines,
-.file:focus-visible .lines {
+.row:not(.fixed):hover .lines,
+.row:not(.fixed) .file:focus-visible .lines {
   visibility: hidden;
 }
 
 .bottom {
   margin-top: auto;
-}
-
-.title {
-  margin: 0;
-  font-size: inherit;
-  font-weight: 600;
 }
 
 .count {

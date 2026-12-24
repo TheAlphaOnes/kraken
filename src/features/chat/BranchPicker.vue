@@ -218,7 +218,7 @@ function handleKey(event: KeyboardEvent) {
   </div>
 </template>
 
-<style scoped src="./workspace-menu.css"></style>
+<style scoped src="../../ui/picker-menu.css"></style>
 <style scoped>
 .menu {
   right: 0;

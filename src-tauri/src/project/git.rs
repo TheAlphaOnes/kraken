@@ -16,7 +16,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{files, program};
+use super::{files, program, remote};
 
 /// A message waits for this before it goes to the agent.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -243,25 +243,105 @@ fn hash(path: &Path) -> u64 {
     path.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// What the files are compared with, when it is not the last commit.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Scope {
+    /// Where the branch began: everything that it adds, committed or not.
+    Base { base: String },
+    /// What one commit did.
+    Commit { commit: String },
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Commit {
+    name: String,
+    subject: String,
+    author: String,
+    /// In milliseconds.
+    time: i64,
+}
+
+/// The last ones, the newest first.
+pub fn commits(root: &Path) -> Result<Vec<Commit>, String> {
+    if head(root)?.is_none_or(|head| head.commit.is_none()) {
+        return Ok(Vec::new());
+    }
+    let output = run(root, None, &["log", "--max-count=50", "-z", "--format=%H%x09%ct%x09%an%x09%s"], b"")?;
+    let commits = words(&output).filter_map(|line| {
+        let [name, time, author, subject] = line.splitn(4, '\t').collect::<Vec<_>>()[..] else { return None };
+        let time = time.parse::<i64>().ok()? * 1000;
+        Some(Commit { name: name.to_owned(), subject: subject.to_owned(), author: author.to_owned(), time })
+    });
+    Ok(commits.collect())
+}
+
+/// A commit, and the one before it. The first one has nothing before it.
+fn around(root: &Path, commit: &str) -> Result<[String; 2], String> {
+    check_tree(commit)?;
+    let before = run(root, None, &["rev-parse", "--verify", "--quiet", &format!("{commit}^1^{{commit}}")], b"");
+    let before = before.or_else(|_| run(root, None, &["hash-object", "-t", "tree", "--stdin"], b""))?;
+    Ok([first_line(&before), commit.to_owned()])
+}
+
+fn beginning(root: &Path, base: &str) -> Result<String, String> {
+    let base = remote::base_of(root, base)?;
+    let start = run(root, None, &["merge-base", &base, "HEAD"], b"");
+    start.map(|start| first_line(&start)).map_err(|_| "The two branches have nothing in common.".to_owned())
+}
+
+pub fn changes_in(root: &Path, scope: Option<&Scope>) -> Result<Option<Vec<Change>>, String> {
+    match scope {
+        None => changes(root),
+        Some(Scope::Base { base }) => changes_since(root, &beginning(root, base)?).map(Some),
+        Some(Scope::Commit { commit }) => {
+            let [before, after] = around(root, commit)?;
+            let output = run(root, None, &with_diff(&["--raw", "--numstat", "-z", &before, &after]), b"")?;
+            let mut changes = read_changes(&output);
+            changes.sort_by(|a, b| a.path.cmp(&b.path));
+            Ok(Some(changes))
+        }
+    }
+}
+
+pub fn patch_in(root: &Path, path: &str, scope: Option<&Scope>) -> Result<String, String> {
+    match scope {
+        None => patch(root, path),
+        Some(Scope::Base { base }) => patch_since(root, path, &beginning(root, base)?),
+        Some(Scope::Commit { commit }) => {
+            files::join(root, path)?;
+            let [before, after] = around(root, commit)?;
+            Ok(readable(run(root, None, &with_diff(&[&before, &after, "--", path]), b"")?))
+        }
+    }
+}
+
 /// All that changed since the last commit. `None` outside of a repository.
 pub fn changes(root: &Path) -> Result<Option<Vec<Change>>, String> {
     if !has_git(root) {
         return Ok(None);
     }
+    changes_since(root, &last_commit(root)?).map(Some)
+}
+
+fn changes_since(root: &Path, base: &str) -> Result<Vec<Change>, String> {
     let index = Index::copy(root)?;
     let untracked = listed(root, &index, &["--others"])?;
     let (small, large): (Vec<_>, Vec<_>) = untracked.into_iter().partition(|path| is_small(root, path));
     index.announce(root, &small)?;
-    let base = last_commit(root)?;
-    let output = run(root, Some(&index), &with_diff(&["--raw", "--numstat", "-z", &base]), b"")?;
+    let output = run(root, Some(&index), &with_diff(&["--raw", "--numstat", "-z", base]), b"")?;
     let mut changes = read_changes(&output);
     changes.extend(large.into_iter().map(|path| Change { path, kind: Kind::Added, added: None, removed: None }));
     changes.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Some(changes))
+    Ok(changes)
 }
 
 /// The changes of one file since the last commit, as Git writes them.
 pub fn patch(root: &Path, path: &str) -> Result<String, String> {
+    patch_since(root, path, &last_commit(root)?)
+}
+
+fn patch_since(root: &Path, path: &str, base: &str) -> Result<String, String> {
     files::join(root, path)?;
     let index = Index::copy(root)?;
     let untracked = listed(root, &index, &["--others", "--", path])?;
@@ -269,11 +349,12 @@ pub fn patch(root: &Path, path: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     index.announce(root, &untracked)?;
-    let output = run(root, Some(&index), &with_diff(&[&last_commit(root)?, "--", path]), b"")?;
-    if output.len() > LARGEST_PATCH {
-        return Ok(String::new());
-    }
-    Ok(String::from_utf8_lossy(&output).into_owned())
+    Ok(readable(run(root, Some(&index), &with_diff(&[base, "--", path]), b"")?))
+}
+
+/// Nothing for one that nobody would read.
+fn readable(patch: Vec<u8>) -> String {
+    if patch.len() > LARGEST_PATCH { String::new() } else { String::from_utf8_lossy(&patch).into_owned() }
 }
 
 /// Remembers every file that Git does not ignore. `None` outside of a repository.
@@ -573,6 +654,30 @@ pub(super) mod tests {
         assert!(patch(&root, ":(top) ü.txt").unwrap().contains("+new\n"));
         assert!(patch(&root, "../outside.txt").is_err());
         assert_eq!(repo.git(&["status", "--porcelain"]), before, "what the user staged is as it was");
+    }
+
+    #[test]
+    fn compares_with_the_base_and_shows_one_commit() {
+        let repo = Repo::new("scope");
+        let root = repo.root();
+        repo.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+        repo.commit();
+        repo.git(&["switch", "-qc", "work"]);
+        repo.write("app/a.txt", "one\n2\n");
+        repo.commit();
+        repo.write("app/new.txt", "new\n");
+        let base = Scope::Base { base: "main".into() };
+        let expected = vec![change("a.txt", Kind::Changed, 1, 1), change("new.txt", Kind::Added, 1, 0)];
+        assert_eq!(changes_in(&root, Some(&base)).unwrap(), Some(expected));
+        assert!(patch_in(&root, "a.txt", Some(&base)).unwrap().contains("+2"));
+        assert!(changes_in(&root, Some(&Scope::Base { base: "--output=x".into() })).is_err());
+
+        let all = commits(&root).unwrap();
+        assert_eq!((all.len(), all[0].subject.as_str(), all[0].author.as_str()), (2, "x", "t"));
+        let of = |i: usize| Scope::Commit { commit: all[i].name.clone() };
+        assert_eq!(changes_in(&root, Some(&of(0))).unwrap(), Some(vec![change("a.txt", Kind::Changed, 1, 1)]));
+        assert_eq!(changes_in(&root, Some(&of(1))).unwrap().unwrap().len(), 3, "the first commit");
+        assert!(patch_in(&root, "a.txt", Some(&of(0))).unwrap().contains("-two\n+2"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-/* The two menus of the row above the message box. */
+/* A quiet button with a list above it. The parent places the list. */
 .picker {
   position: relative;
   min-width: 0;

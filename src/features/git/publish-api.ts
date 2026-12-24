@@ -22,6 +22,8 @@ export interface Sync {
 /** Takes the path of a project or of a worktree. */
 export function publishOf(project: string) {
   return {
+    /** Begins a repository in a folder that is in none. */
+    init: () => invoke<void>("git_init", { project }),
     /** Commits these files and nothing else. Returns the name of the commit. */
     commit: (branch: string, paths: string[], message: string) =>
       invoke<string>("git_commit", { project, branch, paths, message }),
