@@ -9,6 +9,7 @@ import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Switch from "../../ui/Switch.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
+import { useAgentsStore } from "../chat/agents/agents-store";
 import ThemePicker from "../themes/ThemePicker.vue";
 import SettingRow from "./SettingRow.vue";
 import { SHORTCUTS } from "./shortcuts";
@@ -42,19 +43,18 @@ const SEND_KEYS = [
 ] as const;
 
 const settings = useSettingsStore();
+const agents = useAgentsStore();
 const query = shallowRef("");
 const confirmingReset = shallowRef(false);
 
-const matches = (...texts: string[]) =>
-  texts.join(" ").toLowerCase().includes(query.value.trim().toLowerCase());
+const matches = (...texts: string[]) => texts.join(" ").toLowerCase().includes(query.value.trim().toLowerCase());
 
-const showsRow = (id: keyof typeof ROWS, section: string) =>
-  matches(section, ROWS[id].title, ROWS[id].description);
+const showsRow = (id: keyof typeof ROWS, section: string) => matches(section, ROWS[id].title, ROWS[id].description);
 
 const shown = computed(() => ({
   theme: matches("Appearance", "Theme", "Colors"),
   motion: matches("Motion", "Animations", "Snappy"),
-  agents: matches("Agents", "Claude", "Codex", "OpenCode"),
+  agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
   credits: showsRow("credits", "Agents"),
   send: showsRow("send", "Chat"),
   editorFontSize: showsRow("editorFontSize", "Editor"),
@@ -65,9 +65,7 @@ const shown = computed(() => ({
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
 }));
-const shortcuts = computed(() =>
-  SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)),
-);
+const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)));
 const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy);
 const showsEditor = computed(() => shown.value.editorFontSize || shown.value.wrap);
 const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shortcuts.value.length === 0);

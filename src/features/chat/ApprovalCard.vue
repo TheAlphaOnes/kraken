@@ -17,7 +17,7 @@ const WISHES: Record<Approval["kind"], string> = {
   run: "run",
 };
 
-const title = computed(() => `${agent} wants to ${WISHES[approval.kind]}`);
+const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wants to ${WISHES[approval.kind]}`));
 </script>
 
 <template>
@@ -25,7 +25,12 @@ const title = computed(() => `${agent} wants to ${WISHES[approval.kind]}`);
     <p class="title" role="status">{{ title }}</p>
     <pre class="target">{{ approval.target }}</pre>
     <CodeBlock v-if="approval.output" class="preview" :code="approval.output" :language="approval.language" />
-    <div class="choices">
+    <div v-if="approval.options" class="choices">
+      <Button v-for="{ id, name } in approval.options" :key="id" @click="emit('answer', { option: id })">
+        {{ name }}
+      </Button>
+    </div>
+    <div v-else class="choices">
       <Button variant="primary" @click="emit('answer', 'once')">Allow</Button>
       <Button v-if="approval.always" @click="emit('answer', 'always')">{{ approval.always }}</Button>
       <Button class="deny" @click="emit('answer', 'deny')">Deny</Button>

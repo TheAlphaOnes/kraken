@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef } from "vue";
 import AgentLogo from "../AgentLogo.vue";
-import { AGENTS } from "../agents";
 import type { Agent, Model } from "../agents/agent";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import ComposerDrawer from "./ComposerDrawer.vue";
@@ -21,7 +20,7 @@ const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close
 
 const agent = computed(() => agents.agentOf(setup));
 const label = computed(() => [agent.value.name, setup.model?.name].filter(Boolean).join(", "));
-const agentIndex = computed(() => AGENTS.indexOf(agent.value));
+const agentIndex = computed(() => agents.all.indexOf(agent.value));
 
 /** The second line of an agent. */
 function summaryOf(other: Agent): string {
@@ -45,7 +44,8 @@ function chooseAgent(other: Agent) {
 }
 
 function stepAgent(step: number) {
-  chooseAgent(AGENTS[(agentIndex.value + step + AGENTS.length) % AGENTS.length]);
+  const { length } = agents.all;
+  chooseAgent(agents.all[(agentIndex.value + step + length) % length]);
 }
 
 function choose(owner: Agent, model: Model) {
@@ -71,7 +71,7 @@ function choose(owner: Agent, model: Model) {
         <div class="agents" role="group" aria-label="Agents">
           <span class="marker" :style="{ '--index': agentIndex }" aria-hidden="true" />
           <button
-            v-for="other in AGENTS"
+            v-for="other in agents.all"
             :key="other.id"
             type="button"
             class="agent"

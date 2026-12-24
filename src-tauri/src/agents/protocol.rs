@@ -60,15 +60,33 @@ pub struct Approval {
     pub preview: Option<Preview>,
     /// What "always" means for this agent. Missing when it cannot be chosen.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub always: Option<&'static str>,
+    pub always: Option<String>,
+    /// The answers of the agent itself, for a question that yes and no do not
+    /// answer. Empty for the usual ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ApprovalOption>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ApprovalOption {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Choice {
     Once,
     Always,
     Deny,
+    /// The id of an `ApprovalOption`.
+    Option(String),
+}
+
+impl Choice {
+    pub fn allows(&self) -> bool {
+        matches!(self, Self::Once | Self::Always)
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -175,6 +193,23 @@ impl Mode {
             })
             .collect()
     }
+}
+
+/// Whether an agent can work, and what the user can choose for it.
+#[derive(Debug, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Listing {
+    Ready { models: Vec<Model>, modes: Vec<Mode> },
+    Missing { install_url: Option<String> },
+    /// The user runs the command in a terminal, or starts one of the methods here.
+    SignedOut { command: Option<String>, methods: Vec<SignIn> },
+}
+
+/// A way to sign in that the agent handles by itself.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct SignIn {
+    pub id: String,
+    pub name: String,
 }
 
 /// What a protocol wants to happen: messages for the agent, events for the chat.

@@ -1,4 +1,4 @@
-//! JSON-RPC, which Codex and OpenCode both speak.
+//! JSON-RPC, which Codex and the agents behind `acp.rs` speak.
 
 use std::collections::HashMap;
 
