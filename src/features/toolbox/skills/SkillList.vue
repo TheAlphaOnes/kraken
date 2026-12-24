@@ -254,9 +254,7 @@ onMounted(focus);
     <footer class="footer">
       <span class="hint">
         {{
-          projects.openPath
-            ? "Anyone can publish on skills.sh, so look first."
-            : "Open a project to add skills to it."
+          projects.openPath ? "Anyone can publish on skills.sh, so look first." : "Open a project to add skills to it."
         }}
       </span>
       <span class="keys" aria-hidden="true">
