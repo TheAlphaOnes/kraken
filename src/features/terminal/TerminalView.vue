@@ -73,12 +73,18 @@ function selectAt(index: number) {
 function handleShortcut(event: KeyboardEvent) {
   // Elsewhere Ctrl belongs to the programs in the terminal, so Shift is added.
   const modifier = isMac ? event.metaKey && !event.altKey : event.ctrlKey && event.shiftKey;
-  if (!modifier) return;
   const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
+  // The views take Cmd/Ctrl+1 to 5, so the terminal's own tabs add Alt on a Mac.
+  const tabModifier = isMac ? event.metaKey && event.altKey : modifier;
+  if (digit && tabModifier) {
+    event.preventDefault();
+    selectAt(Number(digit) - 1);
+    return;
+  }
+  if (!modifier) return;
   if (event.code === "KeyT") void openTerminal();
   else if (event.code === "KeyW" && activeId.value !== null) void requestClose(activeId.value);
   else if (event.code === "KeyF") showFind();
-  else if (digit) selectAt(Number(digit) - 1);
   else return;
   event.preventDefault();
 }
