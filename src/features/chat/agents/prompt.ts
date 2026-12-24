@@ -52,6 +52,7 @@ function askedText({ content }: UserMessage, home: string): string {
       if (typeof piece === "string") return piece;
       if (piece.kind === "skill") return `$${piece.id}`;
       if (piece.kind === "drawing") return `@${home}${piece.id}`;
+      if (piece.kind === "issue") return `${piece.label} (${piece.id})`;
       return piece.kind === "file" ? `@${piece.id}` : piece.label;
     })
     .join("");

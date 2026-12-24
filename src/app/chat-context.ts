@@ -2,6 +2,7 @@ import type { Ref } from "vue";
 import type { Comment } from "../features/changes/changes-store";
 import type { ChatAction } from "../features/chat/composer/commands";
 import type { Mention } from "../features/chat/conversation";
+import { useGithubStore } from "../features/git/github-store";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { terminalApi } from "../features/terminal/api";
 import { titleOf, useTerminalsStore } from "../features/terminal/terminals-store";
@@ -37,6 +38,11 @@ export async function findMentions(): Promise<Mention[]> {
       kind: "drawing" as const,
       id: drawings.pathOf(drawing),
       label: drawing.name,
+    })),
+    ...useGithubStore().issues.map(({ number, title, url }) => ({
+      kind: "issue" as const,
+      id: url,
+      label: `#${number} ${title}`,
     })),
     ...files.map((path) => ({ kind: "file" as const, id: path, label: baseName(path) })),
   ];

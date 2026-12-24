@@ -147,25 +147,60 @@ pub fn add_worktree(root: &Path, home: &Path, title: &str, base: &str) -> Result
     if head(root)?.is_none_or(|head| head.commit.is_none()) {
         return Err("Make a first commit. A worktree begins at one.".to_owned());
     }
+    let (branch, folder) = free_place(root, home, &slug(title, "work"))?;
+    let place = folder.to_string_lossy();
+    run_for(LONG_PATIENCE, root, None, &["worktree", "add", "--no-track", "-b", &branch, &place, base], b"")?;
+    Ok(Worktree { path: project_in(root, &folder, &branch)?, branch })
+}
+
+/// The same, but `fill` opens the branch. When it fails, the folder goes away again.
+pub fn add_empty_worktree(
+    root: &Path,
+    home: &Path,
+    name: &str,
+    fill: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<Worktree, String> {
+    let (_, folder) = free_place(root, home, name)?;
+    let place = folder.to_string_lossy();
+    run_for(LONG_PATIENCE, root, None, &["worktree", "add", "--detach", &place], b"")?;
+    let made = fill(&folder).and_then(|()| {
+        let branch = head(&folder)?.and_then(|head| head.branch).ok_or("No branch was opened.")?;
+        Ok(Worktree { path: project_in(root, &folder, &branch)?, branch })
+    });
+    made.map_err(|error| match run_for(LONG_PATIENCE, root, None, &["worktree", "remove", "--force", &place], b"") {
+        Ok(_) => error,
+        Err(left) => format!("{error}\nThe folder “{place}” is left over. {left}"),
+    })
+}
+
+/// The worktree of the app that has a branch open.
+pub fn worktree_of(root: &Path, home: &Path, branch: &str) -> Result<Option<Worktree>, String> {
+    let open = branches(root)?.into_iter().find(|open| !open.is_remote && open.name == branch).and_then(|open| open.folder);
+    let Some(folder) = open.map(PathBuf::from).filter(|folder| folder.starts_with(home) && folder.is_dir()) else { return Ok(None) };
+    Ok(Some(Worktree { path: project_in(root, &folder, branch)?, branch: branch.to_owned() }))
+}
+
+/// A new branch and a new folder of that name.
+fn free_place(root: &Path, home: &Path, name: &str) -> Result<(String, PathBuf), String> {
     let project = slug(&root.file_name().unwrap_or_default().to_string_lossy(), "project");
-    let name = slug(title, "work");
     // Two projects can have the same name.
     let home = home.join(format!("{project}-{:08x}", hash(root) as u32));
     fs::create_dir_all(&home).map_err(|error| format!("Could not make the folder of the worktrees: {error}"))?;
-    let (branch, folder) = (1..)
-        .map(|count| if count == 1 { name.clone() } else { format!("{name}-{count}") })
+    (1..)
+        .map(|count| if count == 1 { name.to_owned() } else { format!("{name}-{count}") })
         .map(|name| (format!("kraken/{name}"), home.join(name)))
         .find(|(branch, folder)| !folder.exists() && !has_ref(root, &format!("refs/heads/{branch}")))
-        .ok_or("There is no free name for the worktree.")?;
-    let place = folder.to_string_lossy();
-    run_for(LONG_PATIENCE, root, None, &["worktree", "add", "--no-track", "-b", &branch, &place, base], b"")?;
-    // The project can be a folder inside of the repository.
+        .ok_or_else(|| "There is no free name for the worktree.".to_owned())
+}
+
+/// The project can be a folder inside of the repository.
+fn project_in(root: &Path, folder: &Path, branch: &str) -> Result<String, String> {
     let prefix = first_line(&run(root, None, &["rev-parse", "--show-prefix"], b"")?);
     let path = folder.join(prefix.trim_end_matches('/'));
     if !path.is_dir() {
-        return Err(format!("The branch “{base}” does not have the folder of this project."));
+        return Err(format!("The branch “{branch}” does not have the folder of this project."));
     }
-    Ok(Worktree { path: path.to_string_lossy().trim_end_matches('/').to_owned(), branch })
+    Ok(path.to_string_lossy().trim_end_matches('/').to_owned())
 }
 
 /// Removes the folder of a worktree. Its branch stays. Git refuses when it has changes that are not committed.

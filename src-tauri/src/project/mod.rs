@@ -1,6 +1,7 @@
 //! The folders the user works in.
 
 mod files;
+pub mod github;
 mod git;
 mod kraken;
 mod program;
@@ -86,6 +87,11 @@ impl Projects {
         root.cloned().ok_or_else(|| "This project is not in the list. Open its folder again.".to_owned())
     }
 
+    /// Where the app keeps the worktrees that it made.
+    fn worktrees(&self) -> Result<PathBuf, String> {
+        Ok(self.lock()?.worktrees.clone())
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, Contents>, String> {
         self.0.lock().map_err(|error| error.to_string())
     }
@@ -123,6 +129,18 @@ impl Projects {
         state.open = Some(Open { root, _watcher: watcher });
         state.entered = None;
         Ok(())
+    }
+
+    fn add(&self, app: &AppHandle, folder: &Path) -> Result<ProjectInfo, String> {
+        let root = folder.canonicalize().map_err(|error| format!("Could not open this folder: {error}"))?;
+        {
+            let mut state = self.lock()?;
+            if !state.known.contains(&root) {
+                state.known.push(root.clone());
+            }
+        }
+        self.save(app)?;
+        Ok(info(&root))
     }
 
     fn save(&self, app: &AppHandle) -> Result<(), String> {
@@ -214,15 +232,24 @@ pub async fn project_choose(
         .map_err(|error| error.to_string())?;
     let Some(choice) = choice else { return Ok(None) };
     let folder = choice.into_path().map_err(|error| error.to_string())?;
-    let root = folder.canonicalize().map_err(|error| format!("Could not open this folder: {error}"))?;
-    {
-        let mut state = projects.lock()?;
-        if !state.known.contains(&root) {
-            state.known.push(root.clone());
-        }
-    }
-    projects.save(&app)?;
-    Ok(Some(info(&root)))
+    projects.add(&app, &folder).map(Some)
+}
+
+/// Asks where, gets a repository of the internet there, and adds it to the list. Nothing after a cancel.
+#[tauri::command]
+pub async fn project_clone(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    address: String,
+) -> Result<Option<ProjectInfo>, String> {
+    let dialog = app.dialog().file().set_title("Choose where the new folder goes");
+    let folder = spawn_blocking(move || {
+        let Some(home) = dialog.blocking_pick_folder() else { return Ok(None) };
+        github::clone(&address, &home.into_path().map_err(|error| error.to_string())?).map(Some)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    folder.map(|folder| projects.add(&app, &folder)).transpose()
 }
 
 /// Puts a project in front.
@@ -352,13 +379,13 @@ pub async fn git_add_worktree(
     title: String,
     base: String,
 ) -> Result<Worktree, String> {
-    let home = projects.lock()?.worktrees.clone();
+    let home = projects.worktrees()?;
     with_root(projects, project, move |root| git::add_worktree(root, &home, &title, &base)).await
 }
 
 #[tauri::command]
 pub async fn git_remove_worktree(projects: State<'_, Projects>, project: String, worktree: String) -> Result<(), String> {
-    let home = projects.lock()?.worktrees.clone();
+    let home = projects.worktrees()?;
     let folder = self::worktree(&home, &worktree)?;
     with_root(projects, project, move |root| git::remove_worktree(root, &folder)).await
 }

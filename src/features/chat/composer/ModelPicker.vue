@@ -7,7 +7,7 @@ import { useAgentsStore, type Setup } from "../agents/agents-store";
 import ComposerDrawer from "./ComposerDrawer.vue";
 import ModelList from "./ModelList.vue";
 import PickerButton from "./PickerButton.vue";
-import { usePopup } from "./use-popup";
+import { usePopup } from "../../../ui/use-popup";
 
 const { setup } = defineProps<{ setup: Setup }>();
 const emit = defineEmits<{ close: []; change: [setup: Setup] }>();

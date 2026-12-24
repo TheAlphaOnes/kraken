@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Add, Check, Cloud, Hierarchy, Magnifier } from "reicon-vue";
+import { Add, Check, Cloud, Github, Hierarchy, Magnifier } from "reicon-vue";
+import { githubOf, type Listed } from "../git/github-api";
+import { useGithubStore } from "../git/github-store";
 import { baseName } from "../project/project-store";
 import { gitOf, type Branch } from "../project/git-api";
-import { usePopup } from "./composer/use-popup";
+import { usePopup } from "../../ui/use-popup";
+import { useChatsStore } from "./chats-store";
 
 /** The branch that is open, or the one where a new worktree begins. */
-const { folder, branch, isBase, isBusy } = defineProps<{
+const { project, folder, branch, isBase, isBusy } = defineProps<{
+  /** The path of the project. */
+  project: string;
   folder: string;
   branch: string;
   isBase?: boolean;
@@ -15,6 +20,7 @@ const { folder, branch, isBase, isBusy } = defineProps<{
 }>();
 const emit = defineEmits<{ choose: [branch: string]; close: [] }>();
 
+const chats = useChatsStore();
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
 const field = useTemplateRef<HTMLInputElement>("field");
@@ -27,9 +33,30 @@ const problem = shallowRef("");
 const isWorking = shallowRef(false);
 const activeIndex = shallowRef(0);
 
-type Option = Branch & { isNew?: boolean; note?: string };
+type Option = Branch & { isNew?: boolean; note?: string; pull?: Listed; isPullSearch?: boolean };
+
+const github = useGithubStore();
+/** Those of the repository, asked for when the search begins with a `#`. */
+const pulls = shallowRef<Listed[] | null>(null);
+const wantsPull = computed(() => query.value.trimStart().startsWith("#"));
+watch(wantsPull, async (wants) => {
+  if (!wants) return;
+  try {
+    pulls.value = await githubOf(folder).pullRequests();
+  } catch (reason) {
+    problem.value = textOf(reason);
+    pulls.value = [];
+  }
+});
+const pullOptions = computed<Option[]>(() => {
+  const wanted = query.value.trim().slice(1).trim().toLowerCase();
+  return (pulls.value ?? [])
+    .filter(({ number, title }) => String(number).startsWith(wanted) || title.toLowerCase().includes(wanted))
+    .map((pull) => ({ name: `#${pull.number} ${pull.title}`, isRemote: false, folder: null, pull }));
+});
 
 const options = computed<Option[]>(() => {
+  if (wantsPull.value) return pullOptions.value;
   const wanted = query.value.trim();
   const found = branches.value
     .filter(({ name }) => name.toLowerCase().includes(wanted.toLowerCase()))
@@ -39,19 +66,23 @@ const options = computed<Option[]>(() => {
       note: !isBase && option.folder && option.name !== branch ? `Open in ${baseName(option.folder)}` : undefined,
     }));
   const canCreate = !isBase && wanted && !branches.value.some(({ name }) => name === wanted);
-  return canCreate ? [...found, { name: wanted, isRemote: false, folder: null, isNew: true }] : found;
+  const more: Option[] = canCreate ? [{ name: wanted, isRemote: false, folder: null, isNew: true }] : [];
+  const search = { name: "Open a pull request", isRemote: false, folder: null, isPullSearch: true };
+  if (!wanted && github.hub?.type === "ready") more.push(search);
+  return [...found, ...more];
 });
 watch(query, () => (activeIndex.value = 0));
 watch(activeIndex, () => list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), {
   flush: "post",
 });
 
-const textOf = (reason: unknown) => String(reason).replace(/^Git: (error|fatal): /, "");
+const textOf = (reason: unknown) => String(reason).replace(/^(Git: (error|fatal)|GitHub): /, "");
 
 async function show() {
   open();
   query.value = "";
   problem.value = "";
+  pulls.value = null;
   activeIndex.value = 0;
   await nextTick();
   field.value?.focus();
@@ -62,8 +93,25 @@ async function show() {
   }
 }
 
+/** In a chat of its own, because this one belongs to another branch. */
+async function openPull({ number }: Listed) {
+  isWorking.value = true;
+  problem.value = "";
+  try {
+    const { path } = await githubOf(folder).checkOut(number);
+    leave();
+    chats.createIn(project, path);
+  } catch (reason) {
+    problem.value = textOf(reason);
+  } finally {
+    isWorking.value = false;
+  }
+}
+
 async function choose(option: Option) {
   if (isWorking.value || option.note) return;
+  if (option.isPullSearch) return void (query.value = "#");
+  if (option.pull) return openPull(option.pull);
   if (!isBase && option.name !== branch) {
     if (isBusy) {
       problem.value = "An agent works in this folder. Change the branch when it is done.";
@@ -146,16 +194,24 @@ function handleKey(event: KeyboardEvent) {
             @click="choose(option)"
           >
             <component
-              :is="option.isNew ? Add : option.isRemote ? Cloud : Hierarchy"
+              :is="
+                option.pull || option.isPullSearch ? Github : option.isNew ? Add : option.isRemote ? Cloud : Hierarchy
+              "
               class="icon"
               :size="14"
               aria-hidden="true"
             />
             <span class="name">{{ option.isNew ? `Create “${option.name}”` : option.name }}</span>
-            <span v-if="option.note" class="about">{{ option.note }}</span>
+            <span v-if="option.note || option.pull" class="about">{{ option.note ?? option.pull?.author }}</span>
             <Check v-else-if="option.name === branch" class="check" :size="14" aria-hidden="true" />
           </div>
-          <p v-if="options.length === 0 && !problem" class="note">No branch has this name.</p>
+          <p v-if="isWorking" class="note" role="status">
+            {{ wantsPull ? "Getting the branch…" : "Changing the branch…" }}
+          </p>
+          <p v-else-if="wantsPull && pulls === null" class="note">Asking GitHub…</p>
+          <p v-else-if="options.length === 0 && !problem" class="note">
+            {{ wantsPull ? "No open pull request matches." : "No branch has this name." }}
+          </p>
         </div>
       </div>
     </Transition>

@@ -9,7 +9,7 @@ use super::protocol::Prompt;
 
 /// The address of the KrakenCodeDev account, so GitHub shows its logo.
 pub const COMMIT: &str = "Co-Authored-By: KrakenCode <373135513+KrakenCodeDev@users.noreply.github.com>";
-const PULL_REQUEST: &str = "Generated with KrakenCode";
+pub const PULL_REQUEST: &str = "Generated with KrakenCode";
 
 /// How an agent learns of it.
 #[derive(Clone, Copy, PartialEq)]
