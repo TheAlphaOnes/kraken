@@ -49,7 +49,10 @@ export const useProjectStore = defineStore("project", () => {
     });
   }
 
-  /** Gets a repository of the internet and opens it. Throws, because its dialog shows what went wrong. */
+  /** The page to clone a repository is open. */
+  const isCloning = shallowRef(false);
+
+  /** Gets a repository of the internet and opens it. Throws, because its page shows what went wrong. */
   async function clone(address: string): Promise<boolean> {
     const made = await projectApi.clone(address);
     if (!made) return false;
@@ -98,7 +101,22 @@ export const useProjectStore = defineStore("project", () => {
     })
     .catch((reason) => (error.value = String(reason)));
 
-  return { projects, project, openPath, worktree, folder, isReady, error, revision, open, choose, clone, remove, listFiles };
+  return {
+    projects,
+    project,
+    openPath,
+    worktree,
+    folder,
+    isReady,
+    error,
+    revision,
+    isCloning,
+    open,
+    choose,
+    clone,
+    remove,
+    listFiles,
+  };
 });
 
 /** Puts files whose name matches before files whose folder matches. */

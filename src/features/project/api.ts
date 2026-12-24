@@ -25,11 +25,23 @@ export interface TextFile {
 
 export type Written = { type: "saved"; version: string } | { type: "changed" };
 
+/** Mirrors `src-tauri/src/project/github.rs`. */
+export interface Repository {
+  /** With its owner, such as `owner/name`. */
+  name: string;
+  description: string;
+  isPrivate: boolean;
+  /** Such as `2026-01-31T12:00:00Z`. Empty when nothing is in it. */
+  pushedAt: string;
+}
+
 export const projectApi = {
   list: () => invoke<{ projects: ProjectInfo[]; open: string | null }>("project_list"),
   /** Asks for a folder and adds it to the list. Null after a cancel. */
   choose: () => invoke<ProjectInfo | null>("project_choose"),
   /** Asks where, and gets a repository of the internet there. Null after a cancel. */
+  /** Those of the user on GitHub, the last changed first. Null without its program or a login. */
+  repositories: () => invoke<Repository[] | null>("github_repositories"),
   clone: (address: string) => invoke<ProjectInfo | null>("project_clone", { address }),
   open: (project: string) => invoke<void>("project_open", { project }),
   /** Watches the worktree of the chat in front too, or none. */

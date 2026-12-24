@@ -1,0 +1,134 @@
+/* A page that is one list, with a search above it and its keys below. */
+.page {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(var(--composer-width) + 2 * var(--space-3));
+  height: 100%;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-3) calc(var(--bottom-bar-clearance) - var(--space-1));
+  font-size: var(--text-small);
+}
+
+.search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  height: 48px;
+  padding-inline: var(--space-3);
+  color: var(--text-tertiary);
+}
+
+/* The list shows where the keyboard is, and the caret where the text goes. */
+.field {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-heading);
+}
+
+.field::placeholder {
+  color: var(--text-tertiary);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 36px;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-medium);
+  color: var(--text-secondary);
+}
+
+.entry.active {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+.title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.age {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-3) var(--space-3) 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.problem {
+  color: var(--text-danger);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keys {
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+}
+
+.back {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.back:hover {
+  color: var(--text-primary);
+}
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: var(--space-1);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font: 11px/18px var(--font-ui);
+  text-align: center;
+}

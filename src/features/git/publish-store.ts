@@ -1,5 +1,5 @@
 import { defineStore, storeToRefs } from "pinia";
-import { computed, reactive } from "vue";
+import { computed, reactive, shallowRef, watch } from "vue";
 import { useSettingsStore } from "../../lib/settings";
 import { gitOf } from "../project/git-api";
 import { useGitStore } from "../project/git-store";
@@ -24,6 +24,8 @@ interface Work {
   isWriting: boolean;
   problem: string;
   notice: Notice | null;
+  /** The one that the user writes now. */
+  pullRequest: NewPullRequest | null;
 }
 
 /** Commits what the user chose in the folder of the open chat. */
@@ -37,10 +39,20 @@ export const usePublishStore = defineStore("publish", () => {
   const byFolder = reactive(new Map<string, Work>());
   function workOf(place: string): Work {
     if (!byFolder.has(place))
-      byFolder.set(place, { message: "", doing: null, isWriting: false, problem: "", notice: null });
+      byFolder.set(place, {
+        message: "",
+        doing: null,
+        isWriting: false,
+        problem: "",
+        notice: null,
+        pullRequest: null,
+      });
     return byFolder.get(place)!;
   }
   const work = computed(() => workOf(folder.value ?? ""));
+  /** The page for a new pull request stands in the place of the changes. */
+  const isProposing = shallowRef(false);
+  watch(folder, () => (isProposing.value = false));
 
   /** Without the name of the program, which says nothing to the user. */
   const textOf = (reason: unknown) => String(reason).replace(/^(Git|GitHub): ((error|fatal): )?/, "");
@@ -91,10 +103,11 @@ export const usePublishStore = defineStore("publish", () => {
 
   /** Pushes first when there is something to push. */
   function createPullRequest(pullRequest: NewPullRequest): Promise<boolean> {
-    return run("Creating…", async (place) => {
+    return run("Creating…", async (place, mine) => {
       const branch = git.head?.branch ?? "";
       if (!sync.sync?.isPublished || sync.sync.ahead > 0) await publishOf(place).push(branch);
       const { number, url } = await githubOf(place).create(branch, pullRequest);
+      mine.pullRequest = null;
       void github.look();
       return { text: `Pull request #${number} is open`, url };
     });
@@ -167,6 +180,7 @@ export const usePublishStore = defineStore("publish", () => {
 
   return {
     work,
+    isProposing,
     commit,
     commitAndPush,
     push,

@@ -78,6 +78,7 @@ The user's current request comes before these.
 - Minimal and calm. No boxes, headers or lines that do no work. No glow, no purple gradients.
 - Colors, radii, shadows and durations come from `src/styles/tokens.css`. Icons come only from `reicon-vue`, except file types and logos.
 - Movement is smooth and never bounces: `glide()` from `src/ui/motion.ts`, 0.16 to 0.36 s. All of it obeys the animations setting, except what shows that work goes on, which has `data-progress`.
+- No forms in a modal. What the user writes gets a page in the center or a step in its place (`CommitStep.vue`), and a choice gets a list for the keyboard (`src/ui/list-page.css`). `ConfirmDialog` is only for a yes or no.
 - Build our own controls on semantic HTML. Everything works by keyboard and shows its focus.
 - Lists have a search and an empty state. What the user can make, they can undo or remove.
 - Copy is short, in sentence case. Buttons say what happens.
