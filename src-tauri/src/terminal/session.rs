@@ -42,6 +42,7 @@ use super::{
     frame::Encoder,
     images::{self, ImageFilter},
     input::InputEncoder,
+    logo,
     protocol::{
         Event, FindResult, FindStep, Input, Link, PasteResult, PointerAction, PointerButton,
         PointerInput, Size, Theme,
@@ -288,6 +289,9 @@ impl Engine {
         // the app read files, because output can come from another machine.
         terminal.set_kitty_image_storage_limit(IMAGE_MEMORY)?;
 
+        // The logo goes in before the shell's first prompt, so it stays above it.
+        terminal.vt_write(logo::banner(theme.background, size.cols).as_bytes());
+
         let output = shell.clone();
         let size_source = reported_size.clone();
         let bell = events;
@@ -327,7 +331,7 @@ impl Engine {
             input: InputEncoder::new()?,
             channel: None,
             ready: false,
-            changed: false,
+            changed: true,
             held_since: None,
             gesture: Gesture::new()?,
             press: PressEvent::new()?,
