@@ -9,6 +9,7 @@ mod program;
 pub mod publish;
 pub mod remote;
 mod search;
+pub mod trust;
 
 use std::{
     fs,
@@ -51,6 +52,10 @@ struct Contents {
     entered: Option<Open>,
     /// Where the app keeps the worktrees that it made.
     worktrees: PathBuf,
+    /// Where agents may start.
+    trusted: Vec<PathBuf>,
+    /// The worktrees with the work of somebody else. The others follow their project.
+    doubted: Vec<PathBuf>,
 }
 
 /// A folder in front. Only its files are watched.
@@ -65,6 +70,11 @@ struct Open {
 struct Saved {
     projects: Vec<PathBuf>,
     open: Option<PathBuf>,
+    /// `None` from a time before the question, when agents already worked in all of them.
+    #[serde(default)]
+    trusted: Option<Vec<PathBuf>>,
+    #[serde(default)]
+    doubted: Vec<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -93,6 +103,50 @@ impl Projects {
         root.cloned().ok_or_else(|| "This project is not in the list. Open its folder again.".to_owned())
     }
 
+    /// Whether agents may start in a folder that `root` gave.
+    fn trusts(&self, root: &Path) -> Result<bool, String> {
+        let state = self.lock()?;
+        let is_own = root.starts_with(&state.worktrees) && !state.doubted.iter().any(|doubted| doubted == root);
+        Ok(is_own || state.trusted.iter().any(|trusted| trusted == root))
+    }
+
+    fn trust(&self, app: &AppHandle, root: PathBuf) -> Result<(), String> {
+        {
+            let mut state = self.lock()?;
+            state.doubted.retain(|doubted| *doubted != root);
+            if !state.trusted.contains(&root) {
+                state.trusted.push(root);
+            }
+        }
+        self.save(app)
+    }
+
+    /// Asks for this worktree, unless the user was asked already.
+    fn doubt(&self, app: &AppHandle, root: PathBuf) -> Result<(), String> {
+        {
+            let mut state = self.lock()?;
+            if state.trusted.contains(&root) || state.doubted.contains(&root) {
+                return Ok(());
+            }
+            state.doubted.push(root);
+        }
+        self.save(app)
+    }
+
+    /// A folder that is gone. Another one can take its place.
+    fn forget_trust(&self, root: &Path) -> Result<(), String> {
+        let mut state = self.lock()?;
+        state.trusted.retain(|trusted| !trusted.starts_with(root));
+        state.doubted.retain(|doubted| !doubted.starts_with(root));
+        Ok(())
+    }
+
+    /// The folder of a project, for an agent to work in.
+    pub fn trusted_root(&self, project: &str) -> Result<PathBuf, String> {
+        let root = self.root(project)?;
+        if self.trusts(&root)? { Ok(root) } else { Err("An agent starts here only after you trust the folder, in its chat.".to_owned()) }
+    }
+
     /// Where the app keeps the worktrees that it made.
     fn worktrees(&self) -> Result<PathBuf, String> {
         Ok(self.lock()?.worktrees.clone())
@@ -110,13 +164,15 @@ impl Projects {
             // Before there was a list, the file held the path of the one project.
             Err(_) => {
                 let only = fs::read_to_string(folder.join(OLD_SAVED_NAME)).ok().map(PathBuf::from);
-                Saved { projects: only.clone().into_iter().collect(), open: only }
+                Saved { projects: only.clone().into_iter().collect(), open: only, ..Saved::default() }
             }
         };
         let home = app.path().app_data_dir().map_err(|error| error.to_string())?.join("worktrees");
         fs::create_dir_all(&home).map_err(|error| error.to_string())?;
         {
             let mut state = self.lock()?;
+            state.trusted = saved.trusted.unwrap_or_else(|| saved.projects.clone());
+            state.doubted = saved.doubted;
             state.known = saved.projects;
             // As Git tells the paths in it.
             state.worktrees = home.canonicalize().map_err(|error| error.to_string())?;
@@ -152,7 +208,7 @@ impl Projects {
     fn save(&self, app: &AppHandle) -> Result<(), String> {
         let state = self.lock()?;
         let open = state.open.as_ref().map(|open| open.root.clone());
-        let saved = Saved { projects: state.known.clone(), open };
+        let saved = Saved { projects: state.known.clone(), open, trusted: Some(state.trusted.clone()), doubted: state.doubted.clone() };
         let text = serde_json::to_string_pretty(&saved).map_err(|error| error.to_string())?;
         fs::write(config_folder(app)?.join(SAVED_NAME), text)
             .map_err(|error| format!("Could not remember the projects: {error}"))
@@ -299,6 +355,7 @@ pub async fn project_remove(
         if state.open.as_ref().is_some_and(|open| open.root == root) {
             state.open = None;
         }
+        state.trusted.retain(|trusted| *trusted != root);
     }
     projects.save(&app)
 }
@@ -415,10 +472,18 @@ pub async fn git_add_worktree(
 }
 
 #[tauri::command]
-pub async fn git_remove_worktree(projects: State<'_, Projects>, project: String, worktree: String) -> Result<(), String> {
+pub async fn git_remove_worktree(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    worktree: String,
+) -> Result<(), String> {
     let home = projects.worktrees()?;
     let folder = self::worktree(&home, &worktree)?;
-    with_root(projects, project, move |root| git::remove_worktree(root, &folder)).await
+    let gone = folder.clone();
+    with_root(projects.clone(), project, move |root| git::remove_worktree(root, &folder)).await?;
+    projects.forget_trust(&gone)?;
+    projects.save(&app)
 }
 
 #[tauri::command]

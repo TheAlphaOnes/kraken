@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use super::{
     Projects,
@@ -651,9 +651,17 @@ pub async fn github_issues(projects: State<'_, Projects>, project: String) -> Re
 }
 
 #[tauri::command]
-pub async fn github_check_out(projects: State<'_, Projects>, project: String, number: u64) -> Result<Worktree, String> {
+pub async fn github_check_out(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    number: u64,
+) -> Result<Worktree, String> {
     let home = projects.worktrees()?;
-    with_root(projects, project, move |root| check_out(root, &home, number)).await
+    let worktree = with_root(projects.clone(), project, move |root| check_out(root, &home, number)).await?;
+    // Anybody can open a pull request, with settings that start programs.
+    projects.doubt(&app, projects.root(worktree.path())?)?;
+    Ok(worktree)
 }
 
 #[tauri::command]

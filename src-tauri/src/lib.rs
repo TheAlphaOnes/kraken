@@ -64,6 +64,8 @@ pub fn run() {
             project::project_duplicate,
             project::project_trash,
             project::project_enter,
+            project::trust::project_doubts,
+            project::trust::project_trust,
             project::git_head,
             project::git_branches,
             project::git_switch,

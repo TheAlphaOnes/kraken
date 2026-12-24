@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, useTemplateRef, watch } from "vue";
+import { computed, nextTick, useTemplateRef, watch } from "vue";
 import { Add } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
-import { useProjectStore } from "../project/project-store";
+import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
@@ -17,6 +17,7 @@ import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
+import TrustQuestion from "./TrustQuestion.vue";
 import UserMessage from "./UserMessage.vue";
 import WaitingMessages from "./WaitingMessages.vue";
 import WorkspaceRow from "./WorkspaceRow.vue";
@@ -33,7 +34,7 @@ const { chat, actions, findMentions, readMention } = defineProps<{
 
 const emit = defineEmits<{ openUsage: []; openChanges: [] }>();
 
-const { project } = storeToRefs(useProjectStore());
+const { project, folder, doubts } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
 const agents = useAgentsStore();
 const limits = useLimitsStore();
@@ -74,6 +75,11 @@ function answer(approval: Approval, choice: Choice) {
 function resume() {
   if (chat.messages.length > 0) chats.create(chat.project);
   chats.isResuming = true;
+}
+
+async function startWriting() {
+  await nextTick(); // The message box takes the place of the question.
+  composer.value?.focus();
 }
 
 function startNew() {
@@ -150,9 +156,10 @@ function startNew() {
         />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
+      <TrustQuestion v-if="doubts" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
-        v-if="chat.isLoaded"
+        v-else-if="chat.isLoaded"
         ref="composer"
         :chat-id="chat.id"
         :setup="chat.setup"

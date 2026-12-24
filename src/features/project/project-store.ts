@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { computed, shallowRef, watch } from "vue";
-import { filesOf, projectApi, type ProjectInfo } from "./api";
+import { filesOf, projectApi, type ProjectInfo, type Starts } from "./api";
 
 /**
  * The folders that the user opened, and the one in front. Everything else that
@@ -18,6 +18,28 @@ export const useProjectStore = defineStore("project", () => {
   const error = shallowRef<string | null>(null);
   /** Goes up when files in the open project or its worktree change, whoever changed them. */
   const revision = shallowRef(0);
+
+  /** What starts in the open folder together with an agent. Null when the user trusts it. */
+  const doubts = shallowRef<Starts[] | null>(null);
+  watch(
+    folder,
+    async (place) => {
+      doubts.value = null;
+      if (!place) return;
+      // Rust starts no agent there in any case. This only asks.
+      const found = await projectApi.doubts(place).catch((reason) => ((error.value = String(reason)), null));
+      if (place === folder.value) doubts.value = found;
+    },
+    { immediate: true },
+  );
+
+  /** Agents may start in the open folder from now on. */
+  async function trust(): Promise<void> {
+    const place = folder.value;
+    if (!place) return;
+    await projectApi.trust(place);
+    if (place === folder.value) doubts.value = null;
+  }
 
   const project = computed(() => projects.value.find(({ path }) => path === openPath.value) ?? null);
 
@@ -110,6 +132,8 @@ export const useProjectStore = defineStore("project", () => {
     isReady,
     error,
     revision,
+    doubts,
+    trust,
     isCloning,
     open,
     choose,
