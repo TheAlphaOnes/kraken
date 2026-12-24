@@ -84,6 +84,8 @@ export interface Agent {
   name: string;
   /** What an agent runs that the user added. Missing for those of the app. */
   command?: string;
+  /** An SVG in one color. Missing for those of the app, which have their own logos. */
+  icon?: string;
   listing: (project: string) => Promise<AgentListing>;
   /** Waits for the user. `method` is the id of a way to sign in. */
   signIn: (project: string, method: string) => Promise<void>;

@@ -18,6 +18,7 @@ const RANGES = [
   { value: "7", label: "7 days" },
   { value: "30", label: "30 days" },
   { value: "90", label: "90 days" },
+  { value: "all", label: "All time" },
 ] as const;
 
 const range = shallowRef<(typeof RANGES)[number]["value"]>("30");
@@ -31,7 +32,7 @@ const { history, total, isLoading } = storeToRefs(usage);
 watch(
   [range, openPath, () => agents.all],
   () => {
-    void usage.load(Number(range.value));
+    void usage.load(range.value === "all" ? "all" : Number(range.value));
     for (const agent of agents.all) void limits.load(agent);
   },
   { immediate: true },
@@ -55,6 +56,15 @@ const kinds = computed(() => [
   { name: "From cache", tokens: total.value.cached, hint: "Read again, for a small part of the price" },
   { name: "Output", tokens: total.value.output, hint: "Written by the models, with their thinking" },
 ]);
+
+/** From the first bar that has something. */
+const span = computed(() => {
+  if (!history.value) return "";
+  const { days, step, agents: used } = history.value;
+  if (step === 1) return `in ${days.length} days`;
+  const first = days.find((_, i) => used.some((entry) => entry.days[i] > 0)) ?? days[0];
+  return `since ${new Date(first.start).toLocaleDateString([], { month: "long", year: "numeric" })}`;
+});
 
 function share(tokens: number): string {
   const percent = (tokens / sum(total.value)) * 100;
@@ -81,7 +91,7 @@ function share(tokens: number): string {
           <div class="summary">
             <p class="total">
               {{ tokenCount(sum(total)) }}
-              <span class="unit">tokens in {{ history.days.length }} days</span>
+              <span class="unit">tokens {{ span }}</span>
             </p>
             <dl class="kinds">
               <div v-for="kind in kinds" :key="kind.name" :title="kind.hint">
@@ -91,7 +101,7 @@ function share(tokens: number): string {
             </dl>
           </div>
 
-          <UsageChart :days="history.days" :agents="history.agents" />
+          <UsageChart :days="history.days" :step="history.step" :agents="history.agents" />
 
           <div class="agents">
             <details v-for="entry in history.agents" :key="entry.agent.id" class="agent">

@@ -30,6 +30,7 @@ export interface AddedAgent {
   id: string;
   name: string;
   command: string;
+  icon: string | null;
 }
 
 /** One of the public list of agents. */
@@ -65,6 +66,8 @@ export interface Day {
   date: string;
   /** Its midnight, in milliseconds. */
   start: number;
+  /** How many days before today. */
+  ago: number;
 }
 
 export interface Tokens {
@@ -85,6 +88,8 @@ export interface Spent extends Tokens {
 export const agentApi = {
   added: () => invoke<AddedAgent[]>("agent_added"),
   registry: () => invoke<RegistryAgent[]>("agent_registry"),
+  /** The logos, by the id of the agent. */
+  registryIcons: () => invoke<Record<string, string>>("agent_registry_icons"),
   /** Rust asks the user first. False when they changed their mind. */
   add: (agent: CustomAgent) => invoke<boolean>("agent_add", { ...agent }),
   addListed: (agent: string) => invoke<boolean>("agent_add_listed", { agent }),

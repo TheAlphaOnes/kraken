@@ -2,7 +2,11 @@
 //! checked once here, and an agent only runs after the user agreed to its command.
 //! <https://agentclientprotocol.com/get-started/registry>
 
-use std::process::{Command, Stdio};
+use std::{
+    collections::HashMap,
+    process::{Command, Stdio},
+    sync::Mutex,
+};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -14,11 +18,15 @@ use super::{
     protocol::{list, text},
 };
 
-const ADDRESS: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+const FOLDER: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest";
 const LONGEST_FILE: usize = 1024 * 1024;
+const LONGEST_ICON: usize = 64 * 1024;
+/// Curl writes it after each logo, so that one request can bring them all.
+const ICON_END: &str = "--kraken-icon-end--";
 const LONGEST_TEXT: usize = 300;
 /// KrakenCode has these itself.
-const BUILT_IN: [&str; 5] = ["claude-acp", "codex-acp", "opencode", "opencode-v2", "antigravity-acp"];
+const BUILT_IN: [&str; 7] =
+    ["claude-acp", "codex-acp", "opencode", "opencode-v2", "antigravity-acp", "cursor", "grok-build"];
 
 /// Where its program comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,15 +59,22 @@ pub struct RegistryAgent {
 }
 
 /// Uses `curl`, which comes with the system, so that the app needs no library for it.
-fn download() -> Result<Value, String> {
-    let output = Command::new("curl")
+fn curl() -> Command {
+    let mut command = Command::new("curl");
+    command
         // First, so that the settings of the user cannot change the rest.
         .arg("--disable")
         .args(["--silent", "--show-error", "--fail", "--location", "--max-redirs", "3", "--max-time", "20"])
-        .args(["--proto", "=https", "--max-filesize", &LONGEST_FILE.to_string(), ADDRESS])
+        .args(["--proto", "=https", "--max-filesize", &LONGEST_FILE.to_string()])
         // Has the proxy of the user.
         .envs(environment::variables())
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    command
+}
+
+fn download() -> Result<Value, String> {
+    let output = curl()
+        .arg(format!("{FOLDER}/registry.json"))
         .output()
         .map_err(|error| format!("Could not load the list of agents: {error}"))?;
     if !output.status.success() {
@@ -70,6 +85,19 @@ fn download() -> Result<Value, String> {
         return Err("The list of agents is too large.".to_owned());
     }
     serde_json::from_slice(&output.stdout).map_err(|error| format!("The list of agents is damaged: {error}"))
+}
+
+/// The logos by the id of the agent. One that is missing is no problem.
+fn download_icons(ids: &[String]) -> Result<HashMap<String, String>, String> {
+    let output = curl()
+        .args(["--write-out", ICON_END])
+        .args(ids.iter().map(|id| format!("{FOLDER}/{id}.svg")))
+        .output()
+        .map_err(|error| format!("Could not load the logos of the agents: {error}"))?;
+    let icons = String::from_utf8_lossy(&output.stdout);
+    // Some begin with a comment or the version of XML.
+    let read = |icon: &str| Some(icon[icon.find("<svg")?..].trim().to_owned()).filter(|icon| icon.len() <= LONGEST_ICON);
+    Ok(ids.iter().zip(icons.split(ICON_END)).filter_map(|(id, icon)| Some((id.clone(), read(icon)?))).collect())
 }
 
 /// Leaves out what this computer cannot run and what is not sound.
@@ -103,7 +131,7 @@ fn read_one(entry: &Value, platform: &str) -> Option<Entry> {
         variables.map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned()))).collect::<Option<_>>()?;
     let website = [text(entry, "/website"), text(entry, "/repository")].into_iter().find(|link| is_link(link));
     let (name, website) = (text(entry, "/name").to_owned(), website.map(str::to_owned));
-    let agent = Added { id: id.to_owned(), name, program, args, environment, website };
+    let agent = Added { id: id.to_owned(), name, program, args, environment, website, icon: None };
     let description = text(entry, "/description").chars().take(LONGEST_TEXT).collect();
     Some(Entry { agent, description, source })
 }
@@ -156,12 +184,28 @@ pub async fn agent_registry(app: AppHandle) -> Result<Vec<RegistryAgent>, String
         .collect())
 }
 
+/// The logos of the whole list. They come after it, because they take longer.
+#[tauri::command]
+pub async fn agent_registry_icons() -> Result<HashMap<String, String>, String> {
+    static ICONS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    if let Some(icons) = ICONS.lock().map_err(|error| error.to_string())?.clone() {
+        return Ok(icons);
+    }
+    let ids: Vec<String> = load().await?.into_iter().map(|entry| entry.agent.id).collect();
+    let icons = spawn_blocking(move || download_icons(&ids)).await.map_err(|error| error.to_string())??;
+    *ICONS.lock().map_err(|error| error.to_string())? = Some(icons.clone());
+    Ok(icons)
+}
+
 /// Adds or updates one of the list. The page only names it, and Rust looks up
 /// what it runs. False when the user changed their mind.
 #[tauri::command]
 pub async fn agent_add_listed(app: AppHandle, agent: String) -> Result<bool, String> {
     let entry = load().await?.into_iter().find(|entry| entry.agent.id == agent);
-    let Entry { agent, source, .. } = entry.ok_or("The list does not have this agent any more.")?;
+    let Entry { mut agent, source, .. } = entry.ok_or("The list does not have this agent any more.")?;
+    let ids = [agent.id.clone()];
+    let icons = spawn_blocking(move || download_icons(&ids)).await.map_err(|error| error.to_string())??;
+    agent.icon = icons.into_values().next();
     let note = match source {
         Source::Package => "The first start downloads it. ",
         Source::Installed => "KrakenCode does not install it for you. ",
@@ -190,6 +234,10 @@ mod tests {
         }
         assert!(entries.len() > 20);
         assert!(entries.iter().any(|entry| entry.source == Source::Package));
+        let ids: Vec<String> = entries.into_iter().map(|entry| entry.agent.id).chain(["not-there".to_owned()]).collect();
+        let icons = download_icons(&ids).unwrap();
+        println!("{} of {} logos", icons.len(), ids.len());
+        assert!(icons.len() > 20 && !icons.contains_key("not-there"));
     }
 
     #[test]

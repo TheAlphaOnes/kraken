@@ -14,11 +14,12 @@ interface Session {
 }
 
 /** A coding agent that is installed on this machine. Rust runs it. */
-export function localAgent(id: string, name: string, command?: string): Agent {
+export function localAgent(id: string, name: string, command?: string, icon?: string): Agent {
   return {
     id,
     name,
     command,
+    icon,
     listing: (project) => agentApi.listing(project, id),
     signIn: (project, method) => agentApi.signIn(project, id, method),
     offer: (project) => agentApi.offer(project, id),

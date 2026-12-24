@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, nextTick, shallowRef, useTemplateRef } from "vue";
 import { Magnifier } from "reicon-vue";
 import { restart as restartApp } from "../../lib/leaving";
 import { shortcutLabel } from "../../lib/platform";
@@ -8,9 +8,11 @@ import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import Switch from "../../ui/Switch.vue";
+import AddAgent from "../chat/AddAgent.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
 import { useAgentsStore } from "../chat/agents/agents-store";
 import ThemePicker from "../themes/ThemePicker.vue";
+import CommitCredit from "./CommitCredit.vue";
 import SettingRow from "./SettingRow.vue";
 import { SHORTCUTS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
@@ -21,9 +23,8 @@ const ROWS = {
     description: "Turn off to make the app snappy. Loading and progress still move.",
   },
   credits: {
-    title: "Credit KrakenCode in commits",
-    description:
-      "Agents add KrakenCode as co-author of the commits and pull requests they write. Off leaves it to each agent. Applies to new chats.",
+    title: "Credit KrakenCode",
+    description: "As co-author of commits and pull requests, in new chats.",
   },
   send: {
     title: "Send messages with",
@@ -55,7 +56,7 @@ const shown = computed(() => ({
   theme: matches("Appearance", "Theme", "Colors"),
   motion: matches("Motion", "Animations", "Snappy"),
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
-  credits: showsRow("credits", "Agents"),
+  credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
   editorFontSize: showsRow("editorFontSize", "Editor"),
   wrap: showsRow("wrap", "Editor"),
@@ -69,6 +70,16 @@ const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches(
 const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy);
 const showsEditor = computed(() => shown.value.editorFontSize || shown.value.wrap);
 const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shortcuts.value.length === 0);
+
+/** The button is where the user left, so the page scrolls back to it. */
+const agentSettings = useTemplateRef("agentSettings");
+const isAddingAgent = shallowRef(false);
+
+async function closeAddAgent() {
+  isAddingAgent.value = false;
+  await nextTick();
+  agentSettings.value?.focusAdd();
+}
 
 function reset() {
   settings.reset();
@@ -87,7 +98,8 @@ function restart() {
 </script>
 
 <template>
-  <div class="scroll">
+  <AddAgent v-if="isAddingAgent" @close="closeAddAgent" />
+  <div v-show="!isAddingAgent" class="scroll">
     <div class="page">
       <header class="header">
         <h1 class="heading">Settings</h1>
@@ -120,15 +132,18 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.agents || shown.credits" class="section">
+      <section v-if="shown.agents" class="section">
         <h2 class="section-title">Agents</h2>
-        <div>
-          <AgentSettings v-if="shown.agents" class="agents" />
-          <div v-if="shown.credits" class="rows">
-            <SettingRow v-bind="ROWS.credits">
-              <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
-            </SettingRow>
-          </div>
+        <AgentSettings ref="agentSettings" class="agents" @add="isAddingAgent = true" />
+      </section>
+
+      <section v-if="shown.credits" class="section">
+        <h2 class="section-title">Commits</h2>
+        <div class="rows">
+          <SettingRow v-bind="ROWS.credits">
+            <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
+          </SettingRow>
+          <CommitCredit :is-credited="settings.creditsKraken" />
         </div>
       </section>
 
@@ -303,10 +318,6 @@ function restart() {
 /* Its rows have their own height. This lines the first name up with the title. */
 .agents {
   margin-block: -14px;
-}
-
-.agents + .rows {
-  margin-top: var(--space-6);
 }
 
 .keys {
