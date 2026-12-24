@@ -10,6 +10,7 @@ pub mod publish;
 pub mod remote;
 mod search;
 pub mod unfinished;
+pub mod worktrees;
 
 use std::{
     fs,
@@ -24,7 +25,7 @@ use std::{
 };
 
 use files::{Entry, TextFile, Written};
-use git::{Branch, Change, Commit, Earlier, Head, Scope, Span, Touched, Worktree};
+use git::{Branch, Change, Commit, Earlier, Head, Scope, Span, Touched};
 use kraken::{Item, KrakenSkill, Shelf};
 pub use program::run as run_program;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -97,6 +98,14 @@ impl Projects {
     /// Where the app keeps the worktrees that it made.
     fn worktrees(&self) -> Result<PathBuf, String> {
         Ok(self.lock()?.worktrees.clone())
+    }
+
+    /// For the programs in a terminal: the worktree that they are in, and its project.
+    pub fn places(&self, root: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+        let state = self.lock()?;
+        let project = worktrees::project_of(&state.known, &state.worktrees, root);
+        let places = project.map(|project| [("KRAKEN_PROJECT_ROOT", project.clone()), ("KRAKEN_WORKTREE_PATH", root.to_owned())]);
+        Ok(places.into_iter().flatten().collect())
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Contents>, String> {
@@ -402,24 +411,6 @@ pub async fn git_branches(projects: State<'_, Projects>, project: String) -> Res
 #[tauri::command]
 pub async fn git_switch(projects: State<'_, Projects>, project: String, branch: String, is_new: bool) -> Result<(), String> {
     with_root(projects, project, move |root| git::switch(root, &branch, is_new)).await
-}
-
-#[tauri::command]
-pub async fn git_add_worktree(
-    projects: State<'_, Projects>,
-    project: String,
-    title: String,
-    base: String,
-) -> Result<Worktree, String> {
-    let home = projects.worktrees()?;
-    with_root(projects, project, move |root| git::add_worktree(root, &home, &title, &base)).await
-}
-
-#[tauri::command]
-pub async fn git_remove_worktree(projects: State<'_, Projects>, project: String, worktree: String) -> Result<(), String> {
-    let home = projects.worktrees()?;
-    let folder = self::worktree(&home, &worktree)?;
-    with_root(projects, project, move |root| git::remove_worktree(root, &folder)).await
 }
 
 #[tauri::command]

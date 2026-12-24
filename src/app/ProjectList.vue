@@ -4,6 +4,7 @@ import { computed, nextTick, onScopeDispose, shallowReactive, shallowRef, useTem
 import {
   Archive,
   ArchiveBox,
+  FolderConnection,
   Hierarchy,
   ChatPlus,
   ChevronDown,
@@ -24,6 +25,7 @@ import AgentLogo from "../features/chat/AgentLogo.vue";
 import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
+import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { useSidebarStore } from "./sidebar-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
 import { projectApi, type ProjectInfo } from "../features/project/api";
@@ -47,6 +49,7 @@ const chats = useChatsStore();
 const sidebar = useSidebarStore();
 const terminals = useTerminalsStore();
 const agents = useAgentsStore();
+const worktrees = useWorktreesStore();
 
 /** Ages are shown in minutes, so this is often enough. */
 const now = shallowRef(Date.now());
@@ -180,6 +183,13 @@ async function resumeSession(path: string) {
   if (openPath.value === path) chats.isResuming = true;
 }
 
+async function showWorktrees(path: string) {
+  await store.open(path);
+  if (openPath.value !== path) return;
+  emit("chat");
+  worktrees.isOpen = true;
+}
+
 /** A new chat in the open project, or the first one there is. */
 async function newChat() {
   const current = projects.value.find(({ path }) => path === openPath.value);
@@ -254,6 +264,7 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
   const use = [
     { label: "New chat", icon: ChatPlus, run: () => void createChat(path) },
     { label: "Resume a session", icon: History, run: () => void resumeSession(path) },
+    { label: "Worktrees", icon: FolderConnection, run: () => void showWorktrees(path) },
     { label: "Show in Finder", icon: FolderOpen, run: () => void reveal(path) },
   ];
   openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : [...use, remove]);
@@ -450,7 +461,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
       <template v-if="removing.type === 'chat'">
         <strong>{{ removing.chat.title }}</strong> goes to the Trash.
         <template v-if="chats.ownWorktree(removing.chat)">
-          Its worktree is removed too, unless it has changes that are not committed. The branch stays.
+          Its worktree is removed too, unless it has changes that are not committed. Then you find it under “Worktrees”
+          in the menu of the project. The branch stays.
         </template>
       </template>
       <template v-else>
