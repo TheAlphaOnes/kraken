@@ -100,8 +100,8 @@ export const useUsageStore = defineStore("usage", () => {
       agents.all.map(async (agent) => {
         try {
           const spent = await agentApi.history(project, agent.id, next.days);
-          if (!spent) next.silent.push(agent.name);
-          else if (spent.length > 0) next.agents.push(usageOf(agent, spent, count));
+          if (!spent && agents.kept.includes(agent)) next.silent.push(agent.name);
+          else if (spent?.length) next.agents.push(usageOf(agent, spent, count));
         } catch (reason) {
           next.errors.push(String(reason));
         }

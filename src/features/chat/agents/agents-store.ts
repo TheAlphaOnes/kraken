@@ -32,6 +32,12 @@ export const useAgentsStore = defineStore("agents", () => {
     ...BUILT_IN,
     ...added.value.map(({ id, name, command, icon }) => localAgent(id, name, command, icon ?? undefined)),
   ]);
+  /** Those that the user wants to see. */
+  const kept = computed(() => all.value.filter(({ id, command }) => command || settings.keptAgents.includes(id)));
+  /** The one for new chats. */
+  const preferred = computed(
+    () => kept.value.find(({ id }) => id === settings.chatAgent) ?? kept.value[0] ?? BUILT_IN[0],
+  );
   /** Why the added agents are not there. */
   const addedError = shallowRef("");
 
@@ -46,7 +52,7 @@ export const useAgentsStore = defineStore("agents", () => {
   void loadAdded();
 
   function agentOf({ agent }: Pick<Setup, "agent">): Agent {
-    return all.value.find(({ id }) => id === agent) ?? BUILT_IN[0];
+    return all.value.find(({ id }) => id === agent) ?? preferred.value;
   }
 
   /** The setup that a chat works with, also after its agent was removed. */
@@ -62,6 +68,11 @@ export const useAgentsStore = defineStore("agents", () => {
     return isAdded;
   }
 
+  /** Shows one of the app again. */
+  function keep({ id }: Agent): void {
+    if (!settings.keptAgents.includes(id)) settings.keptAgents = [...settings.keptAgents, id];
+  }
+
   /** Adds or updates one of the public list. */
   async function addListed(id: string): Promise<boolean> {
     const isAdded = await agentApi.addListed(id);
@@ -72,14 +83,19 @@ export const useAgentsStore = defineStore("agents", () => {
     return isAdded;
   }
 
-  async function remove({ id }: Agent): Promise<void> {
+  /** One of the app is only hidden, and its chats go on with it. */
+  async function remove({ id, command }: Agent): Promise<void> {
+    if (!command) {
+      settings.keptAgents = settings.keptAgents.filter((kept) => kept !== id);
+      return;
+    }
     await agentApi.remove(id);
     forget(id);
     await loadAdded();
   }
 
   /** The last choices of the user. */
-  function newSetup(agent = settings.chatAgent): Setup {
+  function newSetup(agent = preferred.value.id): Setup {
     return {
       agent,
       model: settings.chatModels[agent] ?? null,
@@ -157,9 +173,9 @@ export const useAgentsStore = defineStore("agents", () => {
     return modes.find(({ id }) => id === setup.mode) ?? modes.find(({ isDefault }) => isDefault);
   }
 
-  /** Asks all agents at once. One that was not ready is asked again. */
-  function loadListings(): void {
-    for (const agent of all.value) {
+  /** Asks these agents at once. One that was not ready is asked again. */
+  function loadListings(asked: readonly Agent[] = kept.value): void {
+    for (const agent of asked) {
       const known = listings[agent.id]?.type;
       if (known !== "ready" && known !== "loading") void loadListing(agent);
     }
@@ -242,7 +258,10 @@ export const useAgentsStore = defineStore("agents", () => {
 
   return {
     all,
+    kept,
+    preferred,
     addedError,
+    keep,
     add,
     addListed,
     remove,

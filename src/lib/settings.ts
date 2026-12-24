@@ -20,7 +20,9 @@ export interface Settings {
   editorWrapsLines: boolean;
   /** Which keys send a chat message. The other one starts a new line. */
   chatSendKey: "enter" | "modEnter";
-  /** The agent of a new chat. One that does not exist is the first agent. Each chat keeps its own. */
+  /** The ids of the agents of the app that the user wants to see. Those that they added always show. */
+  keptAgents: string[];
+  /** The agent of a new chat. One that is not shown is the first agent. Each chat keeps its own. */
   chatAgent: string;
   /** The model of a new chat, by the id of the agent. */
   chatModels: Record<string, ChosenModel>;
@@ -48,6 +50,7 @@ const DEFAULTS: Settings = {
   editorFontSize: 13,
   editorWrapsLines: false,
   chatSendKey: "enter",
+  keptAgents: ["claude", "codex", "opencode"],
   chatAgent: "claude",
   chatModels: {},
   chatModes: {},
@@ -74,6 +77,7 @@ function load(): Settings {
     editorFontSize: asFontSize(saved.editorFontSize),
     editorWrapsLines: asBoolean(saved.editorWrapsLines, DEFAULTS.editorWrapsLines),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
+    keptAgents: isIdList(saved.keptAgents) ? saved.keptAgents : DEFAULTS.keptAgents,
     chatAgent: typeof saved.chatAgent === "string" ? saved.chatAgent : DEFAULTS.chatAgent,
     chatModels: asModels(saved.chatModels),
     chatModes: asIds(saved.chatModes),
@@ -97,9 +101,12 @@ function asIds(value: unknown): Record<string, string> {
   return Object.fromEntries(Object.entries(value ?? {}).filter(([, id]) => typeof id === "string"));
 }
 
+function isIdList(ids: unknown): ids is string[] {
+  return Array.isArray(ids) && ids.every((id) => typeof id === "string");
+}
+
 function asIdLists(value: unknown): Record<string, string[]> {
-  const isList = (ids: unknown) => Array.isArray(ids) && ids.every((id) => typeof id === "string");
-  return Object.fromEntries(Object.entries(value ?? {}).filter(([, ids]) => isList(ids)));
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, ids]) => isIdList(ids)));
 }
 
 const asFontSize = (value: unknown) => clampFontSize(typeof value === "number" ? value : Number.NaN);

@@ -20,7 +20,9 @@ const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close
 
 const agent = computed(() => agents.agentOf(setup));
 const label = computed(() => [agent.value.name, setup.model?.name].filter(Boolean).join(", "));
-const agentIndex = computed(() => agents.all.indexOf(agent.value));
+/** With the agent of this chat, also when the user took it out of the list. */
+const choices = computed(() => (agents.kept.includes(agent.value) ? agents.kept : [...agents.kept, agent.value]));
+const agentIndex = computed(() => choices.value.indexOf(agent.value));
 
 /** The second line of an agent. */
 function summaryOf(other: Agent): string {
@@ -33,7 +35,7 @@ function summaryOf(other: Agent): string {
 
 async function show() {
   open();
-  agents.loadListings();
+  agents.loadListings(choices.value);
   await nextTick();
   list.value?.focus();
 }
@@ -44,8 +46,8 @@ function chooseAgent(other: Agent) {
 }
 
 function stepAgent(step: number) {
-  const { length } = agents.all;
-  chooseAgent(agents.all[(agentIndex.value + step + length) % length]);
+  const { length } = choices.value;
+  chooseAgent(choices.value[(agentIndex.value + step + length) % length]);
 }
 
 function choose(owner: Agent, model: Model) {
@@ -71,7 +73,7 @@ function choose(owner: Agent, model: Model) {
         <div class="agents" role="group" aria-label="Agents">
           <span class="marker" :style="{ '--index': agentIndex }" aria-hidden="true" />
           <button
-            v-for="other in agents.all"
+            v-for="other in choices"
             :key="other.id"
             type="button"
             class="agent"
@@ -107,6 +109,7 @@ function choose(owner: Agent, model: Model) {
 
 .panes {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(130px, 190px) minmax(0, 1fr);
   height: 320px;
 }
@@ -116,6 +119,7 @@ function choose(owner: Agent, model: Model) {
 
   position: relative;
   padding: var(--space-2);
+  overflow-y: auto;
 }
 
 /* Slides to the chosen agent. */
