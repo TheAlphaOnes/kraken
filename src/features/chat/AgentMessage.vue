@@ -74,8 +74,8 @@ function reply() {
     <div v-if="text" class="actions" :class="{ last: isLast }">
       <CopyButton :text="text" label="Copy reply" />
       <!-- A press would clear the selection. -->
-      <IconButton small :icon="Reply" label="Reply" @mousedown.prevent @click="reply" />
       <IconButton small :icon="Hierarchy" label="Branch from here" @click="emit('branch')" />
+      <IconButton small :icon="Reply" label="Reply" @mousedown.prevent @click="reply" />
     </div>
   </article>
 </template>
