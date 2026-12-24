@@ -143,12 +143,7 @@ function startNew() {
       </div>
       <div ref="content" class="messages" role="log">
         <template v-for="(message, i) in shown" :key="message.id">
-          <UserMessage
-            v-if="message.role === 'user'"
-            :message="message"
-            can-branch
-            @branch="chats.branch(chat.id, message.id)"
-          />
+          <UserMessage v-if="message.role === 'user'" :message="message" />
           <AgentMessage
             v-else
             :message="message"

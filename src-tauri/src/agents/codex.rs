@@ -72,8 +72,15 @@ const MODES: [(&str, &str, &str); 4] = [
 ];
 const COMPACT: &str = "compact";
 const REVIEW: &str = "review";
+const INIT: &str = "init";
+/// In its terminal, this command is only a message too.
+const INIT_PROMPT: &str = "Write a file AGENTS.md in this folder, for agents and people who are new to the project. \
+    Look at the project first and state only what you found: how it is organized, the commands to build, run and test it, \
+    the style of its code, and how its commits and pull requests are written. Keep it under 400 words, with short \
+    headings and real paths and commands. If the file exists, keep what is still right and correct the rest.";
 /// Codex does not list its commands. These are the ones it lets other apps start.
-const COMMANDS: [(&str, &str); 2] = [
+const COMMANDS: [(&str, &str); 3] = [
+    (INIT, "Write an AGENTS.md that explains this project to agents"),
     (COMPACT, "Summarize the chat to free up context"),
     (REVIEW, "Review the changes that are not committed, or what you write after it"),
 ];
@@ -344,7 +351,11 @@ impl Codex {
             json!({ "type": "image", "url": format!("data:{};base64,{}", image.media_type, image.data) })
         });
         // Codex finds the skills itself, by their `$name` in the text.
-        let text = if prompt.command.is_some() { prompt.written() } else { prompt.text };
+        let text = match prompt.command.as_deref() {
+            Some(INIT) => format!("{INIT_PROMPT}\n\n{}", prompt.text).trim_end().to_owned(),
+            Some(_) => prompt.written(),
+            None => prompt.text,
+        };
         let text = json!({ "type": "text", "text": text, "text_elements": [] });
         let input: Vec<Value> = images.chain([text]).collect();
         let params = json!({
