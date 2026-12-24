@@ -59,6 +59,9 @@ export interface Subagent extends Timed {
   /** The id of its agent, when that is another one than the agent of the chat. */
   provider?: string;
   task: string;
+  /** The ids that its agent told. Missing when it did not. */
+  model?: string;
+  effort?: string;
   status: "running" | "done" | "failed";
   /** What it did. Missing in chats from before it was kept. */
   parts?: Part[];
@@ -157,6 +160,8 @@ export type AgentEvent =
       language?: string;
     }
   | { type: "subagentStart"; id: string; agent: string; task: string; provider?: string }
+  /** Only what is new. */
+  | { type: "subagentSetup"; id: string; model?: string; effort?: string }
   | { type: "subagentEnd"; id: string; failed?: boolean }
   /** Text, thinking or a tool of a subagent. */
   | { type: "subagentWork"; id: string; work: AgentEvent }
@@ -188,6 +193,13 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       const started: Subagent = { id, agent, task, provider, status: "running", startedAt: now, parts: [] };
       if (last?.type === "subagents") last.agents.push(started);
       else message.parts.push({ type: "subagents", agents: [started] });
+      return;
+    }
+    case "subagentSetup": {
+      const { id, model, effort } = event;
+      const subagent = subagentsOf(message).find((subagent) => subagent.id === id);
+      if (subagent && model) subagent.model = model;
+      if (subagent && effort) subagent.effort = effort;
       return;
     }
     case "subagentWork": {

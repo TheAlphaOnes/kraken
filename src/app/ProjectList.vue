@@ -17,6 +17,7 @@ import {
   MoreH,
   Pen,
   Trash2,
+  TriangleWarning,
 } from "reicon-vue";
 import { shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
@@ -35,12 +36,6 @@ import IconButton from "../ui/IconButton.vue";
 
 /** The user wants to see a chat, or the project that is now open. */
 const emit = defineEmits<{ chat: []; project: [] }>();
-
-const STATUS: Record<Subagent["status"], string> = {
-  running: "Working",
-  done: "Done",
-  failed: "Failed",
-};
 
 /** Older sessions are behind a button, when there are enough of them to need one. */
 const FEW = 8;
@@ -61,6 +56,10 @@ onScopeDispose(() => window.clearInterval(clock));
 /** The model of a chat, or its agent before one was chosen. */
 function setupOf(chat: Chat): string {
   return chat.setup.model?.name ?? agents.agentOf(chat.setup).name;
+}
+
+function aboutSubagent(chat: Chat, { task, provider, model, effort }: Subagent): string {
+  return [task, agents.setupText(provider ?? chat.setup.agent, model, effort)].filter(Boolean).join("\n");
 }
 
 const root = useTemplateRef<HTMLElement>("root");
@@ -418,18 +417,15 @@ function rhythmOf({ messages }: Chat): Rhythm {
               type="button"
               class="row subagent"
               :class="{ active: chat.id === chats.active?.id && subagent.id === chats.shownSubagent }"
-              :title="subagent.task"
+              :title="aboutSubagent(chat, subagent)"
               @click="showSubagent(chat, subagent.id)"
             >
               <AgentLogo class="logo" :agent="subagent.provider ?? chat.setup.agent" :size="12" />
               <span class="name">{{ subagent.task }}</span>
-              <span
-                v-if="subagent.status !== 'done'"
-                class="status"
-                :class="subagent.status"
-                role="img"
-                :aria-label="STATUS[subagent.status]"
-              />
+              <span v-if="subagent.status === 'running'" class="working" role="img" aria-label="Working">
+                <BrailleLoader rhythm="swim" />
+              </span>
+              <TriangleWarning v-else-if="subagent.status === 'failed'" class="failed" :size="12" aria-label="Failed" />
             </button>
           </li>
         </ul>
@@ -750,19 +746,9 @@ button .project-name:hover {
   color: var(--text-primary);
 }
 
-.status {
+.failed {
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.status.running {
-  background: var(--text-running);
-}
-
-.status.failed {
-  background: var(--text-danger);
+  color: color-mix(in srgb, var(--text-danger) 60%, var(--text-tertiary));
 }
 
 /* The tree. Each subagent hangs from the line of its session with a rounded

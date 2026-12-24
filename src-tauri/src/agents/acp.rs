@@ -5,7 +5,8 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     process::Command as Program,
-    sync::mpsc::RecvTimeoutError,
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::{
     bridge::{self, Bridge},
+    child_files::ChildFiles,
     driver::Driver,
     iso_time,
     past::{self, PastSession, Said},
@@ -87,6 +89,12 @@ pub trait Dialect: Send {
         false
     }
 
+    /// How to ask for the model and the effort of a subagent, when its updates do
+    /// not tell. It can take a moment, so it runs beside the chat.
+    fn setup_question(&self, _child: &str) -> Option<SetupQuestion> {
+        None
+    }
+
     /// Asks whether the session works although no prompt runs. An error that
     /// `says_busy` means yes. Such an agent is stopped by closing its sessions.
     fn busy_question(&self, _session: &str) -> Option<(&'static str, Value)> {
@@ -103,6 +111,9 @@ pub trait Dialect: Send {
         false
     }
 }
+
+/// The model and the effort. An empty one is not known.
+pub type SetupQuestion = Box<dyn FnOnce() -> Option<(String, String)> + Send>;
 
 /// An agent that only does what the protocol says.
 pub struct Plain;
@@ -333,6 +344,8 @@ struct Child {
     is_running: bool,
     /// The agent says when it ends, so it is worth waiting for.
     has_state: bool,
+    /// The model and the effort, as they were told last.
+    setup: (String, String),
 }
 
 /// Both are only unique in their session.
@@ -393,7 +406,16 @@ pub struct Acp {
     questions: HashMap<String, Question>,
     /// By the id of their session.
     children: HashMap<String, Child>,
+    /// For an agent that tells about its subagents only there.
+    files: Option<ChildFiles>,
+    /// The subagents whose model was asked for, and the answers.
+    asked: usize,
+    setups: (Sender<Setup>, Receiver<Setup>),
+    looked_at: Instant,
 }
+
+/// A subagent, with its model and its effort.
+type Setup = (String, Option<(String, String)>);
 
 impl Acp {
     pub fn new(root: &Path, name: &str, dialect: Box<dyn Dialect>) -> Self {
@@ -428,6 +450,10 @@ impl Acp {
             tools: HashMap::new(),
             questions: HashMap::new(),
             children: HashMap::new(),
+            files: None,
+            asked: 0,
+            setups: channel(),
+            looked_at: Instant::now(),
         }
     }
 
@@ -559,6 +585,30 @@ impl Acp {
         Some(self.calls.call(Call::Leave, method, json!({ "sessionId": self.session })))
     }
 
+    /// Follows the subagents in the files that the agent writes.
+    pub fn with_files(mut self, files: Option<ChildFiles>) -> Self {
+        self.files = files;
+        self
+    }
+
+    fn has_to_look(&self) -> bool {
+        self.is_running && (self.asked > 0 || self.files.as_ref().is_some_and(ChildFiles::is_open))
+    }
+
+    /// What the agent does not tell by itself about its subagents.
+    fn look_after_children(&mut self, out: &mut Output) {
+        self.looked_at = Instant::now();
+        for (session, update) in self.files.as_mut().map(ChildFiles::news).unwrap_or_default() {
+            self.update(&session, &update, out);
+        }
+        while let Ok((child, setup)) = self.setups.1.try_recv() {
+            self.asked = self.asked.saturating_sub(1);
+            if let Some((model, effort)) = setup {
+                self.set_up(&child, &model, &effort, out);
+            }
+        }
+    }
+
     /// No session can be opened, so this prompt and the next ones fail.
     fn give_up(&mut self, message: String, out: &mut Output) {
         self.problem = Some(message.clone());
@@ -578,6 +628,9 @@ impl Acp {
         self.waiting = None;
         self.outcome = None;
         self.launches.clear();
+        if let Some(files) = &mut self.files {
+            files.forget();
+        }
         self.messages.clear();
         self.tools.clear();
         for (_, question) in self.questions.drain() {
@@ -595,7 +648,11 @@ impl Acp {
     /// The prompt is answered. The subagents and commands that it started can
     /// still work, and what they find makes the agent go on by itself.
     fn answered(&mut self, event: Event, out: &mut Output) {
-        let goes_on = self.children.values().any(|child| child.has_state) || self.has_open_command();
+        self.look_after_children(out);
+        // Such an agent has read what those that ended found.
+        let is_followed = self.files.is_some();
+        let goes_on = self.children.values().any(|child| child.has_state && (child.is_running || !is_followed))
+            || self.has_open_command();
         if !goes_on {
             self.finish(event, out);
             return;
@@ -871,7 +928,27 @@ impl Acp {
             }
             _ if !self.is_running => return,
             "subagent_update" => return self.child_update(update, out),
+            // The names that Cursor has for it.
+            "subagent_spawned" | "subagent_state_update" => {
+                let state = match text(update, "/state") {
+                    "" if text(update, "/sessionUpdate") == "subagent_spawned" => json!({ "state": "running" }),
+                    "" => update["state"].clone(),
+                    "failed" | "error" => json!({ "state": "idle", "stopReason": "error" }),
+                    state => json!({ "state": state }),
+                };
+                let title = [text(update, "/task"), text(update, "/name")].into_iter().find(|title| !title.is_empty());
+                let update = json!({ "sessionId": update["subagentSessionId"], "title": title.map(past::title),
+                    "state": state, "setup": { "model": update.pointer("/_meta/cursor/model") } });
+                return self.child_update(&update, out);
+            }
             _ => {}
+        }
+        // Antigravity also tells the tools of a subagent as those of the main agent,
+        // as `<subagent>:<tool>`. The files have them.
+        let is_told_twice = self.files.is_some()
+            && text(update, "/toolCallId").split_once(':').is_some_and(|(child, _)| self.children.contains_key(child));
+        if is_told_twice {
+            return;
         }
         if is_root {
             self.looks = 0;
@@ -929,6 +1006,18 @@ impl Acp {
                 }
             }
         }
+        self.set_up(id, text(update, "/setup/model"), text(update, "/setup/effort"), out);
+    }
+
+    fn set_up(&mut self, id: &str, model: &str, effort: &str, out: &mut Output) {
+        let Some(child) = self.children.get_mut(id) else { return };
+        let setup = (model.to_owned(), effort.to_owned());
+        if child.setup == setup || (model.is_empty() && effort.is_empty()) {
+            return;
+        }
+        child.setup = setup;
+        let known = |name: &str| Some(name.to_owned()).filter(|name| !name.is_empty());
+        out.emit(Event::SubagentSetup { id: id.to_owned(), model: known(model), effort: known(effort) });
     }
 
     /// Work alone starts only one that never had a state.
@@ -942,6 +1031,11 @@ impl Acp {
         child.has_state = has_state;
         let task = if child.title.is_empty() { "Subagent" } else { &child.title };
         out.emit(Event::SubagentStart { id: id.to_owned(), agent: self.name.clone(), task: task.to_owned(), provider: None });
+        if let Some(question) = self.dialect.setup_question(id) {
+            self.asked += 1;
+            let (sender, id) = (self.setups.0.clone(), id.to_owned());
+            thread::spawn(move || sender.send((id, question())));
+        }
     }
 
     fn work(&mut self, session: &str, update: &Value) -> Vec<Event> {
@@ -961,11 +1055,17 @@ impl Acp {
             "tool_call" | "tool_call_update" => {
                 let id = text(update, "/toolCallId").to_owned();
                 let key = (session.to_owned(), id.clone());
-                if self.dialect.is_launch(update) {
+                if self.dialect.is_launch(update) || self.files.as_ref().is_some_and(|files| files.is_launch(update)) {
                     self.launches.push(key.clone());
                 }
                 // One that failed started nothing, so its reason must show.
                 if self.launches.contains(&key) && text(update, "/status") != "failed" {
+                    if self.is_running
+                        && text(update, "/status") == "completed"
+                        && let Some(files) = &mut self.files
+                    {
+                        files.launched(session, update);
+                    }
                     return events;
                 }
                 let known = self.tools.get(&key).cloned();
@@ -1121,6 +1221,10 @@ impl Protocol for Acp {
             Some(Incoming::Request { id, method, .. }) => out.send(rpc::refuse(id, method)),
             None => {}
         }
+        // An agent that talks all the time leaves no pause for `look`.
+        if self.has_to_look() && self.looked_at.elapsed() >= LOOK_TIME {
+            self.look_after_children(out);
+        }
     }
 
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output) {
@@ -1159,10 +1263,14 @@ impl Protocol for Acp {
     }
 
     fn patience(&self) -> Option<Duration> {
-        (self.outcome.is_some() && !self.is_waiting()).then_some(LOOK_TIME)
+        (self.has_to_look() || (self.outcome.is_some() && !self.is_waiting())).then_some(LOOK_TIME)
     }
 
     fn look(&mut self, out: &mut Output) {
+        self.look_after_children(out);
+        if self.outcome.is_none() || self.is_waiting() {
+            return;
+        }
         match self.session.as_deref().and_then(|session| self.dialect.busy_question(session)) {
             Some((method, params)) => out.send(self.calls.call(Call::IsBusy, method, params)),
             // The agent waits for the user, or for a tool that still runs.
@@ -1425,5 +1533,46 @@ mod tests {
         let image = super::super::protocol::Image { media_type: "image/png".into(), data: "x".into() };
         let events = prompt(&mut acp, Prompt { images: vec![image], ..Prompt::default() }).events;
         assert!(matches!(events[..], [Event::Failed { .. }]));
+    }
+
+    #[test]
+    fn follows_a_subagent_that_only_a_file_tells_about() {
+        use std::{fs, io::Write};
+        const ID: &str = "01a2a9b1-a187-7b32-a40a-a5a879b33726";
+        let home = std::env::temp_dir().join(format!("kraken-acp-files-{}", std::process::id()));
+        let day = home.join("sessions/2026/12/25");
+        fs::create_dir_all(&day).unwrap();
+        let mut log = fs::File::create(day.join(format!("rollout-x-{ID}.jsonl"))).unwrap();
+        let mut acp = Acp::new(Path::new("/app"), "Sarvam Code", Box::new(Plain)).with_files(Some(ChildFiles::sarvam(&home)));
+        acp.is_running = true;
+        acp.session = Some("S".into());
+        let update = |update: Value| json!({ "method": "session/update", "params": { "sessionId": "S", "update": update } });
+        let said = |words: &str| json!({ "type": "content", "content": { "type": "text", "text": words } });
+        let start = json!({ "sessionUpdate": "tool_call", "toolCallId": "c", "title": "Spawn sub-agent", "name": "spawn_agent",
+            "status": "in_progress", "content": [said("Read it")] });
+        assert!(receive(&mut acp, update(start)).events.is_empty());
+        let end = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed",
+            "content": [said("Read it"), said(&format!("- {ID}: starting"))] });
+        receive(&mut acp, update(end));
+        assert_eq!(acp.patience(), Some(LOOK_TIME));
+
+        writeln!(log, r#"{{"type":"turn_context","payload":{{"model":"m","effort":"high"}}}}"#).unwrap();
+        let mut out = Output::default();
+        acp.look(&mut out);
+        acp.answered(Event::Done, &mut out);
+        let start = Event::SubagentStart { id: ID.into(), agent: "Sarvam Code".into(), task: "Read it".into(), provider: None };
+        let setup = Event::SubagentSetup { id: ID.into(), model: Some("m".into()), effort: Some("high".into()) };
+        assert_eq!(out.events, [start, setup], "the reply waits for it");
+
+        writeln!(log, r#"{{"type":"event_msg","payload":{{"type":"agent_message","message":"Done"}}}}"#).unwrap();
+        writeln!(log, r#"{{"type":"event_msg","payload":{{"type":"task_complete"}}}}"#).unwrap();
+        let mut out = Output::default();
+        for _ in 0..LAST_QUIET_LOOK {
+            acp.look(&mut out);
+        }
+        let work = Event::SubagentWork { id: ID.into(), work: Box::new(Event::Text { text: "Done".into() }) };
+        assert_eq!(out.events, [work, Event::SubagentEnd { id: ID.into(), failed: false }, Event::Done]);
+        assert_eq!(acp.patience(), None);
+        fs::remove_dir_all(home).unwrap();
     }
 }
