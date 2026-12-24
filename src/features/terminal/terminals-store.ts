@@ -16,6 +16,10 @@ export interface TerminalTab {
   wantsAttention: boolean;
 }
 
+/** For a shell that nobody looked at yet. The pane changes it. */
+const UNSEEN: GridSize = { cols: 100, rows: 30, cellWidth: 8, cellHeight: 16 };
+const LOOK_EVERY = 2000;
+
 export const titleOf = (tab: TerminalTab) => tab.title.trim() || "Terminal";
 
 /** The shells live in the Rust process, so their list outlives the view. */
@@ -105,6 +109,32 @@ export const useTerminalsStore = defineStore("terminals", () => {
       await terminalApi.input(activeId.value, { type: "text", text: command });
   }
 
+  /** The commands that the app started, by their folder, as long as they run. */
+  const running = shallowReactive(new Map<string, number>());
+
+  /** Runs a command in a new terminal of a folder, which can be behind another view. */
+  async function run(project: string, command: string): Promise<void> {
+    await load();
+    const id = await terminalApi.open(project, gridSize.value ?? UNSEEN, readTerminalTheme());
+    add(id, "", project);
+    if (!activeIds.get(project)) activeIds.set(project, id);
+    await terminalApi.input(id, { type: "text", text: `${command}\r` });
+    running.set(project, id);
+    const timer = window.setInterval(async () => {
+      // An error means that the terminal has ended.
+      if (await terminalApi.isBusy(id).catch(() => false)) return;
+      window.clearInterval(timer);
+      if (running.get(project) === id) running.delete(project);
+    }, LOOK_EVERY);
+  }
+
+  /** Goes up when the app has to show the terminals. */
+  const shows = shallowRef(0);
+  function show(id: number): void {
+    activate(id);
+    shows.value++;
+  }
+
   function activate(id: number): void {
     activeIds.set(tabs.get(id)?.project ?? null, id);
     update(id, { wantsAttention: false });
@@ -145,6 +175,10 @@ export const useTerminalsStore = defineStore("terminals", () => {
     requested,
     request,
     openRequested,
+    running,
+    run,
+    shows,
+    show,
     load,
     open,
     activate,

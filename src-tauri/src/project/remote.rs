@@ -1,7 +1,7 @@
 //! The branch on the server: what is new there and here, and sending and getting it.
 //! Nothing is ever overwritten there, and a pull only goes forward.
 
-use std::{path::Path, time::Duration};
+use std::{path::Path, process::Command, time::Duration};
 
 use serde::Serialize;
 use tauri::State;
@@ -152,14 +152,24 @@ pub fn default_branch(root: &Path, remote: &str) -> Option<String> {
 pub fn fetch(root: &Path) -> Result<(), String> {
     let branch = git::head(root)?.and_then(|head| head.branch);
     let Some(place) = branch.map(|branch| place_of(root, &branch)).transpose()?.flatten() else { return Ok(()) };
-    let args = ["-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-write-fetch-head", "--no-auto-maintenance", &place.remote];
+    fetch_quietly(root, FETCH_TIME, &["--", &place.remote])
+}
+
+pub(super) fn fetch_quietly(root: &Path, patience: Duration, what: &[&str]) -> Result<(), String> {
+    let mut command = quiet_command(root);
+    command.args(["fetch", "--quiet", "--no-write-fetch-head", "--no-auto-maintenance"]).args(what);
+    super::run_program("Git", &mut command, Some(patience), b"").map(drop)
+}
+
+/// For what the user did not ask for: it runs no hooks, and fails when a password is needed.
+pub(super) fn quiet_command(root: &Path) -> Command {
     let mut command = publish::command(root);
-    command.args(args);
+    command.args(["-c", "core.hooksPath=/dev/null"]);
     for name in ["GIT_ASKPASS", "SSH_ASKPASS"] {
         command.env(name, "");
     }
     command.env("SSH_ASKPASS_REQUIRE", "never").env("GCM_INTERACTIVE", "never");
-    super::run_program("Git", &mut command, Some(FETCH_TIME), b"").map(drop)
+    command
 }
 
 /// Sends the branch. A server that has something newer refuses.
@@ -208,7 +218,7 @@ pub async fn git_pull(projects: State<'_, Projects>, project: String, branch: St
 
 #[cfg(all(test, unix))]
 pub(super) mod tests {
-    use std::{fs, path::PathBuf, process::Command};
+    use std::{fs, path::PathBuf};
 
     use super::{super::{git::tests::Repo, publish::tests::ready}, *};
 
