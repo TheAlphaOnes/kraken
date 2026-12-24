@@ -1,6 +1,7 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, reactive, shallowRef, watch } from "vue";
 import { gitOf, type Change, type Scope } from "../project/git-api";
+import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
 import type { Line } from "./patch";
 
@@ -15,6 +16,7 @@ export interface Comment {
 /** What changed in the folder of the open chat since its last commit. */
 export const useChangesStore = defineStore("changes", () => {
   const { folder, revision } = storeToRefs(useProjectStore());
+  const git = useGitStore();
 
   /** What the files are compared with. Only those since the last commit can be committed. */
   const scope = shallowRef<Scope>(null);
@@ -46,7 +48,8 @@ export const useChangesStore = defineStore("changes", () => {
     }
     isReady.value = true;
   }
-  watch([isShown, revision], look);
+  // A commit changes no file, and its folder is not always the one that is watched.
+  watch([isShown, revision, () => git.head?.commit], look);
   watch(scope, () => {
     files.value = [];
     isReady.value = false;
