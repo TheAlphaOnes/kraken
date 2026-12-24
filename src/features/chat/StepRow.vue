@@ -18,7 +18,7 @@ const {
   <component :is="hasDetails ? 'details' : 'div'" class="step" :class="{ running: isRunning, failed: hasFailed }">
     <component :is="hasDetails ? 'summary' : 'div'" class="summary">
       <component :is="icon" class="icon" :size="16" aria-hidden="true" />
-      <span class="label"><slot name="label" /></span>
+      <span class="label" data-progress><slot name="label" /></span>
       <ChevronRight v-if="hasDetails" class="chevron" :size="14" aria-hidden="true" />
     </component>
     <div v-if="hasDetails" class="details"><slot /></div>

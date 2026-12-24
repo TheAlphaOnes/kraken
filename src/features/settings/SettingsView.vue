@@ -18,7 +18,7 @@ import TextSize from "./TextSize.vue";
 const ROWS = {
   animations: {
     title: "Animations",
-    description: "Turn off to make the app snappy. Movement happens at once.",
+    description: "Turn off to make the app snappy. Loading and progress still move.",
   },
   credits: {
     title: "Credit KrakenCode in commits",
@@ -122,11 +122,13 @@ function restart() {
 
       <section v-if="shown.agents || shown.credits" class="section">
         <h2 class="section-title">Agents</h2>
-        <AgentSettings v-if="shown.agents" class="agents" />
-        <div v-if="shown.credits" class="rows">
-          <SettingRow v-bind="ROWS.credits">
-            <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
-          </SettingRow>
+        <div>
+          <AgentSettings v-if="shown.agents" class="agents" />
+          <div v-if="shown.credits" class="rows">
+            <SettingRow v-bind="ROWS.credits">
+              <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
+            </SettingRow>
+          </div>
         </div>
       </section>
 
@@ -301,6 +303,10 @@ function restart() {
 /* Its rows have their own height. This lines the first name up with the title. */
 .agents {
   margin-block: -14px;
+}
+
+.agents + .rows {
+  margin-top: var(--space-6);
 }
 
 .keys {

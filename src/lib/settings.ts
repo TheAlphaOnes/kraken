@@ -32,7 +32,7 @@ export interface Settings {
   creditsKraken: boolean;
   /** The name of a theme. One that does not exist shows the first theme. */
   theme: string;
-  /** Off makes every movement happen at once. */
+  /** Off makes every movement happen at once, except what shows that work goes on. */
   animations: boolean;
   /** Shows the animated kraken while the app opens. */
   splash: boolean;
