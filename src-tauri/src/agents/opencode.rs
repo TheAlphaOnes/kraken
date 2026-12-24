@@ -5,7 +5,7 @@ use std::{path::Path, thread, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    acp::{TOOL_TIME, Acp, Dialect, auto_mode},
+    acp::{self, TOOL_TIME, Acp, Dialect, auto_mode},
     credit::Credit,
     driver::Driver,
     history,
@@ -32,6 +32,8 @@ pub fn driver() -> Driver {
         offer,
         limits: None,
         history: Some(history::opencode),
+        past: acp::past_sessions,
+        recall: acp::recall,
     }
 }
 

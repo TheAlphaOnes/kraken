@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AgentEvent, Approval, Choice, LimitWindow } from "../conversation";
-import type { AgentListing, Offer } from "./agent";
+import type { AgentListing, Offer, PastSession, Said } from "./agent";
 
 /** The typed edge to `src-tauri/src/agents`. Keep in step with `protocol.rs`. */
 
@@ -104,12 +104,26 @@ export const agentApi = {
   /** Null when the agent keeps no counts. The last day is today. */
   history: (project: string, agent: string, days: Day[]) =>
     invoke<Spent[] | null>("agent_history", { project, agent, days }),
-  /** `others` are the ids of the agents that may work for it. */
-  open: (project: string, agent: string, credits: boolean, others: string[], onEvent: (event: LocalEvent) => void) =>
+  pastSessions: (project: string, agent: string) => invoke<PastSession[]>("agent_past_sessions", { project, agent }),
+  recall: (project: string, agent: string, session: string) =>
+    invoke<Said[]>("agent_recall", { project, agent, session }),
+  /**
+   * `earlier` is the id of a session to go on with. `others` are the ids of the
+   * agents that may work for it.
+   */
+  open: (
+    project: string,
+    agent: string,
+    credits: boolean,
+    earlier: string | null,
+    others: string[],
+    onEvent: (event: LocalEvent) => void,
+  ) =>
     invoke<number>("agent_open", {
       project,
       agent,
       credits,
+      earlier,
       others,
       events: new Channel<LocalEvent>(onEvent),
     }),

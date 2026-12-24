@@ -13,6 +13,7 @@ import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import type { ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Mention } from "./conversation";
+import EarlierSessions from "./EarlierSessions.vue";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
 import UserMessage from "./UserMessage.vue";
@@ -79,6 +80,11 @@ function startNew() {
     :provider="chat.setup.agent"
     @close="chats.shownSubagent = null"
   />
+  <EarlierSessions
+    v-else-if="chats.isContinuing && chat.messages.length === 0"
+    :project="chat.project"
+    @close="chats.isContinuing = false"
+  />
   <section v-else ref="view" class="chat" aria-label="Chat">
     <header v-if="chat.messages.length > 0" class="header" data-tauri-drag-region>
       <template v-if="project">
@@ -93,6 +99,7 @@ function startNew() {
     <div ref="scroller" class="scroller" @scroll.passive="onScroll">
       <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
         <slot name="empty" />
+        <button type="button" class="continue" @click="chats.isContinuing = true">Continue a session</button>
       </div>
       <div ref="content" class="messages" role="log">
         <template v-for="(message, i) in chat.messages" :key="message.id">
@@ -203,6 +210,21 @@ function startNew() {
   gap: var(--space-6);
   height: 100%;
   padding: var(--space-6);
+}
+
+.continue {
+  height: var(--control-size);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-small);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.continue:hover {
+  color: var(--text-primary);
 }
 
 .messages {
