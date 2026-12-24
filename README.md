@@ -25,7 +25,7 @@ KrakenCode runs the agent programs you already have installed, with your own log
 - **Many agents, one window.** Claude, Codex, OpenCode and Antigravity, each with its own models, modes and `/` commands.
 - **Bring your own agent.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) under Settings, Agents: from the public list, or with a command. An added agent decides by itself when it asks.
 - **Subagents.** The work of every subagent is listed under its chat and opens as its own conversation.
-- **Editor.** CodeMirror 6 with tabs, syntax highlighting, completion from the open files and the Catppuccin icon pack.
+- **Editor.** CodeMirror 6 with tabs, syntax highlighting, completion from the open files and quiet file icons.
 - **Terminal.** The Ghostty engine in Rust, drawn with WebGL2, with images, text search and the theme's colors.
 - **Graph.** OpenDraw diagrams kept in the project, following the changes an agent makes to them.
 - **Themes.** Kraken, Black, Rosé Pine, GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and OpenCode, plus your own.
