@@ -1,95 +1,114 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { TriangleWarning } from "reicon-vue";
-import { resetText } from "./agents/limits-store";
+import { Refresh } from "reicon-vue";
+import { resetText, shortReset } from "./agents/limits-store";
 import type { LimitWindow } from "./conversation";
 
-/** Said before the agent stops in the middle of the work. It gets louder as less is left. */
+/** Said before the agent stops in the middle of the work: what is left, and when it starts again. */
 const { agent, window } = defineProps<{ agent: string; window: LimitWindow }>();
 const emit = defineEmits<{ openUsage: [] }>();
 
 /** So little is left that the next reply can be cut off. */
 const ALMOST_USED = 97;
+const RADIUS = 5;
+const LENGTH = 2 * Math.PI * RADIUS;
 
 /** Some agents tell only the amount. */
 const isReached = computed(() => window.isReached || window.used >= 100);
-const level = computed(() => (isReached.value ? "reached" : window.used >= ALMOST_USED ? "almost" : "near"));
-const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(window.used))));
+const left = computed(() => (isReached.value ? 0 : Math.max(1, Math.ceil(100 - window.used))));
+const text = computed(() =>
+  [
+    `${agent}, ${window.name}: ${isReached.value ? "limit reached" : `${left.value}% left`}.`,
+    resetText(window),
+    "Show usage.",
+  ]
+    .filter(Boolean)
+    .join(" "),
+);
 </script>
 
 <template>
-  <div class="limit" :class="level" role="status">
-    <TriangleWarning class="icon" :size="14" aria-hidden="true" />
-    <p class="text">
-      <strong class="lead">{{ isReached ? "Limit reached" : `${100 - used}% left` }}</strong>
-      <span class="about">{{ agent }}, {{ window.name }}</span>
-    </p>
-    <span class="reset">{{ resetText(window) }}</span>
-    <button type="button" class="usage" @click="emit('openUsage')">Show usage</button>
-  </div>
+  <button
+    type="button"
+    class="limit"
+    :class="{ almost: isReached || window.used >= ALMOST_USED }"
+    :aria-label="text"
+    :title="text"
+    @click="emit('openUsage')"
+  >
+    <!-- Empties as less is left. -->
+    <svg class="ring" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+      <circle class="track" cx="7" cy="7" :r="RADIUS" />
+      <circle
+        v-if="left > 0"
+        class="fill"
+        cx="7"
+        cy="7"
+        :r="RADIUS"
+        :stroke-dasharray="LENGTH"
+        :stroke-dashoffset="LENGTH * (1 - left / 100)"
+      />
+    </svg>
+    <span class="left">{{ left }}%</span>
+    <span v-if="window.resetsAt" class="reset"><Refresh :size="12" aria-hidden="true" />{{ shortReset(window) }}</span>
+  </button>
 </template>
 
 <style scoped>
 .limit {
   --tone: color-mix(in srgb, var(--text-warning) 55%, var(--text-tertiary));
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   height: 28px;
-  margin-bottom: var(--space-1);
-  padding-inline: var(--space-4);
+  margin-left: auto;
+  padding-inline: var(--space-2);
+  border: 0;
   border-radius: var(--radius-medium);
+  background: none;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font: inherit;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.almost,
-.reached {
+.limit:is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--bg-hover);
+}
+
+.almost {
   --tone: color-mix(in srgb, var(--text-danger) 60%, var(--text-tertiary));
 }
 
-.icon {
-  flex: none;
-  color: var(--tone);
+.ring {
+  fill: none;
+  stroke-width: 2;
 }
 
-.text {
-  display: flex;
-  flex: 1;
-  gap: var(--space-2);
-  min-width: 0;
-  margin: 0;
-  white-space: nowrap;
+.track {
+  stroke: color-mix(in srgb, var(--tone) 28%, transparent);
 }
 
-.lead {
+/* Starts at the top. */
+.fill {
+  stroke: var(--tone);
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+
+.left {
   color: var(--tone);
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.about {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .reset {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.usage {
-  flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-small);
-  background: none;
-  color: inherit;
-  font: inherit;
-  transition: color var(--duration-fast) var(--ease-out);
-}
-
-.usage:hover {
-  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 </style>

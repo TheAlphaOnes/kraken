@@ -65,6 +65,15 @@ export const useLimitsStore = defineStore("limits", () => {
   return { known, load, change, windowsOf, tightest };
 });
 
+/** The same in one or two words, such as "8:40 PM" or "Mon 4". */
+export function shortReset({ resetsAt }: LimitWindow): string {
+  if (resetsAt === null) return "";
+  const date = new Date(resetsAt);
+  return resetsAt - Date.now() < 24 * 3_600_000
+    ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : date.toLocaleDateString([], { weekday: "short", day: "numeric" });
+}
+
 /** Such as "It starts again at 8:40 PM." Empty when it is not known. */
 export function resetText({ resetsAt }: LimitWindow): string {
   if (resetsAt === null) return "";
