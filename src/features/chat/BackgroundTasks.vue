@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { computed, nextTick, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Activity, ChevronDown, X } from "reicon-vue";
+import { Activity, ChevronDown, TerminalSquare, X } from "reicon-vue";
 import { shortAge } from "../../lib/age";
 import { useClock } from "../../lib/clock";
 import IconButton from "../../ui/IconButton.vue";
@@ -13,7 +13,7 @@ import { useChatsStore, type Chat } from "./chats-store";
 
 /** What the agents of this chat left running, such as a server. */
 const { chat } = defineProps<{ chat: Chat }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; open: [key: string] }>();
 
 /** How often the shown output is read again. */
 const READ_TIME = 2000;
@@ -179,6 +179,12 @@ watch(
                 localhost:{{ task.port }}
               </button>
               <span class="state" :class="task.status">{{ OUTCOMES[task.status] || timeOf(task) }}</span>
+              <IconButton
+                small
+                :icon="TerminalSquare"
+                :label="`Open ${task.title} in the terminal`"
+                @click="emit('open', keyOf(task))"
+              />
               <IconButton
                 v-if="task.status === 'running'"
                 small

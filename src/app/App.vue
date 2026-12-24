@@ -137,10 +137,17 @@ function showProject() {
 
 // These can be asked for from any view.
 const { isAdding } = storeToRefs(useAgentsStore());
-const { requested, shows } = storeToRefs(useTerminalsStore());
+const terminals = useTerminalsStore();
+const { requested, shows } = storeToRefs(terminals);
 watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
 watch(shows, () => (activeView.value = "terminal"));
 watch(requested, (command) => command !== null && (activeView.value = "terminal"));
+
+/** Shows a background task of the open chat in the terminal view. */
+function openTask(key: string) {
+  activeView.value = "terminal";
+  terminals.showTask(key);
+}
 
 async function findFile() {
   activeView.value = "editor";
@@ -194,6 +201,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
           :read-mention="readMention"
           @open-usage="activeView = 'usage'"
           @open-changes="activeView = 'changes'"
+          @open-task="openTask"
         >
           <template #empty>
             <WelcomeBanner />
