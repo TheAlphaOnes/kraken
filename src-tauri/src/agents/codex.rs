@@ -50,6 +50,12 @@ pub fn driver() -> Driver {
         history: Some(history::codex),
         past: past_sessions,
         recall,
+        // The one that Codex itself has for small work.
+        one_shot: Some(|command| {
+            command.args(["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"]);
+            command.args(["--model", "gpt-6-luna", "-c", "model_reasoning_effort=\"low\"", "-c", "features.hooks=false"]);
+            command.args(["-c", "features.plugins=false", "-c", "features.apps=false", "-"]);
+        }),
     }
 }
 

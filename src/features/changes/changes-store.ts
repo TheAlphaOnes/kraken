@@ -56,6 +56,26 @@ export const useChangesStore = defineStore("changes", () => {
     chosen.value = files.value![(files.value!.indexOf(active.value) + by + length) % length].path;
   }
 
+  /** The files that the user leaves out of the next commit. New ones are in it. */
+  const leftOut = reactive(new Map<string, Set<string>>());
+  const isPicked = (path: string) => !leftOut.get(folder.value ?? "")?.has(path);
+  const picked = computed(() => (files.value ?? []).map(({ path }) => path).filter(isPicked));
+
+  /** Without a path, all of them. */
+  function pick(path?: string): void {
+    const place = folder.value;
+    if (!place) return;
+    const out = new Set(leftOut.get(place));
+    if (path) {
+      if (!out.delete(path)) out.add(path);
+    } else {
+      const isAll = picked.value.length === files.value?.length;
+      out.clear();
+      if (isAll) files.value?.forEach((file) => out.add(file.path));
+    }
+    leftOut.set(place, out);
+  }
+
   const byProject = reactive(new Map<string, Comment[]>());
   const comments = computed(() => byProject.get(folder.value ?? "") ?? []);
   const setComments = (next: Comment[]) => folder.value && byProject.set(folder.value, next);
@@ -74,5 +94,21 @@ export const useChangesStore = defineStore("changes", () => {
     return taken;
   }
 
-  return { files, isReady, error, active, chosen, looks, isShown, look, step, comments, comment, takeComments };
+  return {
+    files,
+    isReady,
+    error,
+    active,
+    chosen,
+    looks,
+    isShown,
+    look,
+    step,
+    isPicked,
+    picked,
+    pick,
+    comments,
+    comment,
+    takeComments,
+  };
 });
