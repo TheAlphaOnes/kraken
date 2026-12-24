@@ -2,11 +2,7 @@
 //! checked once here, and an agent only runs after the user agreed to its command.
 //! <https://agentclientprotocol.com/get-started/registry>
 
-use std::{
-    collections::HashMap,
-    process::{Command, Stdio},
-    sync::Mutex,
-};
+use std::{collections::HashMap, sync::Mutex};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -17,6 +13,7 @@ use super::{
     environment,
     protocol::{list, text},
 };
+use crate::web::curl;
 
 const FOLDER: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest";
 const LONGEST_FILE: usize = 1024 * 1024;
@@ -58,22 +55,8 @@ pub struct RegistryAgent {
     has_update: bool,
 }
 
-/// Uses `curl`, which comes with the system, so that the app needs no library for it.
-fn curl() -> Command {
-    let mut command = Command::new("curl");
-    command
-        // First, so that the settings of the user cannot change the rest.
-        .arg("--disable")
-        .args(["--silent", "--show-error", "--fail", "--location", "--max-redirs", "3", "--max-time", "20"])
-        .args(["--proto", "=https", "--max-filesize", &LONGEST_FILE.to_string()])
-        // Has the proxy of the user.
-        .envs(environment::variables())
-        .stdin(Stdio::null());
-    command
-}
-
 fn download() -> Result<Value, String> {
-    let output = curl()
+    let output = curl(LONGEST_FILE)
         .arg(format!("{FOLDER}/registry.json"))
         .output()
         .map_err(|error| format!("Could not load the list of agents: {error}"))?;
@@ -89,7 +72,7 @@ fn download() -> Result<Value, String> {
 
 /// The logos by the id of the agent. One that is missing is no problem.
 fn download_icons(ids: &[String]) -> Result<HashMap<String, String>, String> {
-    let output = curl()
+    let output = curl(LONGEST_FILE)
         .args(["--write-out", ICON_END])
         .args(ids.iter().map(|id| format!("{FOLDER}/{id}.svg")))
         .output()
