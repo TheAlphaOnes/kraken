@@ -38,7 +38,7 @@ pub struct Worktree {
     /// The user wants it to run in the new folder.
     command: String,
     #[serde(skip)]
-    is_new: bool,
+    pub(super) is_new: bool,
 }
 
 /// What a new worktree gets, because Git only brings what is committed.
@@ -469,12 +469,16 @@ pub async fn git_add_worktree(
     base: String,
 ) -> Result<Worktree, String> {
     let (home, config) = (projects.worktrees()?, config_folder(&app)?);
-    with_root(projects, project, move |root| {
+    let made = with_root(projects.clone(), project, move |root| {
         let mut made = add(root, &home, &title, &base)?;
         prepare(root, &mut made, setup_of(&config, root));
         Ok(made)
     })
-    .await
+    .await?;
+    // The folder of an earlier one can have had the same name.
+    projects.forget_trust(&projects.root(&made.path)?)?;
+    projects.save(&app)?;
+    Ok(made)
 }
 
 #[tauri::command]
@@ -501,9 +505,18 @@ pub async fn git_gone_worktree(projects: State<'_, Projects>, project: String, w
 }
 
 #[tauri::command]
-pub async fn git_remove_worktree(projects: State<'_, Projects>, project: String, worktree: String, force: bool) -> Result<(), String> {
+pub async fn git_remove_worktree(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    worktree: String,
+    force: bool,
+) -> Result<(), String> {
     let home = projects.worktrees()?;
-    with_root(projects, project, move |root| remove(root, &home, &worktree, force)).await
+    // Its folder can be gone already.
+    let folder = projects.root(&worktree).unwrap_or_else(|_| PathBuf::from(&worktree));
+    with_root(projects.clone(), project, move |root| remove(root, &home, &worktree, force)).await?;
+    projects.doubt_again(&app, &folder)
 }
 
 #[tauri::command]

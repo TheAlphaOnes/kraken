@@ -699,13 +699,20 @@ pub async fn github_check_out(
     number: u64,
 ) -> Result<Worktree, String> {
     let (home, config) = (projects.worktrees()?, config_folder(&app)?);
-    with_root(projects, project, move |root| {
+    let made = with_root(projects.clone(), project, move |root| {
         let mut made = check_out(Gh::find(root)?, &home, number)?;
         worktrees::prepare(root, &mut made, worktrees::setup_of(&config, root));
         worktrees::hold_command(&mut made);
         Ok(made)
     })
-    .await
+    .await?;
+    // Anybody can open a pull request, with settings that start programs.
+    if made.is_new {
+        let folder = projects.root(&made.path)?;
+        projects.forget_trust(&folder)?;
+        projects.doubt(&app, folder)?;
+    }
+    Ok(made)
 }
 
 #[tauri::command]

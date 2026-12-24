@@ -11,6 +11,8 @@ import EditorPane from "./EditorPane.vue";
 import EditorTabs from "./EditorTabs.vue";
 import { isMarkdown } from "./language-of";
 import MarkdownPage from "./MarkdownPage.vue";
+import { isDrawnText, mediaKind } from "./media-kind";
+import MediaPage from "./MediaPage.vue";
 import { useOpenFilesStore } from "./open-files-store";
 
 const projects = useProjectStore();
@@ -22,14 +24,17 @@ const { save, reload, requestClose, close, storeSoon } = openFiles;
 
 const settings = useSettingsStore();
 const pane = useTemplateRef<InstanceType<typeof EditorPane>>("pane");
-const hasPage = computed(() => active.value !== undefined && isMarkdown(active.value.path));
+const isMedia = computed(() => active.value !== undefined && mediaKind(active.value.path) !== null);
+const hasPage = computed(
+  () => active.value !== undefined && (isMarkdown(active.value.path) || isDrawnText(active.value.path)),
+);
 const isPage = computed(() => hasPage.value && settings.editorRendersMarkdown);
 
 // A place in a file is a place in its text.
 watch(
   target,
   (place) => {
-    if (place && isMarkdown(place.path)) settings.editorRendersMarkdown = false;
+    if (place && (isMarkdown(place.path) || isDrawnText(place.path))) settings.editorRendersMarkdown = false;
   },
   { immediate: true },
 );
@@ -79,10 +84,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
     </div>
     <div v-else-if="active?.issue === 'missing'" class="notice" role="alert">
       <span class="message">This file is no longer on disk.</span>
-      <Button @click="save(active.path)">Save it again</Button>
+      <Button v-if="!isMedia" @click="save(active.path)">Save it again</Button>
     </div>
 
-    <MarkdownPage v-if="active && isPage" class="pane" :file="active" />
+    <MediaPage
+      v-if="active && (isMedia || (isPage && isDrawnText(active.path)))"
+      :key="active.path"
+      class="pane"
+      :file="active"
+    />
+    <MarkdownPage v-else-if="active && isPage" class="pane" :file="active" />
     <EditorPane v-else-if="active" ref="pane" class="pane" :file="active" @change="storeSoon" />
     <div v-else class="empty">
       <WelcomeBanner />

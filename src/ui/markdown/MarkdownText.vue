@@ -73,19 +73,19 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
   font-size: var(--text-heading);
 }
 
-.page :deep(.task) {
+.markdown :deep(.task) {
   display: flex;
   gap: var(--space-2);
   margin-left: calc(-1 * var(--space-6) + 2px);
   list-style: none;
 }
 
-.page :deep(.task > div) {
+.markdown :deep(.task > div) {
   flex: 1;
   min-width: 0;
 }
 
-.page :deep(.check) {
+.markdown :deep(.check) {
   flex: none;
   width: 14px;
   height: 14px;

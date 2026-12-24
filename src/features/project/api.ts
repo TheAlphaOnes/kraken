@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { TextQuery } from "../../ui/SearchOptions.vue";
@@ -10,6 +10,14 @@ export interface ProjectInfo {
   path: string;
   /** The folder was moved or deleted. */
   isMissing: boolean;
+}
+
+/** Mirrors `src-tauri/src/project/trust.rs`: something that starts together with an agent. */
+export interface Starts {
+  /** The file that asks for it. */
+  file: string;
+  /** A command, an address or a name. */
+  what: string;
 }
 
 export interface Entry {
@@ -42,6 +50,13 @@ export interface TextFile {
   version: string;
 }
 
+/** Mirrors `src-tauri/src/project/media.rs`. */
+export interface Media {
+  /** Changes when the file does. */
+  version: string;
+  size: number;
+}
+
 export type Written = { type: "saved"; version: string } | { type: "changed" };
 
 /** Mirrors `src-tauri/src/project/github.rs`. */
@@ -65,6 +80,9 @@ export const projectApi = {
   open: (project: string) => invoke<void>("project_open", { project }),
   /** Watches the worktree of the chat in front too, or none. */
   enter: (worktree: string | null) => invoke<void>("project_enter", { worktree }),
+  /** Null when the user trusts the folder. Else what is known to start in it. */
+  doubts: (project: string) => invoke<Starts[] | null>("project_doubts", { project }),
+  trust: (project: string) => invoke<void>("project_trust", { project }),
   /** Takes it out of the list. The files stay. */
   remove: (project: string) => invoke<void>("project_remove", { project }),
   /** Takes a full path. */
@@ -82,6 +100,11 @@ export function filesOf(project: string) {
     read: (path: string) => invoke<TextFile>("project_read", { project, path }),
     /** An address that an image element can show. */
     picture: (path: string) => invoke<string>("project_picture", { project, path }),
+    /** Whether a picture, a film or a sound is there. */
+    media: (path: string) => invoke<Media>("project_media", { project, path }),
+    /** Where an image element or a player gets it. */
+    mediaAddress: (path: string, version: string) =>
+      `${convertFileSrc("", "kraken-media")}?${new URLSearchParams({ project, path, version })}`,
     /** A new search ends the one before, which then finds only a part. */
     search: (query: TextQuery) => invoke<Found>("project_search", { project, query }),
     /** With a version, saves only when the file is still that version. */

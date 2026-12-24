@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AgentEvent, Approval, Choice, LimitWindow } from "../conversation";
-import type { AgentListing, Offer, PastSession, Said } from "./agent";
+import type { AgentListing, BackgroundTask, Offer, PastSession, Said } from "./agent";
 
 /** The typed edge to `src-tauri/src/agents`. Keep in step with `protocol.rs`. */
 
@@ -22,6 +22,10 @@ export interface Prompt {
 export type LocalEvent =
   | Exclude<AgentEvent, { type: "approval" }>
   | ({ type: "approval" } & Omit<Approval, "answer">)
+  /** All background tasks. `of` is the subagent of another agent that they belong to. */
+  | { type: "tasks"; of?: string; tasks: Omit<BackgroundTask, "source" | "stop" | "output">[] }
+  /** The agent works although nobody asked. This has an end of its own. */
+  | { type: "woke" }
   | { type: "done" }
   | { type: "failed"; message: string }
   /** The program is gone. */
@@ -141,5 +145,8 @@ export const agentApi = {
   prompt: (id: number, prompt: Prompt) => invoke<void>("agent_prompt", { id, prompt }),
   answer: (id: number, approval: string, choice: Choice) => invoke<void>("agent_answer", { id, approval, choice }),
   stop: (id: number) => invoke<void>("agent_stop", { id }),
+  stopTask: (id: number, of: string | undefined, task: string) => invoke<void>("agent_stop_task", { id, of, task }),
+  taskOutput: (id: number, of: string | undefined, task: string) =>
+    invoke<string>("agent_task_output", { id, of, task }),
   close: (id: number) => invoke<void>("agent_close", { id }),
 };
