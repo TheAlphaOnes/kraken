@@ -1,35 +1,88 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, useTemplateRef } from "vue";
-import { PenSparkle } from "reicon-vue";
+import { computed, shallowRef, useTemplateRef } from "vue";
+import { ArrowDown, ArrowUp, Check, ChevronDown, CircleArrowUp, PenSparkle } from "reicon-vue";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
+import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
+import ContextMenu from "../../ui/ContextMenu.vue";
 import { useGitStore } from "../project/git-store";
+import { actionsFor, nextAction, type ActionId, type State } from "./next-step";
 import { usePublishStore } from "./publish-store";
+import PushDialog from "./PushDialog.vue";
+import { useSyncStore } from "./sync-store";
 
-/** The message for the chosen files, at the bottom of their list. */
+/** The message for the chosen files, and the one button that does what comes next. */
 const { paths, agent } = defineProps<{
   paths: string[];
   /** The id of the agent that can write the message. */
   agent?: string;
 }>();
 
+const ICONS = { commit: Check, commitAndPush: CircleArrowUp, push: ArrowUp, pull: ArrowDown };
+
 const publish = usePublishStore();
 const { work } = storeToRefs(publish);
 const { head } = storeToRefs(useGitStore());
+const { sync } = storeToRefs(useSyncStore());
+const settings = useSettingsStore();
 const field = useTemplateRef<HTMLTextAreaElement>("field");
 
-/** Why it cannot commit. Empty when it can. */
-const reason = computed(() => {
-  if (!head.value?.branch) return "No branch is open. Make one above the message box of the chat.";
-  if (paths.length === 0) return "Choose the files to commit";
-  if (!work.value.message.trim()) return "Write a message first";
-  return "";
-});
+const state = computed<State>(() => ({
+  head: head.value,
+  sync: sync.value,
+  picked: paths.length,
+  hasMessage: work.value.message.trim() !== "",
+}));
+const next = computed(() => nextAction(state.value, settings.pushesCommits));
 
-function commit() {
-  if (reason.value) field.value?.focus();
-  else void publish.commit(paths);
+/** Waits for a yes, because it goes to the main branch. */
+const asked = shallowRef<ActionId | null>(null);
+
+function start(id: ActionId) {
+  const branch = head.value?.branch;
+  const sends = id === "push" || id === "commitAndPush";
+  // The first branch of an empty server is nobody else's.
+  if (sends && branch && branch === sync.value?.defaultBranch) asked.value = id;
+  else void run(id);
+}
+
+async function run(id: ActionId, newBranch?: string) {
+  asked.value = null;
+  if (id === "commit") await publish.commit(paths);
+  else if (id === "commitAndPush") await publish.commitAndPush(paths, newBranch);
+  else if (id === "push") await publish.push(newBranch);
+  else await publish.pull();
+}
+
+function go() {
+  if (!next.value || work.value.doing) return;
+  if (next.value.reason) field.value?.focus();
+  else start(next.value.id);
+}
+
+const menu = shallowRef<{ x: number; y: number } | null>(null);
+const more = useTemplateRef<HTMLButtonElement>("more");
+const items = computed(() =>
+  actionsFor(state.value).map(({ id, label, reason }) => ({
+    label,
+    reason,
+    icon: ICONS[id],
+    run: () => {
+      if (id === "commit" || id === "commitAndPush") settings.pushesCommits = id === "commitAndPush";
+      start(id);
+    },
+  })),
+);
+
+function showMenu() {
+  const place = more.value?.getBoundingClientRect();
+  if (place) menu.value = { x: place.right, y: place.top };
+}
+
+function closeMenu(cancelled: boolean) {
+  menu.value = null;
+  if (cancelled) more.value?.focus();
 }
 
 async function write() {
@@ -45,7 +98,7 @@ async function write() {
 function handleKey(event: KeyboardEvent) {
   if (event.key !== "Enter" || !hasMainModifier(event) || event.isComposing) return;
   event.preventDefault();
-  commit();
+  go();
 }
 </script>
 
@@ -56,35 +109,55 @@ function handleKey(event: KeyboardEvent) {
       <span class="words">{{ work.notice.text }}</span>
       <button v-if="work.notice.undo" type="button" class="link" @click="publish.undo()">Undo</button>
     </p>
-    <template v-if="paths.length > 0 || work.message">
-      <textarea
-        ref="field"
-        v-model="work.message"
-        class="message"
-        rows="3"
-        placeholder="What changed?"
-        aria-label="Message of the commit"
-        :title="`${shortcutLabel('↵')} commits`"
-        @keydown="handleKey"
-      />
-      <div class="row">
-        <button
-          v-if="agent"
-          type="button"
-          class="link write"
-          :disabled="work.isWriting || paths.length === 0"
-          @click="write"
-        >
-          <PenSparkle :size="14" aria-hidden="true" />
-          <span :class="{ working: work.isWriting }" data-progress>{{
-            work.isWriting ? "Writing…" : "Write a message"
-          }}</span>
-        </button>
-        <Button variant="primary" class="main" :disabled="work.doing !== null" :title="reason" @click="commit">
-          {{ work.doing ?? "Commit" }}
+    <textarea
+      v-if="paths.length > 0 || work.message"
+      ref="field"
+      v-model="work.message"
+      class="message"
+      rows="3"
+      placeholder="What changed?"
+      aria-label="Message of the commit"
+      :title="`${shortcutLabel('↵')} commits`"
+      @keydown="handleKey"
+    />
+    <div v-if="next || work.doing" class="row">
+      <button
+        v-if="agent && paths.length > 0"
+        type="button"
+        class="link write"
+        :disabled="work.isWriting"
+        @click="write"
+      >
+        <PenSparkle :size="14" aria-hidden="true" />
+        <span :class="{ working: work.isWriting }" data-progress>{{
+          work.isWriting ? "Writing…" : "Write a message"
+        }}</span>
+      </button>
+      <span class="split">
+        <Button variant="primary" class="main" :disabled="work.doing !== null" :title="next?.reason" @click="go">
+          {{ work.doing ?? next?.label }}
         </Button>
-      </div>
-    </template>
+        <button
+          ref="more"
+          type="button"
+          class="more"
+          aria-label="More to do with the changes"
+          aria-haspopup="menu"
+          :aria-expanded="menu !== null"
+          :disabled="work.doing !== null"
+          @click="showMenu"
+        >
+          <ChevronDown :size="14" aria-hidden="true" />
+        </button>
+      </span>
+    </div>
+    <ContextMenu v-if="menu" v-bind="menu" label="Changes" :items="items" @close="closeMenu" />
+    <PushDialog
+      v-if="asked"
+      :branch="head?.branch ?? ''"
+      @push="(newBranch) => asked && run(asked, newBranch)"
+      @cancel="asked = null"
+    />
   </section>
 </template>
 
@@ -130,8 +203,35 @@ function handleKey(event: KeyboardEvent) {
   gap: 6px;
 }
 
-.main {
+.split {
+  display: flex;
+  gap: 1px;
   margin-left: auto;
+}
+
+.main {
+  border-radius: var(--radius-medium) 0 0 var(--radius-medium);
+}
+
+.more {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 var(--radius-medium) var(--radius-medium) 0;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.more:hover {
+  background: var(--accent-hover);
+}
+
+.more:disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 
 .link {
