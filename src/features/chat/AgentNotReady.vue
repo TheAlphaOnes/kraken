@@ -4,7 +4,7 @@ import Button from "../../ui/Button.vue";
 import { useTerminalsStore } from "../terminal/terminals-store";
 import type { Agent } from "./agents/agent";
 import { useAgentsStore, type Listing } from "./agents/agents-store";
-import ExternalLink from "./markdown/ExternalLink.vue";
+import ExternalLink from "../../ui/markdown/ExternalLink.vue";
 
 /** What the user has to do before an agent can work. */
 const { agent, listing } = defineProps<{

@@ -24,6 +24,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(project::Projects::default())
+        .manage(project::Searches::default())
         .manage(themes::ThemeWatcher::default())
         .manage(terminal::Terminals::default())
         .manage(agents::Agents::default())
@@ -50,6 +51,8 @@ pub fn run() {
             project::project_entries,
             project::project_files,
             project::project_read,
+            project::project_picture,
+            project::project_search,
             project::project_write,
             project::project_create,
             project::project_rename,

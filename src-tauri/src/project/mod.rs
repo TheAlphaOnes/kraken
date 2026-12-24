@@ -7,11 +7,16 @@ mod kraken;
 mod program;
 pub mod publish;
 pub mod remote;
+mod search;
 
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, mpsc},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
     time::Duration,
 };
@@ -314,6 +319,31 @@ pub async fn project_files(projects: State<'_, Projects>, project: String) -> Re
 #[tauri::command]
 pub async fn project_read(projects: State<'_, Projects>, project: String, path: String) -> Result<TextFile, String> {
     with_root(projects, project, move |root| files::read(root, &path)).await
+}
+
+/// A picture as an address that an image element can show.
+#[tauri::command]
+pub async fn project_picture(projects: State<'_, Projects>, project: String, path: String) -> Result<String, String> {
+    with_root(projects, project, move |root| files::picture(root, &path)).await
+}
+
+/// Counts the searches. A new one ends the one before.
+#[derive(Default)]
+pub struct Searches(Arc<AtomicU32>);
+
+#[tauri::command]
+pub async fn project_search(
+    projects: State<'_, Projects>,
+    searches: State<'_, Searches>,
+    project: String,
+    query: search::Query,
+) -> Result<search::Found, String> {
+    let latest = searches.0.clone();
+    let this = latest.fetch_add(1, Ordering::Relaxed) + 1;
+    with_root(projects, project, move |root| {
+        search::search(root, &query, || latest.load(Ordering::Relaxed) != this)
+    })
+    .await
 }
 
 #[tauri::command]

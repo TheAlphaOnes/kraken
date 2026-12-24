@@ -2,7 +2,7 @@
 import { shallowRef, watch } from "vue";
 import type { ThemedToken } from "shiki";
 import CopyButton from "../CopyButton.vue";
-import { highlight } from "../../../lib/highlight";
+import { highlight } from "../../lib/highlight";
 
 const { code, language } = defineProps<{ code: string; language?: string }>();
 
