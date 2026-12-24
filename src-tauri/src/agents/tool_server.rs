@@ -326,7 +326,7 @@ mod tests {
     fn the_tokens_of_a_session_are_for_one_server_each_and_not_in_arguments() {
         let (server, team) = (ToolServer::default(), team(Box::new(drop)));
         let home = env::temp_dir().join("kraken-no-servers");
-        let relay = Relay { home: home.clone(), id: "a".into(), root: home, seen: Default::default(), running: Default::default() };
+        let relay = Relay { home: home.clone(), id: "a".into(), root: home, seen: Default::default(), running: Default::default(), browser: None };
         let bridges = [server.bridge(&team).unwrap(), server.bridge_to(&team, "files".into(), relay).unwrap()];
         assert_ne!(bridges[0].token, bridges[1].token);
         for driver in built_in() {

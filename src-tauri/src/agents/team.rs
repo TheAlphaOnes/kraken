@@ -361,7 +361,9 @@ impl Team {
             // They end with it, so they need no other word when it does.
             Event::Tasks { tasks, .. } => return (self.report)(Event::Tasks { of: Some(id.to_owned()), tasks }),
             // Its limits, its context and its session are not those of the chat, and the view has one level.
+            // The browser is that of the chat, which hears of it by itself.
             Event::Woke
+            | Event::Browser { .. }
             | Event::Context { .. }
             | Event::Limits { .. }
             | Event::Session { .. }

@@ -6,7 +6,8 @@ import Button from "../../../ui/Button.vue";
 import ConfirmDialog from "../../../ui/ConfirmDialog.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import Switch from "../../../ui/Switch.vue";
-import { serversApi, type Server } from "./api";
+import { useTerminalsStore } from "../../terminal/terminals-store";
+import { BROWSER, serversApi, type Server } from "./api";
 import { writeRuns } from "./read-server";
 import { useServersStore } from "./servers-store";
 
@@ -15,6 +16,7 @@ const { server } = defineProps<{ server: Server }>();
 const emit = defineEmits<{ close: []; edit: [] }>();
 
 const store = useServersStore();
+const terminals = useTerminalsStore();
 const page = useTemplateRef<HTMLElement>("page");
 const problem = shallowRef("");
 /** What it is busy with. */
@@ -23,6 +25,7 @@ const isRemoving = shallowRef(false);
 
 const tokens = computed(() => server.tools?.reduce((sum, tool) => sum + tool.tokens, 0) ?? 0);
 const status = computed(() => {
+  if (server.installCommand) return "It needs agent-browser, a free program with a browser for agents.";
   if (doing.value === "signIn") return "Sign in with the browser, then come back.";
   if (doing.value === "check") return "Asking for its tools…";
   if (server.needsSignIn) return "It needs you to sign in.";
@@ -98,7 +101,7 @@ function handleEscape() {
 onMounted(() => {
   page.value?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   // The user agreed that it runs, so this asks nothing.
-  if (server.isOn && !server.tools && !server.problem) void check();
+  if (server.isOn && !server.installCommand && !server.tools && !server.problem) void check();
 });
 onBeforeUnmount(() => {
   if (doing.value === "signIn") void cancelSignIn();
@@ -119,11 +122,18 @@ onBeforeUnmount(() => {
 
     <div class="body">
       <p class="code runs">{{ writeRuns(server.runs) }}</p>
+      <p v-if="server.id === BROWSER" class="about">
+        Agents open pages, click and look at them, such as to test what they build. Each chat has a browser of its own,
+        without your logins. You see it next to the chat, and can use it too.
+      </p>
       <p class="about">{{ server.project ? "Only in this project" : "In all projects" }}</p>
 
       <div class="status" :class="{ broken: isBroken }" role="status">
         <span class="status-text">{{ status }}</span>
-        <Button v-if="doing === 'signIn'" @click="cancelSignIn">Cancel</Button>
+        <Button v-if="server.installCommand" variant="primary" @click="terminals.request(server.installCommand)">
+          Install
+        </Button>
+        <Button v-else-if="doing === 'signIn'" @click="cancelSignIn">Cancel</Button>
         <Button v-else-if="server.needsSignIn && !doing" variant="primary" @click="signIn">Sign in</Button>
         <Button v-else :disabled="!!doing" @click="check">{{
           server.tools || server.problem ? "Check again" : "Check"
@@ -169,7 +179,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <footer class="actions">
+    <footer v-if="server.id !== BROWSER" class="actions">
       <button type="button" class="back remove" @click="isRemoving = true">Remove</button>
       <Button v-if="server.isSignedIn" @click="run(null, () => store.signOut(server.id))">Sign out</Button>
       <Button @click="emit('edit')">Edit</Button>

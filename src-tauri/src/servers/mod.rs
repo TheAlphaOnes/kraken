@@ -3,6 +3,7 @@
 //! before that changes, because the page is not trusted. The values are only in the keychain.
 
 mod address;
+mod browser;
 mod curl;
 mod found;
 mod relay;
@@ -15,7 +16,7 @@ use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -34,6 +35,7 @@ use crate::{
     },
     project::{Projects, trust::nowhere},
 };
+use browser::Browser;
 use upstream::{AllSeen, Seen, Tool};
 use vault::Values;
 
@@ -88,6 +90,8 @@ pub struct ServerInfo {
     problem: Option<String>,
     needs_sign_in: bool,
     tools: Option<Vec<Tool>>,
+    /// For a terminal, when the app knows how to get a program that is missing.
+    install_command: Option<&'static str>,
 }
 
 /// What the user wrote. It has values, so it is never shown or logged.
@@ -134,8 +138,9 @@ pub struct FoundList {
 pub struct Servers {
     seen: AllSeen,
     running: relay::Running,
+    browsers: Mutex<Vec<Weak<Browser>>>,
     /// Counts the sign-ins, so that a new one or a cancel ends the one before.
-    sign_in: std::sync::Arc<AtomicU32>,
+    sign_in: Arc<AtomicU32>,
 }
 
 /// What one session of an agent, and of those that work for it, can get.
@@ -145,16 +150,24 @@ pub struct Offered {
     project: PathBuf,
     seen: AllSeen,
     running: relay::Running,
+    browser: Arc<Browser>,
 }
 
 impl Servers {
-    pub fn offered(&self, app: &AppHandle, project: PathBuf) -> Result<Offered, String> {
-        Ok(Offered { home: home(app)?, project, seen: self.seen.clone(), running: self.running.clone() })
+    /// `opened` gets the port with the picture of the browser, when an agent opens it.
+    pub fn offered(&self, app: &AppHandle, project: PathBuf, opened: impl Fn(u16) + Send + Sync + 'static) -> Result<Offered, String> {
+        let browser = Arc::new(Browser::new(Box::new(opened))?);
+        let mut browsers = self.browsers.lock().unwrap_or_else(PoisonError::into_inner);
+        browsers.retain(|known| known.strong_count() > 0);
+        browsers.push(Arc::downgrade(&browser));
+        Ok(Offered { home: home(app)?, project, seen: self.seen.clone(), running: self.running.clone(), browser })
     }
 
     /// For the end of the app. A server is a program of its own, and would stay.
     pub fn quit(&self) {
         relay::quit(&self.running, QUIT_TIME);
+        let browsers = std::mem::take(&mut *self.browsers.lock().unwrap_or_else(PoisonError::into_inner));
+        browsers.iter().filter_map(Weak::upgrade).for_each(|browser| browser.close());
     }
 
     fn forget(&self, id: &str) {
@@ -180,7 +193,8 @@ impl Offered {
         }
         let relay = |server: Server| {
             let (seen, running) = (self.seen.clone(), self.running.clone());
-            (server.name, Relay { home: self.home.clone(), id: server.id, root: root.to_owned(), seen, running })
+            let browser = (server.id == browser::ID).then(|| Arc::downgrade(&self.browser));
+            (server.name, Relay { home: self.home.clone(), id: server.id, root: root.to_owned(), seen, running, browser })
         };
         servers.into_iter().map(relay).collect()
     }
@@ -308,7 +322,17 @@ fn home(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_config_dir().map_err(|error| error.to_string())
 }
 
+/// The browser is always in it, at first turned off.
 fn list(home: &Path) -> Result<Vec<Server>, String> {
+    let mut servers = read(home)?;
+    // Only whether it is on comes from the file.
+    let is_on = servers.iter().any(|server| server.id == browser::ID && server.is_on);
+    servers.retain(|server| server.id != browser::ID);
+    servers.push(browser::server(is_on));
+    Ok(servers)
+}
+
+fn read(home: &Path) -> Result<Vec<Server>, String> {
     match fs::read_to_string(home.join(FILE)) {
         Ok(text) => serde_json::from_str(&text).map_err(|error| format!("The list of servers is damaged: {error}")),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Vec::new()),
@@ -445,7 +469,8 @@ pub async fn server_list(
     let seen = servers.seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let info = |server: Server| {
         let Seen { problem, needs_sign_in, tools } = seen.get(&server.id).cloned().unwrap_or_default();
-        ServerInfo { line: server.runs.line(), server, problem, needs_sign_in, tools }
+        let install_command = (server.id == browser::ID).then(browser::install_command).flatten();
+        ServerInfo { line: server.runs.line(), server, problem, needs_sign_in, tools, install_command }
     };
     Ok(list(&home(&app)?)?.into_iter().filter(|server| server.is_in(&project)).map(info).collect())
 }

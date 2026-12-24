@@ -10,6 +10,7 @@ use std::{
 use serde_json::Value;
 
 use super::{
+    browser::Browser,
     list,
     upstream::{AllSeen, Deliver, Heard, Upstream},
 };
@@ -25,6 +26,8 @@ pub struct Relay {
     pub root: PathBuf,
     pub seen: AllSeen,
     pub running: Running,
+    /// The one of the chat, when the server is the browser.
+    pub browser: Option<Weak<Browser>>,
 }
 
 impl Relay {
@@ -37,8 +40,15 @@ impl Relay {
     ) {
         let close = Arc::new(close);
         let ended = close.clone();
+        let shown = self.browser.clone();
         let deliver: Deliver = Arc::new(move |heard| match heard {
-            Heard::Message(message) => send(message),
+            Heard::Message(message) => {
+                // The answer of a tool. Only now the browser is there.
+                if let Some(browser) = shown.as_ref().and_then(Weak::upgrade).filter(|_| message.pointer("/result/content").is_some()) {
+                    browser.used();
+                }
+                send(message);
+            }
             // The reason is in `seen`, for the page.
             Heard::Gone(_) => ended(),
         });
@@ -48,7 +58,8 @@ impl Relay {
             Vec::new()
         });
         let server = servers.into_iter().find(|server| server.id == self.id && server.is_on);
-        let upstream = server.and_then(|server| Upstream::open(&server, &self.root, &self.seen, deliver).ok());
+        let browser = self.browser.as_ref().and_then(Weak::upgrade);
+        let upstream = server.and_then(|server| Upstream::open(&server, &self.root, &self.seen, browser.as_deref(), deliver).ok());
         if let Some(upstream) = upstream.map(Arc::new) {
             let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
             running.retain(|known| known.strong_count() > 0);

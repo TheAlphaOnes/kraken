@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::{
     Runs, Server,
     address::{Address, Connection, NEEDS_SIGN_IN},
+    browser::Browser,
     vault,
 };
 use crate::agents::{
@@ -77,13 +78,13 @@ pub struct Upstream {
 
 impl Upstream {
     /// Starts it, and tells the page about a failure.
-    pub fn open(server: &Server, root: &Path, seen: &AllSeen, deliver: Deliver) -> Result<Self, String> {
+    pub fn open(server: &Server, root: &Path, seen: &AllSeen, browser: Option<&Browser>, deliver: Deliver) -> Result<Self, String> {
         let watch = Arc::new(Watch { id: server.id.clone(), seen: seen.clone(), secrets: Mutex::default(), open: Mutex::default(), is_over: AtomicBool::new(false) });
-        let opened = Self::start(server, root, &watch, deliver);
+        let opened = Self::start(server, root, &watch, browser, deliver);
         opened.map_err(|problem| watch.failed(&problem, false)).map(|kind| Self { kind, watch })
     }
 
-    fn start(server: &Server, root: &Path, watch: &Arc<Watch>, deliver: Deliver) -> Result<Kind, String> {
+    fn start(server: &Server, root: &Path, watch: &Arc<Watch>, browser: Option<&Browser>, deliver: Deliver) -> Result<Kind, String> {
         let values = vault::read(&server.id)?;
         if let Some(missing) = server.values.iter().find(|name| !values.contains_key(*name)) {
             return Err(format!("The value of {missing} is not in the keychain. Set it again."));
@@ -114,6 +115,7 @@ impl Upstream {
                     .env_clear()
                     .envs(environment::variables())
                     .envs(filled)
+                    .envs(browser.map(Browser::variables).into_iter().flatten())
                     .current_dir(root);
                 let (process, received) =
                     Process::spawn(&mut command).map_err(|error| format!("Could not start “{program}”: {error}"))?;
@@ -277,7 +279,7 @@ pub fn check(server: &Server, root: &Path, seen: &AllSeen) -> Result<(), String>
         // Nobody listens after the answer.
         let _ = sender.lock().map(|sender| sender.send(next));
     });
-    let upstream = Upstream::open(server, root, seen, deliver)?;
+    let upstream = Upstream::open(server, root, seen, None, deliver)?;
     let deadline = Instant::now() + CHECK_TIME;
     let ask = |id: u64, method: &str, params: Value| -> Result<Value, String> {
         upstream.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));

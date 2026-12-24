@@ -57,6 +57,8 @@ pub enum Event {
         of: Option<String>,
         tasks: Vec<Task>,
     },
+    /// The browser of the chat is open, and shows its picture at this port. Also comes between two replies.
+    Browser { port: u16 },
     /// The agent works although nobody asked, because a task of it ended. This has an end of its own.
     Woke,
     Done,

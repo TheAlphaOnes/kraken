@@ -12,6 +12,7 @@ import {
 } from "vue";
 import ChangedFiles from "../features/changes/ChangedFiles.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
+import BrowserPreview from "../features/chat/BrowserPreview.vue";
 import { useChatsStore } from "../features/chat/chats-store";
 import WorktreesPage from "../features/chat/WorktreesPage.vue";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
@@ -209,7 +210,15 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         @open="openFile"
         @close="isSearching = false"
       />
-      <Scratchpad v-if="activeView === 'agent' && openPath" :key="openPath" :project="openPath" />
+      <div v-if="activeView === 'agent' && openPath" class="beside-chat">
+        <BrowserPreview
+          v-if="chat?.browser && !chats.isBrowserShown"
+          :port="chat.browser"
+          @open="chats.isBrowserShown = true"
+          @gone="chat.browser = undefined"
+        />
+        <Scratchpad :key="openPath" class="scratchpad" :project="openPath" />
+      </div>
       <ChangedFiles v-else-if="activeView === 'changes'" :agent="chat?.setup.agent" @ask="addToMessage([$event])" />
       <TerminalSessions v-else-if="activeView === 'terminal'" />
       <DrawingSessions v-else-if="activeView === 'graph'" />
@@ -218,6 +227,17 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 </template>
 
 <style scoped>
+.beside-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.beside-chat .scratchpad {
+  flex: 1;
+  min-height: 0;
+}
+
 .brand {
   font-size: var(--text-small);
   font-weight: 600;
