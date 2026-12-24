@@ -27,6 +27,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 - **Agents** (`src-tauri/src/agents/`): runs the Claude, Codex, OpenCode and Antigravity programs that the user installed, with the user's own login. KrakenCode never sees or stores a login. They ask before they edit or run something. `protocol.rs` is the contract, each agent is one file, `driver.rs` lists them. A new agent is one file and one entry there, and one entry in `agents/index.ts`.
 - **ACP** (`src-tauri/src/agents/acp.rs`): the Agent Client Protocol, version 1. OpenCode and Antigravity use it, and only say where they differ (`Dialect`). Every agent that the user added uses it as it is. A reply can go on after the prompt is answered, while subagents work.
 - **Added agents** (`added.rs`, `registry.rs`): from the public list of ACP agents, or a command that the user enters. Rust keeps what each one runs in `agents.json` in the config folder, and asks in a dialog of the system before it adds one. The page only sends its id.
+- **Saving at the end** (`src/lib/leaving.ts`, `src-tauri/src/leaving.rs`): what saves with a delay registers with `beforeLeaving`. The app waits for it before it quits.
 - **Terminal**: Rust runs the shell and Ghostty's engine (`src-tauri/src/terminal/`) and sends screen frames. `src/features/terminal/render/` draws them with WebGL2.
 - **Graph** (`src/features/diagrams/`): the OpenDraw library. Each drawing is a file in `.kraken/drawings`, and follows changes that an agent makes to it.
 
@@ -40,32 +41,35 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 
 ## Rules
 
-Detailed rules are in `.claude/rules/`:
+The user's current request comes before these.
 
-- `coding.md`: how to work and where code belongs (always loaded)
-- `vue.md`: Vue and TypeScript (loaded for `src/`)
-- `design.md`: UI, motion, accessibility, copy (loaded for `src/`)
-- `tauri.md`: Rust, commands, permissions (loaded for `src-tauri/`)
+**Work**
+- Write the least code that solves the problem. Every changed line traces to the request.
+- Search for an existing function, component or token before you add one. Give a reason for each new dependency.
+- Never swallow an error. Tell the user what went wrong and how to fix it.
+- Comments say why, not what. Format frontend files with `prettier --print-width 120`.
 
-The rules are the short form. The skills in `.claude/skills/` hold the detail. When two sources disagree, use this order:
+**Structure**
+- Imports go one way: `app` → `features` → `ui`, `lib`. Code stays in its feature until a second one needs it.
+- Name files after their topic. No `utils`, `helpers` or `common`.
 
-1. The user's current request
-2. `.claude/rules/`
-3. `maya-design`
-4. The other skills
+**Vue**
+- `<script setup lang="ts">`, in the order script, template, style. Props down, events up.
+- Shared state lives in `<name>-store.ts`. Components never call `invoke`; each feature has one typed API file.
+- Never use `v-html` on model output, files or terminal text that was not made safe.
 
-## Which skill to load
+**Design**
+- Minimal and calm. No boxes, headers or lines that do no work. No glow, no purple gradients.
+- Colors, radii, shadows and durations come from `src/styles/tokens.css`. Icons come only from `reicon-vue`, except file types and logos.
+- Movement is smooth and never bounces: `glide()` from `src/ui/motion.ts`, 0.16 to 0.36 s. All of it obeys the animations setting.
+- Build our own controls on semantic HTML. Everything works by keyboard and shows its focus.
+- Lists have a search and an empty state. What the user can make, they can undo or remove.
+- Copy is short, in sentence case. Buttons say what happens.
 
-| Task | Skill |
-| --- | --- |
-| Non-trivial code, new files, refactors | `coding-guidelines` |
-| Any Vue work | `vue-best-practices` |
-| Building or restyling UI | `maya-design`, then the reference file for the task |
-| New screen or visual direction | `frontend-design` |
-| UI review | `userinterface-wiki` |
-| Marketing or landing page only, not app screens | `design-taste-frontend` |
-| Error messages, tool descriptions, agent prompts | `asd-ste100` |
-| Isometric line illustrations | `hairline-create`, `hairline-adopt` |
+**Rust**
+- Commands are thin and typed. No `unwrap` on input. Slow work stays off the main thread.
+- Everything from the page is untrusted: check paths, never build a shell string.
+- The security policy in `tauri.conf.json` applies to built apps only, so check new kinds of resources in a build.
 
 ## Before you say it is done
 
