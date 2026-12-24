@@ -12,6 +12,11 @@ export class EventQueue<T> {
     this.wake = null;
   }
 
+  /** Whether such an event waits. */
+  has(isWanted: (event: T) => boolean): boolean {
+    return this.events.some(isWanted);
+  }
+
   next(): Promise<T> {
     const event = this.events.shift();
     if (event !== undefined) return Promise.resolve(event);
