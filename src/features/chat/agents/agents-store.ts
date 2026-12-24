@@ -279,21 +279,28 @@ export const useAgentsStore = defineStore("agents", () => {
     for (const key of offers.keys()) if (key.startsWith(`${id} `)) offers.delete(key);
   }
 
+  /** After the skills of a project changed. */
+  const forgetOffers = () => offers.clear();
+
   function openProject(): string {
     if (!projects.openPath) throw new Error("Open a folder to use skills and commands.");
     return projects.openPath;
   }
 
-  /** Those in `.kraken/skills`, and those of the agent. */
+  /** Those in `.kraken/skills`, those of the agent, and those in the project that it does not tell. Each one once. */
   async function findSkills(agent: Agent): Promise<Skill[]> {
     const project = openProject();
-    const own = await krakenSkills(project);
+    const inProject = await krakenSkills(project);
     const offered = await offerOf(agent, project).catch((reason) => {
-      if (own.length === 0) throw reason;
+      if (inProject.length === 0) throw reason;
       console.error("Could not list the skills of the agent.", reason);
       return { skills: [] };
     });
-    return [...own, ...offered.skills.filter(({ id }) => !own.some((skill) => skill.id === id))];
+    const isOwn = ({ path }: Skill) => !!path?.startsWith(".kraken/");
+    const all = [...inProject.filter(isOwn), ...offered.skills, ...inProject.filter((skill) => !isOwn(skill))];
+    // Some agents name a skill by its title and not by its folder.
+    const keys = all.map(({ id }) => id.toLowerCase().replace(/[^\p{L}\p{N}._]+/gu, "-"));
+    return all.filter((_, i) => keys.indexOf(keys[i]) === i);
   }
 
   async function findCommands(agent: Agent): Promise<Command[]> {
@@ -327,6 +334,7 @@ export const useAgentsStore = defineStore("agents", () => {
     toggleStar,
     listingOf,
     loadListings,
+    forgetOffers,
     findSkills,
     findCommands,
   };
