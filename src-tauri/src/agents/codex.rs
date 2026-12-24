@@ -155,9 +155,16 @@ enum Question {
 }
 
 /// A subagent that runs in a child thread of its own.
+#[derive(Default)]
 struct Subagent {
     text_item: Option<String>,
+    turn: Option<String>,
 }
+
+/// What the main agent hears when its subagents ended after its own turn. Codex
+/// gives it their results, but does not wake it.
+const SUBAGENTS_ENDED: &str = "<krakencode_note>\nThis note is from the app, not from the user. \
+    Your subagents have ended. Continue with their results.\n</krakencode_note>";
 
 struct Codex {
     root: PathBuf,
@@ -177,6 +184,12 @@ struct Codex {
     problem: String,
     /// Subagents by the id of their thread.
     subagents: HashMap<String, Subagent>,
+    /// Subagents whose last turn is over. Only another turn brings them back.
+    ended: HashSet<String>,
+    /// How the turn ended, while its subagents still work.
+    outcome: Option<Event>,
+    /// Continues the last prompt, with the same model and rules.
+    wake: Prompt,
     /// Child threads that Codex named before their subagent was known.
     child_threads: HashSet<String>,
     /// The names of child threads, when Codex gave one.
@@ -198,6 +211,9 @@ impl Codex {
             questions: HashMap::new(),
             problem: String::new(),
             subagents: HashMap::new(),
+            ended: HashSet::new(),
+            outcome: None,
+            wake: Prompt::default(),
             child_threads: HashSet::new(),
             child_names: HashMap::new(),
         }
@@ -208,11 +224,17 @@ impl Codex {
         self.turn = None;
         self.edits.clear();
         self.questions.clear();
+        self.outcome = None;
         let failed = matches!(event, Event::Failed { .. });
-        for id in self.subagents.keys().cloned().collect::<Vec<_>>() {
+        for (id, subagent) in std::mem::take(&mut self.subagents) {
+            // A stop or a failure of the main agent leaves them at work.
+            if let Some(turn) = subagent.turn {
+                let params = json!({ "threadId": id, "turnId": turn });
+                out.send(self.calls.call(Call::Other, "turn/interrupt", params));
+            }
             out.emit(Event::SubagentEnd { id, failed });
         }
-        self.subagents.clear();
+        self.ended.clear();
         self.child_threads.clear();
         self.child_names.clear();
         out.emit(event);
@@ -236,6 +258,13 @@ impl Codex {
             }
             _ => {}
         }
+        self.wake = Prompt {
+            text: SUBAGENTS_ENDED.to_owned(),
+            model: prompt.model.clone(),
+            effort: prompt.effort.clone(),
+            mode: prompt.mode.clone(),
+            ..Prompt::default()
+        };
         let (policy, reviewer, sandbox) = rules(prompt.mode.as_deref());
         let images = prompt.images.iter().map(|image| {
             json!({ "type": "image", "url": format!("data:{};base64,{}", image.media_type, image.data) })
@@ -328,6 +357,11 @@ impl Codex {
         if self.thread.as_deref() != Some(thread) {
             if self.subagents.contains_key(thread) || self.child_threads.contains(thread) {
                 if !self.subagents.contains_key(thread) {
+                    // Codex also tells about a thread that no longer works.
+                    if self.ended.contains(thread) && method != "turn/started" {
+                        return;
+                    }
+                    self.ended.remove(thread);
                     let task = self.child_names.get(thread).cloned().unwrap_or_else(|| "Subagent".to_owned());
                     self.ensure_subagent(thread, &task, out);
                 }
@@ -402,7 +436,12 @@ impl Codex {
                     }
                     _ => Event::Done,
                 };
-                self.finish(event, out);
+                if event == Event::Done && !self.is_stopping && !self.subagents.is_empty() {
+                    self.outcome = Some(event);
+                    self.turn = None;
+                } else {
+                    self.finish(event, out);
+                }
             }
             _ => {}
         }
@@ -436,9 +475,12 @@ impl Codex {
                     out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(event) });
                 }
             }
-            "turn/completed" if text(params, "/turn/status") == "failed" => {
-                self.end_subagent(thread, true, out);
+            "turn/started" => {
+                if let Some(subagent) = self.subagents.get_mut(thread) {
+                    subagent.turn = Some(text(params, "/turn/id").to_owned());
+                }
             }
+            "turn/completed" => self.end_subagent(thread, text(params, "/turn/status") == "failed", out),
             _ => {}
         }
     }
@@ -455,11 +497,13 @@ impl Codex {
     }
 
     fn ensure_subagent(&mut self, id: &str, task: &str, out: &mut Output) {
-        if self.subagents.contains_key(id) {
+        if self.subagents.contains_key(id) || self.ended.contains(id) {
             return;
         }
         let task = if task.is_empty() { "Subagent" } else { task };
-        self.subagents.insert(id.to_owned(), Subagent { text_item: None });
+        self.subagents.insert(id.to_owned(), Subagent::default());
+        self.child_threads.insert(id.to_owned());
+        self.child_names.entry(id.to_owned()).or_insert_with(|| task.to_owned());
         out.emit(Event::SubagentStart {
             id: id.to_owned(),
             agent: "Codex".to_owned(),
@@ -468,8 +512,16 @@ impl Codex {
     }
 
     fn end_subagent(&mut self, id: &str, failed: bool, out: &mut Output) {
-        if self.subagents.remove(id).is_some() {
-            out.emit(Event::SubagentEnd { id: id.to_owned(), failed });
+        if self.subagents.remove(id).is_none() {
+            return;
+        }
+        self.ended.insert(id.to_owned());
+        out.emit(Event::SubagentEnd { id: id.to_owned(), failed });
+        if self.subagents.is_empty() && self.outcome.take().is_some() {
+            let prompt = std::mem::take(&mut self.wake);
+            if let Some(thread) = self.thread.clone() {
+                self.start_turn(&thread, prompt, out);
+            }
         }
     }
 
@@ -671,7 +723,11 @@ impl Protocol for Codex {
             self.finish(Event::Done, out);
         } else if self.is_running {
             self.is_stopping = true;
-            self.interrupt(out);
+            if self.outcome.is_some() {
+                self.finish(Event::Done, out);
+            } else {
+                self.interrupt(out);
+            }
         }
     }
 }
@@ -856,6 +912,37 @@ mod tests {
             "type": "subAgentActivity", "id": "r", "kind": "interacted",
             "agentThreadId": "T", "agentPath": "/root" } } });
         assert!(receive(&mut codex, root).events.is_empty(), "the root thread is not a subagent");
+    }
+
+    #[test]
+    fn a_subagent_outlives_the_turn_and_wakes_the_agent() {
+        let of = |method: &str, thread: &str, turn: Value| {
+            json!({ "method": method, "params": { "threadId": thread, "turn": turn } })
+        };
+        let launched = || {
+            let mut codex = running();
+            receive(&mut codex, json!({ "method": "item/completed", "params": { "threadId": "T", "item": {
+                "type": "subAgentActivity", "id": "a", "kind": "started", "agentThreadId": "C", "agentPath": "/root/alpha" } } }));
+            receive(&mut codex, of("turn/started", "C", json!({ "id": "V" })));
+            let end = of("turn/completed", "T", json!({ "status": "completed" }));
+            assert!(receive(&mut codex, end).events.is_empty(), "the subagent still works");
+            codex
+        };
+        let mut codex = launched();
+        let out = receive(&mut codex, of("turn/completed", "C", json!({ "status": "completed" })));
+        assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: false }]);
+        assert_eq!(out.messages[0]["method"], "turn/start");
+        assert_eq!(out.messages[0]["params"]["input"][0]["text"], SUBAGENTS_ENDED);
+        let late = json!({ "method": "thread/tokenUsage/updated", "params": { "threadId": "C" } });
+        assert!(receive(&mut codex, late).events.is_empty(), "it does not come back without a turn");
+        let end = of("turn/completed", "T", json!({ "status": "completed" }));
+        assert_eq!(receive(&mut codex, end).events, [Event::Done]);
+
+        let mut codex = launched();
+        let mut out = Output::default();
+        codex.stop(&mut out);
+        assert_eq!(out.messages[0]["params"], json!({ "threadId": "C", "turnId": "V" }));
+        assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: false }, Event::Done]);
     }
 
     #[test]
