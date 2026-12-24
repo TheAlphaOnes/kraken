@@ -48,6 +48,10 @@ watch(wantsPull, async (wants) => {
     pulls.value = [];
   }
 });
+const nothing = computed(() => {
+  if (!wantsPull.value) return "No branch has this name.";
+  return pulls.value?.length ? "No open pull request matches." : "This repository has no open pull requests.";
+});
 const pullOptions = computed<Option[]>(() => {
   const wanted = query.value.trim().slice(1).trim().toLowerCase();
   return (pulls.value ?? [])
@@ -67,7 +71,7 @@ const options = computed<Option[]>(() => {
     }));
   const canCreate = !isBase && wanted && !branches.value.some(({ name }) => name === wanted);
   const more: Option[] = canCreate ? [{ name: wanted, isRemote: false, folder: null, isNew: true }] : [];
-  const search = { name: "Open a pull request", isRemote: false, folder: null, isPullSearch: true };
+  const search = { name: "Work on a pull request", isRemote: false, folder: null, isPullSearch: true };
   if (!wanted && github.hub?.type === "ready") more.push(search);
   return [...found, ...more];
 });
@@ -210,7 +214,7 @@ function handleKey(event: KeyboardEvent) {
           </p>
           <p v-else-if="wantsPull && pulls === null" class="note">Asking GitHub…</p>
           <p v-else-if="options.length === 0 && !problem" class="note">
-            {{ wantsPull ? "No open pull request matches." : "No branch has this name." }}
+            {{ nothing }}
           </p>
         </div>
       </div>
