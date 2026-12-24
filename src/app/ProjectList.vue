@@ -110,6 +110,19 @@ function projectName(path: string): string {
 /** The sessions that were put away, kept out of the main list. */
 const archived = computed(() => chats.archivedChats().filter((chat) => available.value.has(chat.project)));
 
+/** Projects with no chats yet, so that a new one is listed at once. */
+const emptyProjects = computed(() => {
+  if (sidebar.showArchived) return [];
+  const wanted = query.value.trim().toLowerCase();
+  return projects.value.filter((project) => {
+    if (project.isMissing) return false;
+    if (projectFilter.value && project.path !== projectFilter.value) return false;
+    if (allSessions.value.some((chat) => chat.project === project.path)) return false;
+    if (archived.value.some((chat) => chat.project === project.path)) return false;
+    return !wanted || project.name.toLowerCase().includes(wanted);
+  });
+});
+
 /** The subagents of a session are folded away until the session is tapped. */
 const expanded = shallowReactive(new Set<string>());
 
@@ -134,7 +147,10 @@ const sessions = computed(() => {
 const projectMatches = computed(() => {
   const wanted = query.value.trim().toLowerCase();
   if (!wanted || projectFilter.value || projects.value.length < 2) return [];
-  return projects.value.filter(({ name, isMissing }) => !isMissing && name.toLowerCase().includes(wanted));
+  return projects.value.filter(
+    ({ name, path, isMissing }) =>
+      !isMissing && name.toLowerCase().includes(wanted) && allSessions.value.some((chat) => chat.project === path),
+  );
 });
 
 function showOnly(path: string) {
@@ -460,15 +476,41 @@ function rhythmOf({ messages }: Chat): Rhythm {
       <p>A project is a folder. Its chats, drawings and terminals stay with it.</p>
       <Button @click="chooseProject">Open a folder</Button>
     </div>
-    <div v-else-if="isReady && allSessions.length === 0 && !query" class="empty">
+    <div v-else-if="isReady && allSessions.length === 0 && emptyProjects.length === 0 && !query" class="empty">
       <p>No sessions yet.</p>
       <Button @click="newChat">New chat</Button>
     </div>
-    <p v-else-if="sessions.length === 0 && query && projectMatches.length === 0" class="note">
+    <p v-else-if="sessions.length === 0 && emptyProjects.length === 0 && query && projectMatches.length === 0" class="note">
       Nothing matches your search.
     </p>
 
     <ul class="list">
+      <li v-for="project in emptyProjects" :key="project.path" class="project-item">
+        <div
+          class="row project-row"
+          :class="{ active: project.path === openPath }"
+          @contextmenu.prevent="projectMenu($event, project)"
+        >
+          <button type="button" class="open" :title="project.path" @click="createChat(project.path)">
+            <span class="line first">
+              <Folder class="logo" :size="14" aria-hidden="true" />
+              <span class="title">{{ project.name }}</span>
+            </span>
+            <span class="line second">
+              <span class="project-name">No chats yet</span>
+            </span>
+          </button>
+          <span class="actions">
+            <IconButton
+              small
+              :icon="ChatPlus"
+              :label="`New chat in ${project.name}`"
+              @click="createChat(project.path)"
+            />
+            <IconButton small :icon="MoreH" :label="`Actions for ${project.name}`" @click="projectMenu($event, project)" />
+          </span>
+        </div>
+      </li>
       <li v-for="project in projectMatches" :key="project.path">
         <button type="button" class="row more" :title="project.path" @click="showOnly(project.path)">
           <Folder :size="14" aria-hidden="true" />
@@ -784,7 +826,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
 
 /* A session: its agent and name, then the project below the name. The names are
    quiet, so that only the open session stands out. */
-.session .open {
+.session .open,
+.project-row .open {
   display: grid;
   gap: 0;
   padding: 7px var(--inset);
@@ -1012,12 +1055,14 @@ button .project-name:hover {
   pointer-events: none;
 }
 
-.session:is(:hover, :focus-within) .actions {
+.session:is(:hover, :focus-within) .actions,
+.project-row:is(:hover, :focus-within) .actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.session:is(:hover, :focus-within) .first {
+.session:is(:hover, :focus-within) .first,
+.project-row:is(:hover, :focus-within) .first {
   padding-right: 46px;
 }
 

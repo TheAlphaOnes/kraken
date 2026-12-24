@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { computed, nextTick, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Activity, ChevronDown, Stop } from "reicon-vue";
+import { Activity, ChevronDown, X } from "reicon-vue";
 import { shortAge } from "../../lib/age";
 import { useClock } from "../../lib/clock";
 import IconButton from "../../ui/IconButton.vue";
@@ -171,7 +171,7 @@ watch(
                 v-if="task.status === 'running'"
                 small
                 class="stop"
-                :icon="Stop"
+                :icon="X"
                 :label="`Stop ${task.title}`"
                 @click="stop(task, $event)"
               />
