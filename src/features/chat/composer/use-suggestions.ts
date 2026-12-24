@@ -1,6 +1,6 @@
 import { h, shallowRef } from "vue";
 import type { Editor, Range } from "@tiptap/core";
-import { Command as CommandIcon, Hierarchy, Sparkle, TerminalSquare } from "reicon-vue";
+import { Github, Command as CommandIcon, Hierarchy, Sparkle, TerminalSquare } from "reicon-vue";
 import FileIcon from "../../../ui/file-icons/FileIcon.vue";
 import { useSuggestionMenu, type SuggestionItem } from "../../../ui/suggestions/use-suggestion-menu";
 import type { Command, Skill } from "../agents/agent";
@@ -28,6 +28,8 @@ function looksOf({ kind, id, label }: Mention): Pick<SuggestionItem, "group" | "
     case "skill":
     case "projectSkill":
       return { group: "Skills", icon: Sparkle, description: "" };
+    case "issue":
+      return { group: "Issues", icon: Github, description: "" };
     case "file":
       return {
         group: "Files",

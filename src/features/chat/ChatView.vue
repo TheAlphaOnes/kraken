@@ -141,7 +141,13 @@ function startNew() {
         {{ chats.error }}
       </p>
       <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
-      <WorkspaceRow v-if="chat.isLoaded" :chat="chat" @close="composer?.focus()" @open-changes="emit('openChanges')" />
+      <WorkspaceRow
+        v-if="chat.isLoaded"
+        :chat="chat"
+        @close="composer?.focus()"
+        @open-changes="emit('openChanges')"
+        @add="composer?.append([$event])"
+      />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-if="chat.isLoaded"

@@ -49,6 +49,15 @@ export const useProjectStore = defineStore("project", () => {
     });
   }
 
+  /** Gets a repository of the internet and opens it. Throws, because its dialog shows what went wrong. */
+  async function clone(address: string): Promise<boolean> {
+    const made = await projectApi.clone(address);
+    if (!made) return false;
+    projects.value = (await projectApi.list()).projects;
+    await open(made.path);
+    return true;
+  }
+
   /** Takes a project out of the list. Its folder stays as it is. */
   function remove(path: string): Promise<void> {
     return attempt(async () => {
@@ -89,7 +98,7 @@ export const useProjectStore = defineStore("project", () => {
     })
     .catch((reason) => (error.value = String(reason)));
 
-  return { projects, project, openPath, worktree, folder, isReady, error, revision, open, choose, remove, listFiles };
+  return { projects, project, openPath, worktree, folder, isReady, error, revision, open, choose, clone, remove, listFiles };
 });
 
 /** Puts files whose name matches before files whose folder matches. */
