@@ -16,6 +16,7 @@ export function useChatActions(activeView: Ref<ViewId>): ChatAction[] {
       name: label.toLowerCase(),
       description: `Open ${label.toLowerCase()}`,
       icon,
+      leaves: true,
       run: () => {
         activeView.value = id;
       },

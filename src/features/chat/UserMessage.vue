@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import { Hierarchy } from "reicon-vue";
 import { clockTime } from "../../lib/age";
-import IconButton from "../../ui/IconButton.vue";
 import AttachmentList from "./AttachmentList.vue";
 import { mentionText, messageText, type UserMessage } from "./conversation";
 import QuotedReply from "./QuotedReply.vue";
 
-const { message } = defineProps<{ message: UserMessage; canBranch?: boolean }>();
-const emit = defineEmits<{ branch: [] }>();
+const { message } = defineProps<{ message: UserMessage }>();
 
 /** Pasted logs and files would push the replies far apart. */
 const LONG_TEXT = 1400;
@@ -35,10 +32,7 @@ const isWhole = shallowRef(false);
     <button v-if="isLong" type="button" class="more" :aria-expanded="isWhole" @click="isWhole = !isWhole">
       {{ isWhole ? "Show less" : "Show all" }}
     </button>
-    <div v-if="canBranch" class="actions">
-      <span v-if="message.sentAt" class="time">{{ clockTime(message.sentAt) }}</span>
-      <IconButton small :icon="Hierarchy" label="Edit in a new branch" @click="emit('branch')" />
-    </div>
+    <span v-if="message.sentAt" class="time">{{ clockTime(message.sentAt) }}</span>
   </article>
 </template>
 
@@ -56,18 +50,18 @@ const isWhole = shallowRef(false);
 }
 
 /* In the space below the message, so that nothing moves. */
-.actions {
+.time {
   position: absolute;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  top: 100%;
-  right: 0;
+  top: calc(100% + var(--space-1));
+  right: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-.user:is(:hover, :focus-within) > .actions {
+.user:is(:hover, :focus-within) > .time {
   opacity: 1;
 }
 
@@ -99,12 +93,6 @@ const isWhole = shallowRef(false);
 
 .more:hover {
   color: var(--text-primary);
-}
-
-.time {
-  color: var(--text-tertiary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 .chip {

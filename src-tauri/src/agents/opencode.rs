@@ -202,7 +202,12 @@ fn offer(driver: &Driver, root: &Path) -> Result<Offer, String> {
         id: text(command, "/name").to_owned(),
         description: text(command, "/description").to_owned(),
     });
-    Ok(Offer { commands: commands.collect(), skills: skills(driver, root)? })
+    let mut commands: Vec<_> = commands.collect();
+    // OpenCode runs it for other apps too, but its service leaves it out of the list.
+    if !commands.iter().any(|command| command.id == "compact") {
+        commands.push(Command { id: "compact".to_owned(), description: "Summarize the chat to free up context".to_owned() });
+    }
+    Ok(Offer { commands, skills: skills(driver, root)? })
 }
 
 fn skills(driver: &Driver, root: &Path) -> Result<Vec<Skill>, String> {
