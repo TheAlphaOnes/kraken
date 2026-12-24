@@ -1,4 +1,5 @@
 export const isMac = navigator.userAgent.includes("Mac");
+export const isWindows = navigator.userAgent.includes("Windows");
 
 /** Whether the main shortcut key is down: Command on a Mac, Ctrl elsewhere. */
 export function hasMainModifier(event: KeyboardEvent | MouseEvent): boolean {

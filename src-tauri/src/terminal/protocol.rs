@@ -104,6 +104,7 @@ pub enum Input {
     Focus { focused: bool },
     Resize { size: Size },
     SelectAll,
+    Deselect,
     Clear,
 }
 

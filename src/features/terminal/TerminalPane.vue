@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch
 import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier, isMac } from "../../lib/platform";
 import { clampFontSize, useSettingsStore } from "../../lib/settings";
-import { terminalApi, type GridSize, type PointerInput, type TerminalInput, type TerminalLink } from "./api";
+import { terminalApi, type GridSize, type KeyInput, type PointerInput, type TerminalInput, type TerminalLink } from "./api";
 import { KeyReader, readModifiers } from "./keyboard";
 import { decodeFrame, type FrameHeader } from "./render/frame";
 import { TerminalRenderer } from "./render/renderer";
@@ -175,12 +175,36 @@ function handleKey(event: KeyboardEvent): void {
     return;
   }
   if (event.metaKey) return;
+  if (copiesOrPastes(event)) return;
   const key = keys.read(event);
   if (!key) return;
   event.preventDefault();
   if (key.action === "release" && !header.value?.wantsKeyRelease) return;
   restartBlink();
   send({ type: "key", ...key });
+}
+
+/** Ctrl+C and Ctrl+V as in other apps of the system, when the user wants that. */
+function copiesOrPastes(event: KeyboardEvent): boolean {
+  const isPlainCtrl = event.ctrlKey && !event.shiftKey && !event.altKey;
+  if (isMac || !isPlainCtrl || !settings.terminalCopiesWithCtrl) return false;
+  if (event.code === "KeyV") return true; // The browser then sends the paste event.
+  if (event.code !== "KeyC") return false;
+  event.preventDefault();
+  const key = keys.read(event);
+  if (key?.action === "press") void copyOrStop(key);
+  return true;
+}
+
+/** Ctrl+C stops the program when there is nothing to copy, also right after a copy. */
+async function copyOrStop(key: KeyInput): Promise<void> {
+  if (terminalId === null) return;
+  try {
+    if (await terminalApi.copy(terminalId)) send({ type: "deselect" });
+    else send({ type: "key", ...key });
+  } catch (reason) {
+    report(reason);
+  }
 }
 
 function runShortcut(event: KeyboardEvent): boolean {
