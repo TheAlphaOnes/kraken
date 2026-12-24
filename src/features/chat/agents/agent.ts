@@ -97,6 +97,8 @@ export interface Connection {
 export interface Agent {
   id: string;
   name: string;
+  /** The id of the agent, when this is another account of the user for it. */
+  accountOf?: string;
   /** What an agent runs that the user added. Missing for those of the app. */
   command?: string;
   /** An SVG in one color. Missing for those of the app, which have their own logos. */

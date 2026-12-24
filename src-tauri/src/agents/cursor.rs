@@ -12,7 +12,7 @@ pub fn driver() -> Driver {
         // The user chose this one in the folder dialog. It still asks before it acts.
         args: ["--trust", "acp"].map(str::to_owned).into(),
         environment: Vec::new(),
-        hidden_environment: &[],
+        hidden_environment: Vec::new(),
         // It tells when a session is opened.
         login: None,
         install_url: Some("https://cursor.com/docs/cli/acp".to_owned()),

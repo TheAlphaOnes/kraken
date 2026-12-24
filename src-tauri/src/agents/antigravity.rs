@@ -15,7 +15,7 @@ pub fn driver() -> Driver {
         args: vec!["acp".to_owned()],
         // An update while it runs would end the chat.
         environment: vec![("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned())],
-        hidden_environment: &[],
+        hidden_environment: Vec::new(),
         // It tells when a session is opened.
         login: None,
         install_url: Some("https://antigravity.google/docs/getting-started".to_owned()),

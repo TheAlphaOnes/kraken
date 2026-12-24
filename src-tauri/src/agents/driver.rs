@@ -28,7 +28,7 @@ pub struct Driver {
     pub program: String,
     pub args: Vec<String>,
     pub environment: Vec<(String, String)>,
-    pub hidden_environment: &'static [&'static str],
+    pub hidden_environment: Vec<&'static str>,
     /// `None` if no login is needed, or if the listing tells.
     pub login: Option<Login>,
     pub install_url: Option<String>,
@@ -54,7 +54,7 @@ pub struct Driver {
 pub struct Login {
     /// Succeeds when the user is signed in.
     pub check: &'static [&'static str],
-    pub command: &'static str,
+    pub command: String,
 }
 
 impl Driver {
@@ -79,7 +79,7 @@ impl Driver {
                 .status()
                 .map_err(|error| format!("Could not start {}: {error}", self.name))?;
             if !status.success() {
-                return Ok(Listing::SignedOut { command: Some(login.command.to_owned()), methods: Vec::new() });
+                return Ok(Listing::SignedOut { command: Some(login.command.clone()), methods: Vec::new() });
             }
         }
         (self.listing)(self, root)
@@ -92,7 +92,7 @@ impl Driver {
             .ok_or_else(|| format!("{} is not installed.", self.name))?;
         let mut command = Command::new(path);
         command.env_clear().envs(environment::variables()).envs(self.environment.iter().cloned());
-        for name in self.hidden_environment {
+        for name in &self.hidden_environment {
             command.env_remove(name);
         }
         command.current_dir(root);

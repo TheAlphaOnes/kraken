@@ -41,7 +41,15 @@ async function signIn(method: string) {
   <span v-else class="signed-out">
     <span>
       {{ agent.name }} is not signed in.
-      <template v-if="listing.command">
+      <!-- The command of an account only adds its folder, which says nothing to the user. -->
+      <Button
+        v-if="listing.command && agent.accountOf"
+        class="terminal"
+        @click.prevent="terminals.request(listing.command)"
+      >
+        Sign in with a terminal
+      </Button>
+      <template v-else-if="listing.command">
         Run <code class="command">{{ listing.command }}</code> in a terminal, then open this again.
         <Button class="terminal" @click.prevent="terminals.request(listing.command)">Open in a terminal</Button>
       </template>

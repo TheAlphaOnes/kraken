@@ -1,6 +1,7 @@
 //! Coding agents on this machine. The chat sees one kind of event, whichever
 //! agent answers.
 
+pub mod accounts;
 mod acp;
 pub mod added;
 mod antigravity;
@@ -224,9 +225,8 @@ pub async fn agent_open(
     others: Vec<String>,
     events: Channel<Event>,
 ) -> Result<u32, String> {
-    let others = others.iter().filter(|other| **other != agent);
     // One that was removed meanwhile is left out.
-    let others: Vec<_> = others.filter_map(|other| added::find(&app, other).ok()).collect();
+    let others: Vec<_> = accounts::others_of(&agent, &others).filter_map(|other| added::find(&app, other).ok()).collect();
     let tools = agents.tools.clone();
     let running = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {

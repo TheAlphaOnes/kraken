@@ -87,7 +87,7 @@ interface Item {
 /** Those of the app. Asking a missing one takes no time, so one that still loads is there. */
 const own = computed(() =>
   agents.all
-    .filter(({ command }) => !command)
+    .filter(({ command, accountOf }) => !command && !accountOf)
     .map((agent): Item => {
       const listing = agents.listingOf(agent);
       const isMissing = listing.type === "missing";

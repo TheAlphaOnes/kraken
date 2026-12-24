@@ -76,24 +76,25 @@ fn sorted(totals: HashMap<(usize, Arc<str>), Tokens>) -> Vec<Spent> {
     spent
 }
 
-pub fn claude(_: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
-    CLAUDE.spent(&home("CLAUDE_CONFIG_DIR", ".claude")?.join("projects"), days)
+pub fn claude(driver: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
+    CLAUDE.spent(&home(driver, "CLAUDE_CONFIG_DIR", ".claude")?.join("projects"), days)
 }
 
-pub fn codex(_: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
-    let home = home("CODEX_HOME", ".codex")?;
+pub fn codex(driver: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
+    let home = home(driver, "CODEX_HOME", ".codex")?;
     let mut spent = CODEX.spent(&home.join("sessions"), days)?;
     spent.extend(CODEX.spent(&home.join("archived_sessions"), days)?);
     Ok(spent)
 }
 
-pub fn sarvam(_: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
-    SARVAM.spent(&home("SARVAM_HOME", ".sarvam")?.join("usage"), days)
+pub fn sarvam(driver: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
+    SARVAM.spent(&home(driver, "SARVAM_HOME", ".sarvam")?.join("usage"), days)
 }
 
-/// Where an agent keeps its files, unless the user moved them.
-pub fn home(variable: &str, usual: &str) -> Result<PathBuf, String> {
-    match environment::variables().get(variable) {
+/// Where an agent keeps its files, unless the user moved them or it is another account.
+pub fn home(driver: &Driver, variable: &str, usual: &str) -> Result<PathBuf, String> {
+    let own = driver.environment.iter().find(|(name, _)| name == variable).map(|(_, value)| value);
+    match own.or_else(|| environment::variables().get(variable)) {
         Some(path) if !path.is_empty() => Ok(PathBuf::from(path)),
         _ => Ok(std::env::home_dir().ok_or("The home folder was not found.")?.join(usual)),
     }

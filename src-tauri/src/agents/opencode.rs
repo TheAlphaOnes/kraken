@@ -20,7 +20,7 @@ pub fn driver() -> Driver {
         args: vec!["acp".to_owned()],
         // OpenCode changes files and runs commands without asking, unless told to ask.
         environment: vec![("OPENCODE_CONFIG_CONTENT".to_owned(), RULES.to_owned())],
-        hidden_environment: &[],
+        hidden_environment: Vec::new(),
         // It has free models, so it also works without a login.
         login: None,
         install_url: Some("https://opencode.ai/docs/".to_owned()),
