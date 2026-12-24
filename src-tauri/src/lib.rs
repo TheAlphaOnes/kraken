@@ -27,6 +27,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(project::Projects::default())
+        .manage(project::clone::Clones::default())
         .manage(project::Searches::default())
         .manage(themes::ThemeWatcher::default())
         .manage(terminal::Terminals::default())
@@ -54,7 +55,11 @@ pub fn run() {
             window_controls::show_window,
             project::project_list,
             project::project_choose,
-            project::project_clone,
+            project::clone::project_clone_start,
+            project::clone::project_clone_cancel,
+            project::clone::project_clone_retry,
+            project::clone::project_clone_list,
+            project::clone::project_clone_discard,
             project::project_open,
             project::project_remove,
             project::project_entries,
@@ -217,6 +222,7 @@ pub fn run() {
             if matches!(event, RunEvent::Exit) {
                 app.state::<agents::Agents>().quit();
                 app.state::<servers::Servers>().quit();
+                app.state::<project::clone::Clones>().quit();
             }
         });
 }

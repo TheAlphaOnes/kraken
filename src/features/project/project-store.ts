@@ -74,13 +74,9 @@ export const useProjectStore = defineStore("project", () => {
   /** The page to clone a repository is open. */
   const isCloning = shallowRef(false);
 
-  /** Gets a repository of the internet and opens it. Throws, because its page shows what went wrong. */
-  async function clone(address: string): Promise<boolean> {
-    const made = await projectApi.clone(address);
-    if (!made) return false;
+  /** Reads the list again, after a clone added a project. */
+  async function refresh(): Promise<void> {
     projects.value = (await projectApi.list()).projects;
-    await open(made.path);
-    return true;
   }
 
   /** Takes a project out of the list. Its folder stays as it is. */
@@ -143,7 +139,7 @@ export const useProjectStore = defineStore("project", () => {
     isCloning,
     open,
     choose,
-    clone,
+    refresh,
     remove,
     listFiles,
     enterAgain,

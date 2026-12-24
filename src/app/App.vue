@@ -60,6 +60,10 @@ const shell = useTemplateRef("shell");
 const tree = useTemplateRef("tree");
 const projects = useProjectStore();
 const { openPath, folder, isCloning } = storeToRefs(projects);
+// The clone page belongs to the Agent view. Leaving it keeps the clone in the sidebar.
+watch(activeView, (view) => {
+  if (view !== "agent") isCloning.value = false;
+});
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();

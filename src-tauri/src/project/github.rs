@@ -556,7 +556,7 @@ fn end_of(text: &str) -> &str {
 }
 
 /// The host, the owner and the name in `https://github.com/owner/name/pull/1`, or in the address of a server.
-fn parts_of(address: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn parts_of(address: &str) -> Option<(&str, &str, &str)> {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     let rest = rest.split_once('@').map_or(rest, |(_, rest)| rest);
     let (host, path) = rest.split_once(['/', ':'])?;
@@ -700,33 +700,30 @@ fn check_out(gh: Gh, home: &Path, number: u64) -> Result<Worktree, String> {
     })
 }
 
-/// Gets a repository of the internet into a new folder in this one. Returns that folder.
-pub fn clone(address: &str, home: &Path) -> Result<PathBuf, String> {
-    let address = full_address(address)?;
-    let (host, _, name) = parts_of(&address).ok_or(BAD_ADDRESS)?;
-    let folder = home.join(name);
-    if folder.symlink_metadata().is_ok() {
-        return Err(format!("There is already a folder “{name}” there."));
-    }
-    let place = folder.to_string_lossy();
+/// The command that gets `address` into `place`. `true` when it is `gh`, which knows the user's login.
+pub(super) fn clone_command(address: &str, host: &str, place: &Path, home: &Path) -> (Command, bool) {
     if host == "github.com"
         && let Ok(gh) = Gh::find(home)
     {
-        // It knows the login of the user, for repositories that are not public.
-        match gh.run_for(None, &["repo", "clone", &address, &place], b"") {
-            Err(error) if error.contains("gh auth login") => {}
-            done => return done.map(|_| folder),
-        }
+        let place = place.to_string_lossy();
+        // `--progress` makes Git print how far it is, even though its output is not a terminal.
+        return (gh.command(&["repo", "clone", address, &place, "--", "--progress"]), true);
     }
-    let mut command = plain_command(&environment::find("git").unwrap_or_else(|| "git".into()), home);
-    // Others can start programs.
-    command.env("GIT_ALLOW_PROTOCOL", "https:ssh").args(["clone", "--", &address, &place]);
-    program::run("Git", &mut command, None, b"").map(|_| folder)
+    (git_clone_command(address, place, home), false)
 }
 
-const BAD_ADDRESS: &str = "Enter the address of a repository, such as “owner/name” or “https://github.com/owner/name”.";
+/// Git alone, for a public repository when `gh` has no login.
+pub(super) fn git_clone_command(address: &str, place: &Path, home: &Path) -> Command {
+    let mut command = plain_command(&environment::find("git").unwrap_or_else(|| "git".into()), home);
+    // Others can start programs.
+    command.env("GIT_ALLOW_PROTOCOL", "https:ssh").args(["clone", "--progress", "--", address, &place.to_string_lossy()]);
+    command
+}
 
-fn full_address(address: &str) -> Result<String, String> {
+pub(super) const BAD_ADDRESS: &str =
+    "Enter the address of a repository, such as “owner/name” or “https://github.com/owner/name”.";
+
+pub(super) fn full_address(address: &str) -> Result<String, String> {
     let address = address.trim();
     if address.starts_with('-') || address.contains(char::is_whitespace) {
         return Err(BAD_ADDRESS.to_owned());

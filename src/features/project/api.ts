@@ -69,14 +69,39 @@ export interface Repository {
   pushedAt: string;
 }
 
+/** Mirrors `src-tauri/src/project/clone.rs`. */
+export type ClonePhase = "running" | "done" | "failed" | "cancelled";
+export type CloneStage = "connecting" | "counting" | "receiving" | "resolving" | "checkout";
+
+export interface CloneSnapshot {
+  id: string;
+  address: string;
+  name: string;
+  destination: string;
+  phase: ClonePhase;
+  stage: CloneStage;
+  percent: number | null;
+  detail: string | null;
+  stalled: boolean;
+  error: string | null;
+  startedAt: number;
+  endedAt: number | null;
+}
+
 export const projectApi = {
   list: () => invoke<{ projects: ProjectInfo[]; open: string | null }>("project_list"),
   /** Asks for a folder and adds it to the list. Null after a cancel. */
   choose: () => invoke<ProjectInfo | null>("project_choose"),
-  /** Asks where, and gets a repository of the internet there. Null after a cancel. */
   /** Those of the user on GitHub, the last changed first. Null without its program or a login. */
   repositories: () => invoke<Repository[] | null>("github_repositories"),
-  clone: (address: string) => invoke<ProjectInfo | null>("project_clone", { address }),
+  /** Asks where, then starts the clone. Null after a cancel. */
+  cloneStart: (address: string) => invoke<CloneSnapshot | null>("project_clone_start", { address }),
+  cloneCancel: (id: string) => invoke<boolean>("project_clone_cancel", { id }),
+  cloneRetry: (id: string) => invoke<CloneSnapshot>("project_clone_retry", { id }),
+  cloneList: () => invoke<CloneSnapshot[]>("project_clone_list"),
+  cloneDiscard: (id: string) => invoke<void>("project_clone_discard", { id }),
+  onClones: (handler: (clones: CloneSnapshot[]) => void) =>
+    listen<CloneSnapshot[]>("clone-changed", ({ payload }) => handler(payload)),
   open: (project: string) => invoke<void>("project_open", { project }),
   /** Watches the worktree of the chat in front too, or none. */
   enter: (worktree: string | null) => invoke<void>("project_enter", { worktree }),
