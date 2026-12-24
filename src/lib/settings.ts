@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { reactive, toRefs, watch } from "vue";
+import { isWindows } from "./platform";
 
 /** Keeps the name too, so it can be shown before the models are listed. */
 export interface ChosenModel {
@@ -15,6 +16,8 @@ export interface Settings {
   terminalFontSize: number;
   terminalCursorBlinks: boolean;
   terminalCopiesOnSelect: boolean;
+  /** Ctrl+C and Ctrl+V copy and paste, without Shift. A Mac has Command for that. */
+  terminalCopiesWithCtrl: boolean;
   /** CSS pixels. */
   editorFontSize: number;
   editorWrapsLines: boolean;
@@ -47,6 +50,7 @@ const DEFAULTS: Settings = {
   terminalFontSize: 13,
   terminalCursorBlinks: true,
   terminalCopiesOnSelect: false,
+  terminalCopiesWithCtrl: isWindows,
   editorFontSize: 13,
   editorWrapsLines: false,
   chatSendKey: "enter",
@@ -74,6 +78,7 @@ function load(): Settings {
     terminalFontSize: asFontSize(saved.terminalFontSize),
     terminalCursorBlinks: asBoolean(saved.terminalCursorBlinks, DEFAULTS.terminalCursorBlinks),
     terminalCopiesOnSelect: asBoolean(saved.terminalCopiesOnSelect, DEFAULTS.terminalCopiesOnSelect),
+    terminalCopiesWithCtrl: asBoolean(saved.terminalCopiesWithCtrl, DEFAULTS.terminalCopiesWithCtrl),
     editorFontSize: asFontSize(saved.editorFontSize),
     editorWrapsLines: asBoolean(saved.editorWrapsLines, DEFAULTS.editorWrapsLines),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,

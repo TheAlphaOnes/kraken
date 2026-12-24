@@ -473,6 +473,11 @@ impl Engine {
                 }
             }
             Input::Resize { size } => self.resize(size.clamped())?,
+            Input::Deselect => {
+                self.terminal.set_selection(None)?;
+                self.extendable = false;
+                self.changed = true;
+            }
             Input::SelectAll => {
                 let all = self.terminal.select_all()?;
                 self.terminal.set_selection(all.as_ref())?;

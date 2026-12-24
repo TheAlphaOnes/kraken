@@ -3,7 +3,7 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
 import { Magnifier } from "reicon-vue";
 import { restart as restartApp } from "../../lib/leaving";
-import { shortcutLabel } from "../../lib/platform";
+import { isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
@@ -36,6 +36,10 @@ const ROWS = {
   fontSize: { title: "Text size", description: "In pixels, for every terminal." },
   blink: { title: "Blinking cursor", description: "A program can still turn blinking off." },
   copy: { title: "Copy on select", description: "Puts selected text on the clipboard at once." },
+  ctrl: {
+    title: "Copy and paste with Ctrl+C and Ctrl+V",
+    description: "Without selected text, Ctrl+C still stops the program.",
+  },
   splash: { title: "Splash screen", description: "Shows the animated kraken while the app opens." },
 } as const;
 
@@ -64,11 +68,12 @@ const shown = computed(() => ({
   fontSize: showsRow("fontSize", "Terminal"),
   blink: showsRow("blink", "Terminal"),
   copy: showsRow("copy", "Terminal"),
+  ctrl: !isMac && showsRow("ctrl", "Terminal"),
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
 }));
 const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)));
-const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy);
+const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy || shown.value.ctrl);
 const showsEditor = computed(() => shown.value.editorFontSize || shown.value.wrap);
 const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shortcuts.value.length === 0);
 
@@ -181,6 +186,9 @@ function restart() {
           </SettingRow>
           <SettingRow v-if="shown.copy" v-bind="ROWS.copy">
             <Switch v-model="settings.terminalCopiesOnSelect" :aria-label="ROWS.copy.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.ctrl" v-bind="ROWS.ctrl">
+            <Switch v-model="settings.terminalCopiesWithCtrl" :aria-label="ROWS.ctrl.title" />
           </SettingRow>
         </div>
       </section>
