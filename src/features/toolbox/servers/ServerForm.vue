@@ -76,10 +76,11 @@ function fill(found: ReadServer) {
   }
 }
 
-/** Right after a paste, so that the fields are filled at once. */
-async function handlePaste() {
+/** After a paste, the fields are filled at once. The paste event itself comes before the text is there. */
+async function handleInput(event: Event) {
+  if ((event as InputEvent).inputType !== "insertFromPaste") return;
   await nextTick();
-  if (!take()) return;
+  if (!text.value.trim() || !take()) return;
   await nextTick();
   const empty = [...(form.value?.querySelectorAll<HTMLInputElement>("input[type=password]") ?? [])];
   (empty.find((field) => !field.value && !field.placeholder.startsWith("Kept")) ?? nameField())?.focus();
@@ -161,7 +162,7 @@ onMounted(() => form.value?.querySelector<HTMLElement>("textarea")?.focus());
         placeholder="npx -y @scope/server, https://example.com/mcp, or JSON"
         autocapitalize="off"
         spellcheck="false"
-        @paste="handlePaste"
+        @input="handleInput"
         @change="take"
       />
       <p v-if="read && showsKey(read.runs)" class="about">
