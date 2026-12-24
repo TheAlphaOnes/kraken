@@ -5,14 +5,18 @@ import { isMac } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
+import { useChatsStore } from "../chat/chats-store";
 import type { GridSize } from "./api";
+import { taskKey } from "./task";
+import TaskOutput from "./TaskOutput.vue";
 import TerminalFind from "./TerminalFind.vue";
 import TerminalPane from "./TerminalPane.vue";
 import { useTerminalsStore } from "./terminals-store";
 
 const terminals = useTerminalsStore();
-const { tabs, activeId, error, gridSize, pendingClose, requested } = storeToRefs(terminals);
-const { load, open, openRequested, activate, close, requestClose } = terminals;
+const { tabs, activeId, error, gridSize, pendingClose, requested, shownTask } = storeToRefs(terminals);
+const { load, open, openRequested, activate, close, requestClose, hideTask } = terminals;
+const chats = useChatsStore();
 
 const pane = useTemplateRef<InstanceType<typeof TerminalPane>>("pane");
 const find = useTemplateRef<InstanceType<typeof TerminalFind>>("find");
@@ -26,6 +30,18 @@ const pendingPaste = shallowRef<string | null>(null);
 const message = computed(() => problem.value ?? error.value);
 const activeTab = computed(() => tabs.value.find(({ id }) => id === activeId.value));
 const pastedLines = computed(() => pendingPaste.value?.trimEnd().split(/\r\n|\r|\n/).length ?? 0);
+
+/** The background task of the open chat that the sidebar chose. */
+const task = computed(() => {
+  const key = shownTask.value;
+  if (!key) return null;
+  return chats.active?.tasks.find((task) => taskKey(task) === key) ?? null;
+});
+const taskAgent = computed(() => {
+  const chat = chats.active;
+  if (!chat || !task.value) return "";
+  return chats.subagentsOf(chat).find((subagent) => subagent.id === task.value?.subagent)?.provider ?? chat.setup.agent;
+});
 
 async function openTerminal() {
   problem.value = null;
@@ -55,7 +71,7 @@ function confirmPaste() {
 }
 
 function showFind() {
-  if (activeId.value === null) return;
+  if (activeId.value === null || task.value) return;
   if (finding.value) find.value?.focus();
   finding.value = true;
 }
@@ -83,26 +99,35 @@ function handleShortcut(event: KeyboardEvent) {
   }
   if (!modifier) return;
   if (event.code === "KeyT") void openTerminal();
-  else if (event.code === "KeyW" && activeId.value !== null) void requestClose(activeId.value);
-  else if (event.code === "KeyF") showFind();
+  else if (event.code === "KeyW") {
+    if (shownTask.value) hideTask();
+    else if (activeId.value !== null) void requestClose(activeId.value);
+  } else if (event.code === "KeyF") showFind();
   else return;
   event.preventDefault();
 }
 
 onMounted(() => pane.value?.focus());
 // Ready to type after a choice in the sidebar, and after any answer to a question.
-watch([activeId, pendingClose, pendingPaste], () => pane.value?.focus(), { flush: "post" });
+watch(
+  [activeId, pendingClose, pendingPaste, shownTask],
+  () => {
+    if (!shownTask.value) pane.value?.focus();
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
   <section class="terminal" aria-label="Terminal" @keydown="handleShortcut">
-    <p v-if="message" class="notice" role="alert">{{ message }}</p>
-    <p v-else-if="activeTab?.failed" class="notice" role="alert">
+    <p v-if="!task && message" class="notice" role="alert">{{ message }}</p>
+    <p v-else-if="!task && activeTab?.failed" class="notice" role="alert">
       The shell stopped right after it started. Check your shell profile, then open a new terminal.
     </p>
 
     <div class="body">
       <TerminalPane
+        v-show="!task"
         ref="pane"
         :class="{ unused: activeId === null }"
         :terminal-id="activeId"
@@ -110,13 +135,14 @@ watch([activeId, pendingClose, pendingPaste], () => pane.value?.focus(), { flush
         @confirm-paste="pendingPaste = $event"
         @error="problem = $event"
       />
-      <div v-if="ready && activeId === null" class="empty">
+      <TaskOutput v-if="task" :key="taskKey(task)" :task="task" :agent="taskAgent" />
+      <div v-if="ready && activeId === null && !task" class="empty">
         <WelcomeBanner />
         <p>No terminal is open.</p>
         <Button variant="primary" @click="openTerminal">New terminal</Button>
       </div>
       <TerminalFind
-        v-if="finding && activeId !== null"
+        v-if="finding && activeId !== null && !task"
         ref="find"
         class="find"
         :terminal-id="activeId"

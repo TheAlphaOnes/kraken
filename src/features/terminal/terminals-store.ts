@@ -38,6 +38,8 @@ export const useTerminalsStore = defineStore("terminals", () => {
   const pendingClose = shallowRef<number | null>(null);
   /** A command that waits for a terminal of its own. The app shows the terminals for it. */
   const requested = shallowRef<string | null>(null);
+  /** The background task of the open chat that the terminal view shows. */
+  const shownTask = shallowRef<string | null>(null);
   /** Events of a terminal that arrive before `open` has returned its id. */
   const early = new Map<number, TerminalEvent[]>();
   let loading: Promise<void> | null = null;
@@ -85,6 +87,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
   async function open(): Promise<void> {
     if (!gridSize.value) return;
     error.value = null;
+    shownTask.value = null;
     const project = folder.value;
     try {
       const id = await terminalApi.open(project, gridSize.value, readTerminalTheme());
@@ -136,8 +139,17 @@ export const useTerminalsStore = defineStore("terminals", () => {
   }
 
   function activate(id: number): void {
+    shownTask.value = null;
     activeIds.set(tabs.get(id)?.project ?? null, id);
     update(id, { wantsAttention: false });
+  }
+
+  function showTask(key: string): void {
+    shownTask.value = key;
+  }
+
+  function hideTask(): void {
+    shownTask.value = null;
   }
 
   /** Closes a terminal, or asks first when a program is still running in it. */
@@ -173,6 +185,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
     gridSize,
     pendingClose,
     requested,
+    shownTask,
     request,
     openRequested,
     running,
@@ -182,6 +195,8 @@ export const useTerminalsStore = defineStore("terminals", () => {
     load,
     open,
     activate,
+    showTask,
+    hideTask,
     close,
     requestClose,
     /** For a project that leaves the list. */
