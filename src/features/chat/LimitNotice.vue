@@ -31,7 +31,7 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
 
 <style scoped>
 .limit {
-  --tone: var(--text-warning);
+  --tone: color-mix(in srgb, var(--text-warning) 55%, var(--text-tertiary));
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -45,12 +45,7 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
 
 .almost,
 .reached {
-  --tone: var(--text-danger);
-}
-
-/* The only one that stops the work. */
-.reached {
-  background: color-mix(in srgb, var(--tone) 7%, transparent);
+  --tone: color-mix(in srgb, var(--text-danger) 60%, var(--text-tertiary));
 }
 
 .icon {
@@ -89,7 +84,7 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
   border: 0;
   border-radius: var(--radius-small);
   background: none;
-  color: var(--text-secondary);
+  color: inherit;
   font: inherit;
   transition: color var(--duration-fast) var(--ease-out);
 }
