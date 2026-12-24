@@ -43,7 +43,7 @@ const ROWS = {
   notifiesWithSound: { title: "Sound", description: "Plays with each notification." },
   testNotification: {
     title: "Test",
-    description: `If nothing shows, allow ${import.meta.env.DEV && isMac ? "Terminal (this is a development build)" : "KrakenCode"} in the notification settings of your computer.`,
+    description: `If nothing shows, turn off your Focus or Do Not Disturb, and allow ${import.meta.env.DEV && isMac ? "Terminal (this is a development build)" : "KrakenCode"} in the notification settings of your computer.`,
   },
   editorFontSize: { title: "Text size", description: "In pixels, for every open file." },
   wrap: { title: "Wrap long lines", description: "Shows a long line on several lines. The file stays as it is." },

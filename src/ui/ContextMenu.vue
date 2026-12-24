@@ -14,11 +14,13 @@ export interface MenuItem {
 }
 
 /** Mount it to open. The parent removes it on `close`. */
-const { x, y, items, label } = defineProps<{
+const { x, y, items, label, isAbove } = defineProps<{
   x: number;
   y: number;
   items: MenuItem[];
   label: string;
+  /** `y` is its lower edge, for a button at the bottom. */
+  isAbove?: boolean;
 }>();
 
 /** `cancelled`: closed by the keyboard, so the focus has to go back. */
@@ -60,7 +62,7 @@ onMounted(() => {
     const { offsetWidth, offsetHeight } = menu.value;
     place.value = {
       left: Math.max(EDGE, Math.min(x, window.innerWidth - offsetWidth - EDGE)),
-      top: Math.max(EDGE, Math.min(y, window.innerHeight - offsetHeight - EDGE)),
+      top: Math.max(EDGE, Math.min(isAbove ? y - offsetHeight : y, window.innerHeight - offsetHeight - EDGE)),
     };
     menu.value.focus();
   }

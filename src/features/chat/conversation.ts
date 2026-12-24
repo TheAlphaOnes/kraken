@@ -14,6 +14,8 @@ export interface Attachment {
   name: string;
   /** Where the file is. Missing for pasted content. */
   path?: string;
+  /** The agent gets its path and looks into it by itself. */
+  isFolder?: boolean;
   /** The content, when it was picked or pasted. */
   file?: File;
   /** Shown as a thumbnail when the file is an image. */
