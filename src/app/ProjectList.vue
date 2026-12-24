@@ -1,7 +1,20 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onScopeDispose, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
-import { Archive, ArchiveBox, ChatPlus, ChevronDown, ChevronRight, FolderAdd, FolderOpen, Magnifier, MinusCircle, MoreH, Pen, Trash2 } from "reicon-vue";
+import {
+  Archive,
+  ArchiveBox,
+  ChatPlus,
+  ChevronDown,
+  ChevronRight,
+  FolderAdd,
+  FolderOpen,
+  Magnifier,
+  MinusCircle,
+  MoreH,
+  Pen,
+  Trash2,
+} from "reicon-vue";
 import { shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
@@ -40,18 +53,6 @@ const now = shallowRef(Date.now());
 const clock = window.setInterval(() => (now.value = Date.now()), 30_000);
 onScopeDispose(() => window.clearInterval(clock));
 
-/** Two letters, such as "KC" for "kraken-code", so projects tell apart at a glance. */
-function initialsOf(name: string): string {
-  const words = name.split(/[\s._-]+/).filter(Boolean);
-  const letters = words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2);
-  return letters.toUpperCase();
-}
-
-/** The same name always gets the same color. */
-function hueOf(name: string): number {
-  return [...name].reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) % 360, 7);
-}
-
 /** The model of a chat, or its agent before one was chosen. */
 function setupOf(chat: Chat): string {
   return chat.setup.model?.name ?? agents.agentOf(chat.setup).name;
@@ -64,7 +65,7 @@ const menu = shallowRef<{
   x: number;
   y: number;
   label: string;
-  groups: MenuItem[][];
+  items: MenuItem[];
 } | null>(null);
 const renaming = shallowRef<{ id: string; title: string } | null>(null);
 const removing = shallowRef<{ type: "project"; project: ProjectInfo } | { type: "chat"; chat: Chat } | null>(null);
@@ -80,9 +81,7 @@ watch(
   { immediate: true },
 );
 
-const available = computed(
-  () => new Set(projects.value.filter(({ isMissing }) => !isMissing).map(({ path }) => path)),
-);
+const available = computed(() => new Set(projects.value.filter(({ isMissing }) => !isMissing).map(({ path }) => path)));
 
 const allSessions = computed(() => chats.allChats().filter((chat) => available.value.has(chat.project)));
 
@@ -137,9 +136,7 @@ const archivedRows = computed(() =>
   }),
 );
 
-const showsSearch = computed(
-  () => projects.value.length > 1 || allSessions.value.length > 1 || query.value,
-);
+const showsSearch = computed(() => projects.value.length > 1 || allSessions.value.length > 1 || query.value);
 
 /** Opens a folder and shows the project that is now open. */
 async function chooseProject() {
@@ -204,8 +201,8 @@ async function confirmRemoval() {
   await store.remove(path);
 }
 
-function openMenu(event: MouseEvent, label: string, groups: MenuItem[][]) {
-  menu.value = { x: event.clientX, y: event.clientY, label, groups };
+function openMenu(event: MouseEvent, label: string, items: MenuItem[]) {
+  menu.value = { x: event.clientX, y: event.clientY, label, items };
 }
 
 const reveal = (path: string) =>
@@ -225,17 +222,20 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
     { label: "New chat", icon: ChatPlus, run: () => void createChat(path) },
     { label: "Show in Finder", icon: FolderOpen, run: () => void reveal(path) },
   ];
-  openMenu(event, `Actions for ${project.name}`, isMissing ? [[remove]] : [use, [remove]]);
+  openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : [...use, remove]);
+}
+
+function archiveAction({ id, isArchived }: Chat): MenuItem {
+  return isArchived
+    ? { label: "Unarchive", icon: ArchiveBox, run: () => void chats.setArchived(id, false) }
+    : { label: "Archive", icon: Archive, run: () => void chats.setArchived(id, true) };
 }
 
 function chatMenu(event: MouseEvent, chat: Chat) {
-  const archive = chat.isArchived
-    ? { label: "Unarchive", icon: ArchiveBox, run: () => void chats.setArchived(chat.id, false) }
-    : { label: "Archive", icon: Archive, run: () => void chats.setArchived(chat.id, true) };
   openMenu(event, `Actions for ${chat.title}`, [
-    [{ label: "Rename", icon: Pen, run: () => void startRename(chat) }],
-    [archive],
-    [{ label: "Delete", icon: Trash2, isDanger: true, run: () => (removing.value = { type: "chat", chat }) }],
+    { label: "Rename", icon: Pen, run: () => void startRename(chat) },
+    archiveAction(chat),
+    { label: "Delete", icon: Trash2, isDanger: true, run: () => (removing.value = { type: "chat", chat }) },
   ]);
 }
 </script>
@@ -290,61 +290,56 @@ function chatMenu(event: MouseEvent, chat: Chat) {
           :class="{ active: chat.project === openPath && chat.id === chats.active?.id && !chats.shownSubagent }"
           @contextmenu.prevent="chatMenu($event, chat)"
         >
-          <div v-if="renaming?.id === chat.id" class="open editing">
-            <span class="project-tag">
-              <span class="badge small" :style="{ '--hue': hueOf(project.name) }" aria-hidden="true">
-                {{ initialsOf(project.name) }}
-              </span>
-              <span class="project-name">{{ project.name }}</span>
+          <div v-if="renaming?.id === chat.id" class="open">
+            <span class="line">
+              <AgentLogo class="logo" :agent="chat.setup.agent" :size="14" />
+              <input
+                v-model="renaming.title"
+                class="rename"
+                type="text"
+                :aria-label="`New name for ${chat.title}`"
+                spellcheck="false"
+                @keydown.enter="finishRename(true)"
+                @keydown.esc.stop="finishRename(false)"
+                @blur="finishRename(true)"
+              />
             </span>
-            <input
-              v-model="renaming.title"
-              class="rename"
-              type="text"
-              :aria-label="`New name for ${chat.title}`"
-              spellcheck="false"
-              @keydown.enter="finishRename(true)"
-              @keydown.esc.stop="finishRename(false)"
-              @blur="finishRename(true)"
-            />
-            <span class="detail">
-              <AgentLogo class="logo" :agent="chat.setup.agent" :size="12" />
-              <span class="name">{{ setupOf(chat) }}</span>
-            </span>
+            <span class="line second"
+              ><span class="project-name">{{ project.name }}</span></span
+            >
           </div>
           <template v-else>
             <button
               type="button"
               class="open"
-              :title="chat.title"
+              :title="`${chat.title}\n${setupOf(chat)}`"
               :aria-current="chat.id === chats.active?.id ? 'true' : undefined"
-              @click="openChat(chat); toggleSubagents(chat)"
+              @click="
+                openChat(chat);
+                toggleSubagents(chat);
+              "
               @dblclick="startRename(chat)"
             >
-              <span
-                class="project-tag"
-                :title="`Show only ${project.name}`"
-                @click.stop="projectFilter = chat.project"
-                @contextmenu.prevent.stop="projectMenu($event, project)"
-                @dblclick.stop
-              >
-                <span class="badge small" :style="{ '--hue': hueOf(project.name) }" aria-hidden="true">
-                  {{ initialsOf(project.name) }}
+              <span class="line first">
+                <AgentLogo class="logo" :agent="chat.setup.agent" :size="14" />
+                <span class="title">{{ chat.title }}</span>
+                <span class="state">
+                  <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
+                  <span v-else-if="chat.isWorking" class="working" data-progress role="img" aria-label="Working" />
+                  <span v-else class="age">{{ shortAge(chat.updatedAt, now) }}</span>
                 </span>
-                <span class="project-name">{{ project.name }}</span>
               </span>
-              <span class="title">{{ chat.title }}</span>
-              <span class="detail">
-                <AgentLogo class="logo" :agent="chat.setup.agent" :size="12" />
-                <span class="name">{{ setupOf(chat) }}</span>
-                <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
-                <span v-else-if="chat.isWorking" class="working" data-progress role="img" aria-label="Working" />
-                <span v-else class="age">{{ shortAge(chat.updatedAt, now) }}</span>
+              <span class="line second">
                 <span
-                  v-if="chats.subagentsOf(chat).length > 0"
-                  class="fold"
-                  aria-hidden="true"
+                  class="project-name"
+                  :title="`Show only ${project.name}`"
+                  @click.stop="projectFilter = chat.project"
+                  @contextmenu.prevent.stop="projectMenu($event, project)"
+                  @dblclick.stop
                 >
+                  {{ project.name }}
+                </span>
+                <span v-if="chats.subagentsOf(chat).length > 0" class="fold" aria-hidden="true">
                   <ChevronDown v-if="expanded.has(chat.id)" :size="12" />
                   <ChevronRight v-else :size="12" />
                 </span>
@@ -353,10 +348,11 @@ function chatMenu(event: MouseEvent, chat: Chat) {
             <span class="actions">
               <IconButton
                 small
-                :icon="MoreH"
-                :label="`Actions for ${chat.title}`"
-                @click="chatMenu($event, chat)"
+                :icon="archiveAction(chat).icon!"
+                :label="archiveAction(chat).label"
+                @click="archiveAction(chat).run()"
               />
+              <IconButton small :icon="MoreH" :label="`Actions for ${chat.title}`" @click="chatMenu($event, chat)" />
             </span>
           </template>
         </div>
@@ -419,7 +415,6 @@ function chatMenu(event: MouseEvent, chat: Chat) {
   /* Buttons the size of a row, which is the smallest they can be hit at. */
   --control-size: 28px;
   --hit-target: 28px;
-  --badge-size: 18px;
   --inset: 10px;
 
   display: flex;
@@ -493,7 +488,7 @@ function chatMenu(event: MouseEvent, chat: Chat) {
 }
 
 .list {
-  gap: var(--space-2);
+  gap: 2px;
 }
 
 .session-item {
@@ -557,98 +552,71 @@ function chatMenu(event: MouseEvent, chat: Chat) {
   font-variant-numeric: tabular-nums;
 }
 
-/* A session: project, title, then who answers and when. */
+/* A session: its agent and name, then the project below the name. The names are
+   quiet, so that only the open session stands out. */
 .session .open {
   display: grid;
-  gap: 4px;
-  padding: 8px var(--inset);
+  gap: 0;
+  padding: 7px var(--inset);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 20px;
+}
+
+.state {
+  display: flex;
+  align-items: center;
 }
 
 .title {
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.detail {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.session.active .title {
+  color: var(--text-primary);
+}
+
+/* Under the name, not under the logo. */
+.second {
+  height: 16px;
+  padding-left: calc(14px + var(--space-2));
   color: var(--text-tertiary);
   font-size: 12px;
-  line-height: 16px;
-}
-
-.project-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  margin: -2px -4px;
-  padding: 2px 4px;
-  border-radius: var(--radius-small);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
-}
-
-.project-tag:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.project-tag:active {
-  background: var(--bg-selected);
 }
 
 .project-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.badge {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--badge-size);
-  height: var(--badge-size);
-  border-radius: 4px;
-  background: hsl(var(--hue) 50% 45% / 0.25);
-  color: hsl(var(--hue) 75% 75%);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-
-.badge.small {
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
-  font-size: 8px;
+button .project-name:hover {
+  color: var(--text-primary);
 }
 
 .logo {
   flex: none;
+  opacity: 0.8;
+}
+
+.session.active .logo {
+  opacity: 1;
 }
 
 /* Renaming keeps the row as it is. Only the title becomes editable. */
-.editing {
-  background: var(--bg-selected);
-  border-radius: var(--radius-medium);
-}
-
 .rename {
   height: 20px;
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--text-small);
   caret-color: var(--accent);
 }
 
@@ -735,13 +703,13 @@ function chatMenu(event: MouseEvent, chat: Chat) {
 
 /* The tree. Each subagent hangs from the line of its session with a rounded
    corner. The line goes on below the corner of every branch but the last.
-   The pieces never overlap, because the lines are see-through. */
+   The color is solid, so that it stays the same where the pieces overlap. */
 .subagents {
-  --line: var(--border-default);
+  --line: color-mix(in srgb, var(--text-tertiary) 50%, var(--bg-root));
   --corner: 8px;
-  --trunk: calc(var(--inset) + 6px);
+  --trunk: calc(var(--inset) + 7px);
   --elbow: 13px;
-  --lead: 6px;
+  --lead: var(--space-1);
   --indent: calc(var(--trunk) + var(--corner) + var(--space-2));
 }
 
@@ -781,13 +749,12 @@ function chatMenu(event: MouseEvent, chat: Chat) {
 /* States */
 
 .waiting {
-  flex: none;
   color: var(--accent);
-  font-weight: 500;
+  font-size: 12px;
 }
 
 .working {
-  flex: none;
+  display: block;
   width: 6px;
   height: 6px;
   margin-right: 2px;
@@ -807,33 +774,30 @@ function chatMenu(event: MouseEvent, chat: Chat) {
   }
 }
 
-/* Takes no room until it is needed, so names can use the full width. */
+/* The buttons take the place of the age, and the name gets shorter for them. */
 .actions {
+  --control-size: 24px;
+  --hit-target: 24px;
+
   position: absolute;
-  inset-block: 0;
+  top: 5px;
   right: 6px;
   display: flex;
-  align-items: center;
-  gap: 2px;
   opacity: 0;
   pointer-events: none;
 }
 
-.row:hover .actions,
-.row:focus-within .actions {
+.session:is(:hover, :focus-within) .actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.session:hover .age,
-.session:hover .waiting,
-.session:hover .working,
-.session:hover .fold,
-.session:focus-within .age,
-.session:focus-within .waiting,
-.session:focus-within .working,
-.session:focus-within .fold {
-  visibility: hidden;
+.session:is(:hover, :focus-within) .first {
+  padding-right: 46px;
+}
+
+.session:is(:hover, :focus-within) .state {
+  display: none;
 }
 
 .empty {

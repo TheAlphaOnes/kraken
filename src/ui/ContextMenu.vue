@@ -12,11 +12,10 @@ export interface MenuItem {
 }
 
 /** Mount it to open. The parent removes it on `close`. */
-const { x, y, groups, label } = defineProps<{
+const { x, y, items, label } = defineProps<{
   x: number;
   y: number;
-  /** A line goes between two groups. */
-  groups: MenuItem[][];
+  items: MenuItem[];
   label: string;
 }>();
 
@@ -87,24 +86,21 @@ onBeforeUnmount(() => {
       @keydown="handleKey"
       @contextmenu.prevent
     >
-      <template v-for="(items, i) in groups" :key="i">
-        <hr v-if="i > 0" class="line" />
-        <button
-          v-for="item in items"
-          :key="item.label"
-          type="button"
-          class="item"
-          :class="{ danger: item.isDanger }"
-          role="menuitem"
-          tabindex="-1"
-          @mouseenter="($event.currentTarget as HTMLElement).focus()"
-          @click="choose(item)"
-        >
-          <component :is="item.icon" v-if="item.icon" class="icon" :size="15" aria-hidden="true" />
-          <span class="label">{{ item.label }}</span>
-          <kbd v-if="item.shortcut" class="shortcut">{{ item.shortcut }}</kbd>
-        </button>
-      </template>
+      <button
+        v-for="item in items"
+        :key="item.label"
+        type="button"
+        class="item"
+        :class="{ danger: item.isDanger }"
+        role="menuitem"
+        tabindex="-1"
+        @mouseenter="($event.currentTarget as HTMLElement).focus()"
+        @click="choose(item)"
+      >
+        <component :is="item.icon" v-if="item.icon" class="icon" :size="15" aria-hidden="true" />
+        <span class="label">{{ item.label }}</span>
+        <kbd v-if="item.shortcut" class="shortcut">{{ item.shortcut }}</kbd>
+      </button>
     </div>
   </Teleport>
 </template>
@@ -127,13 +123,6 @@ onBeforeUnmount(() => {
     inset 0 1px 0 rgba(255, 255, 255, 0.04),
     var(--shadow-overlay);
   font-size: var(--text-small);
-}
-
-.line {
-  height: 1px;
-  margin: var(--inset) calc(-1 * var(--inset));
-  border: 0;
-  background: var(--border-default);
 }
 
 .item {
@@ -172,8 +161,6 @@ onBeforeUnmount(() => {
 .danger:focus .icon {
   color: var(--text-danger);
 }
-
-
 
 .label {
   flex: 1;

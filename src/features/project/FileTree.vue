@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, reactive, shallowRef, useTemplateRef, watch } from "vue";
-import { Add, ChevronRight, Copy, DocumentCopy, Edit, FilePlus, FolderAdd, FolderOpen, Link2, Magnifier, Minimize, Pen, Trash2 } from "reicon-vue";
+import {
+  Add,
+  ChevronRight,
+  Copy,
+  DocumentCopy,
+  Edit,
+  FilePlus,
+  FolderAdd,
+  FolderOpen,
+  Link2,
+  Magnifier,
+  Minimize,
+  Pen,
+  Trash2,
+} from "reicon-vue";
 import { isMac } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
@@ -146,9 +160,7 @@ async function finishNaming(save: boolean) {
   if (!save || !wanted || wanted === (target.from && baseName(target.from))) return;
   const path = target.folder ? `${target.folder}/${wanted}` : wanted;
   const { from, isFolder } = target;
-  const done = await attempt(() =>
-    from ? files().rename(from, path) : files().create(path, isFolder),
-  );
+  const done = await attempt(() => (from ? files().rename(from, path) : files().create(path, isFolder)));
   await refresh();
   if (!done) return;
   focusedPath.value = path;
@@ -166,7 +178,7 @@ async function confirmRemoval() {
 
 // Menu
 
-const menuGroups = computed<MenuItem[][]>(() => {
+const menuItems = computed<MenuItem[]>(() => {
   const entry = menu.value?.entry ?? null;
   const path = entry?.path ?? "";
   const folder = !entry || entry.isFolder ? path : parentFolder(path);
@@ -182,15 +194,23 @@ const menuGroups = computed<MenuItem[][]>(() => {
   };
   const copyPath: MenuItem = { label: "Copy path", icon: Copy, run: () => copy(fullPath) };
   if (!entry) {
-    return [create, [copyPath, reveal], [{ label: "Close all folders", icon: Minimize, run: () => expanded.clear() }]];
+    return [...create, copyPath, reveal, { label: "Close all folders", icon: Minimize, run: () => expanded.clear() }];
   }
   const change: MenuItem[] = [{ label: "Rename", icon: Pen, shortcut: "F2", run: () => rename(entry) }];
   if (!entry.isFolder) change.push({ label: "Duplicate", icon: DocumentCopy, run: () => void duplicate(entry) });
   return [
-    create,
-    change,
-    [copyPath, { label: "Copy path in project", icon: Link2, run: () => copy(path) }, reveal],
-    [{ label: "Move to Trash", icon: Trash2, isDanger: true, shortcut: isMac ? "⌘⌫" : "Delete", run: () => (pendingRemoval.value = entry) }],
+    ...create,
+    ...change,
+    copyPath,
+    { label: "Copy path in project", icon: Link2, run: () => copy(path) },
+    reveal,
+    {
+      label: "Move to Trash",
+      icon: Trash2,
+      isDanger: true,
+      shortcut: isMac ? "⌘⌫" : "Delete",
+      run: () => (pendingRemoval.value = entry),
+    },
   ];
 });
 
@@ -222,9 +242,7 @@ async function duplicate(entry: Entry) {
 function focusRow(path: string | undefined) {
   if (path === undefined) return;
   focusedPath.value = path;
-  void nextTick(() =>
-    root.value?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus(),
-  );
+  void nextTick(() => root.value?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus());
 }
 
 function handleKey(event: KeyboardEvent, entry: Entry) {
@@ -345,7 +363,9 @@ defineExpose({
 
     <ul v-if="query.trim()" class="list" aria-label="Files that match">
       <li v-for="path in found" :key="path">
-        <button type="button" class="row"
+        <button
+          type="button"
+          class="row"
           :title="path"
           @click="openFound(path)"
           @contextmenu.prevent.stop="openMenu($event, { name: baseName(path), path, isFolder: false })"
@@ -419,7 +439,7 @@ defineExpose({
       :key="`${menu.x},${menu.y}`"
       :x="menu.x"
       :y="menu.y"
-      :groups="menuGroups"
+      :items="menuItems"
       :label="menu.entry ? `Actions for ${menu.entry.name}` : 'Actions for the project'"
       @close="closeMenu"
     />
