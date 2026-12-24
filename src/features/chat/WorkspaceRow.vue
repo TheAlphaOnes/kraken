@@ -4,6 +4,7 @@ import { computed, nextTick, shallowRef, useId, useTemplateRef } from "vue";
 import { ArrowDown, ArrowUp, Check, Folder, FolderConnection } from "reicon-vue";
 import { useGithubStore } from "../git/github-store";
 import PullRequestChip from "../git/PullRequestChip.vue";
+import { UNFINISHED } from "../git/publish-api";
 import { useSyncStore } from "../git/sync-store";
 import { useGitStore } from "../project/git-store";
 import BranchPicker from "./BranchPicker.vue";
@@ -136,6 +137,15 @@ function handleKey(event: KeyboardEvent) {
       @choose="chooseBranch"
       @close="emit('close')"
     />
+    <button
+      v-if="sync?.unfinished && !chat.worktreeFrom"
+      type="button"
+      class="quiet apart behind"
+      title="Show it in the changes"
+      @click="emit('openChanges')"
+    >
+      Unfinished {{ UNFINISHED[sync.unfinished] }}
+    </button>
     <button
       v-if="apartText"
       type="button"

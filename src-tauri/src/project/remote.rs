@@ -9,7 +9,8 @@ use tauri::State;
 use super::{
     Projects,
     git::{self, first_line},
-    publish::{self, Unfinished, conflicts, expect_branch, unfinished},
+    publish::{self, expect_branch},
+    unfinished::{Conflict, Unfinished, conflicts, unfinished},
     with_root,
 };
 
@@ -31,7 +32,7 @@ pub struct Sync {
     default_branch: Option<String>,
     unfinished: Option<Unfinished>,
     /// The files that Git could not merge by itself.
-    conflicts: Vec<String>,
+    conflicts: Vec<Conflict>,
 }
 
 /// Where a branch goes to.
