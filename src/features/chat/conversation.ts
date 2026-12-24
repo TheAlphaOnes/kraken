@@ -293,26 +293,32 @@ export function formatDuration(seconds: number): string {
   return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
+/** How the loader moves. */
+export type Rhythm = "think" | "write" | "work" | "wait";
+
 /** What the agent does right now, for one line. */
 export function currentWork(message: AgentMessage): {
   label: string;
   detail: string;
+  rhythm: Rhythm;
 } {
-  if (message.approvals.length > 0) return { label: "Waiting for your answer", detail: "" };
+  if (message.approvals.length > 0) return { label: "Waiting for your answer", detail: "", rhythm: "wait" };
   const running = subagentsOf(message).filter(({ status }) => status === "running");
   if (running.length > 0) {
     const count = `${running.length} subagent${running.length === 1 ? "" : "s"}`;
     return {
       label: `Waiting on ${count}`,
       detail: running.map(({ task }) => task).join(", "),
+      rhythm: "work",
     };
   }
   const last = message.parts[message.parts.length - 1];
   if (last?.type === "tool" && last.status === "running") {
-    return { label: TOOL_LABELS[last.kind].running, detail: last.target };
+    return { label: TOOL_LABELS[last.kind].running, detail: last.target, rhythm: "work" };
   }
-  if (last?.type === "thinking") return { label: "Thinking", detail: "" };
-  return { label: last?.type === "text" ? "Writing" : "Working", detail: "" };
+  if (last?.type === "thinking") return { label: "Thinking", detail: "", rhythm: "think" };
+  if (last?.type === "text") return { label: "Writing", detail: "", rhythm: "write" };
+  return { label: "Working", detail: "", rhythm: "think" };
 }
 
 export const TOOL_LABELS: Record<ToolPart["kind"], { running: string; done: string }> = {

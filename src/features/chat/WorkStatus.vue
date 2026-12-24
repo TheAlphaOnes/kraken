@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import BrailleLoader from "./BrailleLoader.vue";
 import { currentWork, type AgentMessage } from "./conversation";
 
 const { message } = defineProps<{ message: AgentMessage }>();
@@ -10,10 +11,7 @@ const work = computed(() => currentWork(message));
 
 <template>
   <div class="status">
-    <svg class="spinner" viewBox="0 0 14 14" data-progress aria-hidden="true">
-      <circle class="track" cx="7" cy="7" r="5.75" />
-      <circle class="arc" cx="7" cy="7" r="5.75" pathLength="100" />
-    </svg>
+    <BrailleLoader :rhythm="work.rhythm" />
     <span class="label" role="status">{{ work.label }}</span>
     <span v-if="work.detail" class="detail">{{ work.detail }}</span>
     <button type="button" class="stop" @click="emit('stop')">Stop</button>
@@ -28,24 +26,6 @@ const work = computed(() => currentWork(message));
   min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-small);
-}
-
-.spinner {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-}
-
-.track {
-  opacity: 0.25;
-}
-
-.arc {
-  stroke-dasharray: 28 72;
-  stroke-linecap: round;
 }
 
 .label {
@@ -79,17 +59,5 @@ const work = computed(() => currentWork(message));
 .stop:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .spinner {
-    animation: turn 1s linear infinite;
-  }
-}
-
-@keyframes turn {
-  to {
-    transform: rotate(1turn);
-  }
 }
 </style>
