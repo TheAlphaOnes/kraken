@@ -4,7 +4,7 @@ import { Archive } from "reicon-vue";
 import { shortcutLabel } from "../../lib/platform";
 import IconButton from "../../ui/IconButton.vue";
 import { useSidebarStore } from "../sidebar-store";
-import { SETTINGS_VIEW, USAGE_VIEW, type ViewId } from "../views";
+import { SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, isOwnView, type ViewId } from "../views";
 
 const activeView = defineModel<ViewId>("activeView", { required: true });
 const sidebar = useSidebarStore();
@@ -12,14 +12,12 @@ const sidebar = useSidebarStore();
 /** Where a second press goes back to. */
 const previousView = shallowRef<ViewId>("agent");
 
-const isOwn = (view: ViewId) => view === "settings" || view === "usage";
-
 function toggle(view: ViewId) {
   if (activeView.value === view) {
     activeView.value = previousView.value;
     return;
   }
-  if (!isOwn(activeView.value)) previousView.value = activeView.value;
+  if (!isOwnView(activeView.value)) previousView.value = activeView.value;
   activeView.value = view;
 }
 </script>
@@ -33,6 +31,13 @@ function toggle(view: ViewId) {
       :selected="activeView === 'settings'"
       :aria-current="activeView === 'settings' ? 'page' : undefined"
       @click="toggle('settings')"
+    />
+    <IconButton
+      :icon="TOOLBOX_VIEW.icon"
+      :label="TOOLBOX_VIEW.label"
+      :selected="activeView === 'toolbox'"
+      :aria-current="activeView === 'toolbox' ? 'page' : undefined"
+      @click="toggle('toolbox')"
     />
     <IconButton
       :icon="USAGE_VIEW.icon"
