@@ -55,9 +55,9 @@ function agentRows(): Row[] {
   ];
 }
 
-/** A search looks at every agent, the chosen one first. */
+/** A search looks at every agent that shows, the chosen one first. */
 function foundRows(text: string): Row[] {
-  return [agent, ...agents.all.filter((other) => other !== agent)]
+  return [agent, ...agents.kept.filter((other) => other !== agent)]
     .flatMap((owner) => rowsOf(owner, () => owner.name))
     .filter(({ model: { name, detail = "" } }) => `${detail} ${name}`.toLowerCase().includes(text));
 }

@@ -5,6 +5,7 @@ import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import AgentCommandForm from "./AgentCommandForm.vue";
+import type { Agent } from "./agents/agent";
 import { useAgentsStore } from "./agents/agents-store";
 import { agentApi, type RegistryAgent } from "./agents/api";
 import ExternalLink from "./markdown/ExternalLink.vue";
@@ -48,7 +49,8 @@ async function loadIcons() {
   }
 }
 
-async function add({ id }: Item) {
+async function add({ id, agent }: Item) {
+  if (agent) return agents.keep(agent);
   adding.value = id;
   problem.value = "";
   try {
@@ -69,30 +71,33 @@ interface Item {
   needsInstall: boolean;
   isAdded: boolean;
   hasUpdate: boolean;
+  /** Only for one of the app. */
+  agent?: Agent;
 }
 
-/** Those that KrakenCode knows by itself and that are not on this computer. */
-const ownMissing = computed(() =>
-  agents.all.flatMap((agent): Item[] => {
-    const listing = agents.listingOf(agent);
-    if (agent.command || listing.type !== "missing") return [];
-    return [
-      {
+/** Those of the app. Asking a missing one takes no time, so one that still loads is there. */
+const own = computed(() =>
+  agents.all
+    .filter(({ command }) => !command)
+    .map((agent): Item => {
+      const listing = agents.listingOf(agent);
+      const isMissing = listing.type === "missing";
+      return {
         id: agent.id,
         name: agent.name,
-        description: "Found once installed",
-        website: listing.installUrl,
-        needsInstall: true,
-        isAdded: false,
+        description: isMissing ? "Not on this computer" : "On this computer",
+        website: isMissing ? listing.installUrl : null,
+        needsInstall: isMissing,
+        isAdded: agents.kept.includes(agent),
         hasUpdate: false,
-      },
-    ];
-  }),
+        agent,
+      };
+    }),
 );
 
 const groups = computed(() => {
   const wanted = query.value.trim().toLowerCase();
-  const all = [...ownMissing.value, ...(listed.value ?? [])].filter(({ name, description }) =>
+  const all = [...own.value, ...(listed.value ?? [])].filter(({ name, description }) =>
     `${name} ${description}`.toLowerCase().includes(wanted),
   );
   return [
@@ -112,11 +117,11 @@ function goBack() {
 
 /** An agent may have been installed meanwhile. */
 function lookAgain() {
-  agents.loadListings();
+  agents.loadListings(agents.all);
   void loadList();
 }
 
-agents.loadListings();
+agents.loadListings(agents.all);
 void loadList();
 void loadIcons();
 onMounted(() => {

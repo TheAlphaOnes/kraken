@@ -30,17 +30,17 @@ const usage = useUsageStore();
 const { history, total, isLoading } = storeToRefs(usage);
 
 watch(
-  [range, openPath, () => agents.all],
+  [range, openPath, () => agents.kept],
   () => {
     void usage.load(range.value === "all" ? "all" : Number(range.value));
-    for (const agent of agents.all) void limits.load(agent);
+    for (const agent of agents.kept) void limits.load(agent);
   },
   { immediate: true },
 );
 
 /** The agents with limits, and those whose limits could not be read. */
 const limited = computed(() =>
-  agents.all
+  agents.kept
     .map((agent) => ({
       agent,
       plan: limits.known[agent.id]?.limits?.plan,
@@ -49,7 +49,7 @@ const limited = computed(() =>
     }))
     .filter(({ windows, error }) => windows.length > 0 || error),
 );
-const isAskingLimits = computed(() => agents.all.some(({ id }) => limits.known[id]?.isLoading));
+const isAskingLimits = computed(() => agents.kept.some(({ id }) => limits.known[id]?.isLoading));
 
 const kinds = computed(() => [
   { name: "New input", tokens: total.value.input, hint: "Read for the first time" },
