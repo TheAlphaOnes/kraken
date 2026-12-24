@@ -239,6 +239,13 @@ impl Codex {
     }
 
     fn start_turn(&mut self, thread: &str, prompt: Prompt, out: &mut Output) {
+        self.wake = Prompt {
+            text: SUBAGENTS_ENDED.to_owned(),
+            model: prompt.model.clone(),
+            effort: prompt.effort.clone(),
+            mode: prompt.mode.clone(),
+            ..Prompt::default()
+        };
         match prompt.command.as_deref() {
             Some(COMPACT) => {
                 let params = json!({ "threadId": thread });
@@ -256,13 +263,6 @@ impl Codex {
             }
             _ => {}
         }
-        self.wake = Prompt {
-            text: SUBAGENTS_ENDED.to_owned(),
-            model: prompt.model.clone(),
-            effort: prompt.effort.clone(),
-            mode: prompt.mode.clone(),
-            ..Prompt::default()
-        };
         let (policy, reviewer, sandbox) = rules(prompt.mode.as_deref());
         let images = prompt.images.iter().map(|image| {
             json!({ "type": "image", "url": format!("data:{};base64,{}", image.media_type, image.data) })
@@ -942,6 +942,21 @@ mod tests {
         codex.stop(&mut out);
         assert_eq!(out.messages[0]["params"], json!({ "threadId": "C", "turnId": "V" }));
         assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: false }, Event::Done]);
+    }
+
+    #[test]
+    fn subagents_of_a_review_wake_the_agent_with_its_settings() {
+        let mut codex = running();
+        let end = |thread: &str| json!({ "method": "turn/completed", "params": { "threadId": thread, "turn": { "status": "completed" } } });
+        receive(&mut codex, end("T"));
+        let review = Prompt { command: Some(REVIEW.into()), mode: Some(FULL_ACCESS.into()), ..Prompt::default() };
+        codex.prompt(review, &mut Output::default());
+        receive(&mut codex, json!({ "method": "item/completed", "params": { "threadId": "T", "item": {
+            "type": "subAgentActivity", "id": "a", "kind": "started", "agentThreadId": "C", "agentPath": "/root/alpha" } } }));
+        receive(&mut codex, end("T"));
+        let wake = receive(&mut codex, end("C")).messages;
+        assert_eq!(wake[0]["params"]["input"][0]["text"], SUBAGENTS_ENDED);
+        assert_eq!(wake[0]["params"]["approvalPolicy"], rules(Some(FULL_ACCESS)).0);
     }
 
     #[test]
