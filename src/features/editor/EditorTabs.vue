@@ -55,7 +55,6 @@ watch(activePath, showActive);
   max-width: var(--composer-width);
   height: var(--editor-tabs-height);
   padding: 3px;
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   background: var(--bg-root);
   box-shadow: var(--shadow-panel);

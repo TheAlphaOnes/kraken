@@ -70,18 +70,18 @@ onMounted(() => root.value?.querySelector("input")?.select());
   min-width: 0;
   height: var(--control-size);
   padding-inline: var(--space-2);
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-medium);
   outline: none;
-  background: var(--bg-raised);
+  background: var(--bg-hover);
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-small);
-  transition: border-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 .step :deep(.field:focus) {
-  border-color: var(--border-strong);
+  background: var(--bg-selected);
 }
 
 .step :deep(.field::placeholder) {

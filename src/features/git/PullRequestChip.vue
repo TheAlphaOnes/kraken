@@ -209,7 +209,6 @@ function show() {
   z-index: 10;
   width: 320px;
   padding: var(--space-1);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);

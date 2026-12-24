@@ -226,20 +226,20 @@ function handleKey(event: KeyboardEvent) {
   min-height: 72px;
   max-height: 40vh;
   padding: var(--space-2);
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-medium);
   outline: none;
-  background: var(--bg-raised);
+  background: var(--bg-hover);
   color: var(--text-primary);
   font: inherit;
   line-height: 1.45;
   resize: none;
   field-sizing: content;
-  transition: border-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
 .message:focus {
-  border-color: var(--border-strong);
+  background: var(--bg-selected);
 }
 
 .message::placeholder {

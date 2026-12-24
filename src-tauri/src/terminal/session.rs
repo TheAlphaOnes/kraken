@@ -30,7 +30,7 @@ use libghostty_vt::{
     },
     style::RgbColor,
     terminal::{
-        ClipboardWriteError, ConformanceLevel, DeviceAttributeFeature, DeviceAttributes,
+        ClipboardWriteError, ColorScheme, ConformanceLevel, DeviceAttributeFeature, DeviceAttributes,
         DeviceType, Mode, Point, PointCoordinate, PrimaryDeviceAttributes, ScrollViewport,
         SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
     },
@@ -303,6 +303,7 @@ impl Engine {
                 })
             })?
             .on_device_attributes(|_| Some(DEVICE_ATTRIBUTES))?
+            .on_color_scheme(|_| Some(ColorScheme::Dark))?
             .on_bell(move |_| bell(Event::Bell { id }))?
             .on_title_changed(move |terminal| {
                 if let Ok(title) = terminal.title() {
@@ -442,7 +443,15 @@ impl Engine {
             }
             Message::Theme(theme) => {
                 apply_theme(&mut self.terminal, &theme)?;
+                // Without this, rows that did not change could keep the old colors.
+                self.encoder.restart();
                 self.changed = true;
+                // Programs that asked for it read the colors again, and draw with the new ones.
+                if self.terminal.mode(Mode::COLOR_SCHEME_REPORT)? {
+                    let mut buffer = [0; 16];
+                    let length = ColorScheme::Dark.encode_report(&mut buffer)?;
+                    self.shell.write(&buffer[..length]);
+                }
             }
             Message::Close => {}
         }

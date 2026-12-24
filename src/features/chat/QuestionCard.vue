@@ -126,9 +126,9 @@ onMounted(() => {
     </div>
 
     <div class="buttons">
+      <Button class="skip" @click="emit('skip')">Skip</Button>
       <Button v-if="index > 0" @click="show(index - 1)">Back</Button>
       <Button variant="primary" :disabled="answer.length === 0" @click="goOn">{{ isLast ? "Answer" : "Next" }}</Button>
-      <Button class="skip" @click="emit('skip')">Skip</Button>
     </div>
   </section>
 </template>
@@ -137,8 +137,7 @@ onMounted(() => {
 .card {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--border-default);
+  padding: var(--space-4);
   border-radius: var(--radius-large);
   background: var(--bg-root);
   font-size: var(--text-small);
@@ -165,6 +164,7 @@ onMounted(() => {
 
 .question {
   font-size: var(--text-body);
+  font-weight: 600;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -227,6 +227,10 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
+.answers {
+  margin-inline: calc(-1 * var(--space-2));
+}
+
 /* Its words start where those of the options do. */
 .own {
   padding-left: 36px;
@@ -242,6 +246,6 @@ onMounted(() => {
 }
 
 .skip {
-  margin-left: auto;
+  margin-right: auto;
 }
 </style>

@@ -313,18 +313,17 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
 .composer {
   position: relative;
   padding: var(--space-2);
-  border: 1px solid var(--border-default);
   border-radius: 16px;
   background: var(--bg-root);
   box-shadow: var(--shadow-panel);
   transition:
-    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
     border-radius var(--duration-fast) var(--ease-out);
 }
 
 /* No change on focus. The cursor already shows it. */
 .composer.drop-target {
-  border-color: var(--border-strong);
+  background: var(--bg-raised);
 }
 
 /* One surface with an open drawer. */

@@ -567,8 +567,8 @@ defineExpose({
 }
 
 .row:focus-visible {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: none;
+  background: var(--bg-selected);
 }
 
 .chevron {

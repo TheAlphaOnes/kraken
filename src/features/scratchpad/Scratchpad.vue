@@ -39,9 +39,7 @@ const SlashMenu = Extension.create({
     return [
       Suggestion({
         editor: this.editor,
-        ...optionsFor("/", () =>
-          blockCommands(this.editor.isActive("table"), () => picker.value?.click()),
-        ),
+        ...optionsFor("/", () => blockCommands(this.editor.isActive("table"), () => picker.value?.click())),
       }),
     ];
   },
@@ -63,7 +61,12 @@ function addPictures(files: FileList | null | undefined): boolean {
   const pictures = Array.from(files ?? []).filter(({ type }) => type.startsWith("image/"));
   for (const picture of pictures) {
     const reader = new FileReader();
-    reader.onload = () => editor.value?.chain().focus().setImage({ src: String(reader.result) }).run();
+    reader.onload = () =>
+      editor.value
+        ?.chain()
+        .focus()
+        .setImage({ src: String(reader.result) })
+        .run();
     reader.onerror = () => (problem.value = `Could not read “${picture.name}”.`);
     reader.readAsDataURL(picture);
   }
@@ -189,7 +192,6 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 100;
   width: 220px;
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);

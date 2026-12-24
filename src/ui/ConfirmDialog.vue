@@ -51,14 +51,11 @@ onBeforeUnmount(() => dialog.value?.close());
   height: max-content;
   max-height: calc(100vh - 2 * var(--space-6));
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-large);
-  background: var(--bg-panel);
+  background: var(--bg-raised);
   color: var(--text-primary);
-  /* The same faint light along the top edge as a menu. */
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    var(--shadow-overlay);
+  box-shadow: var(--shadow-overlay);
 }
 
 .dialog::backdrop {
@@ -77,7 +74,7 @@ onBeforeUnmount(() => dialog.value?.close());
   display: grid;
   gap: var(--space-2);
   min-width: 0;
-  padding: 20px 20px var(--space-6);
+  padding: 20px 20px 0;
 }
 
 .title {
@@ -104,20 +101,20 @@ onBeforeUnmount(() => dialog.value?.close());
   font-weight: 500;
 }
 
-/* The answers stand on their own ground, apart from the question. */
 .actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-3) var(--space-3) 20px;
-  border-top: 1px solid var(--border-default);
-  background: var(--bg-raised);
+  padding: 20px;
 }
 
-/* It has the focus from the start, so a loud ring would only say what Enter does. */
+/* A stronger fill and the sign for Enter show the focus, without a frame. */
 .answer:focus-visible {
-  outline: 1px solid var(--border-strong);
-  outline-offset: 2px;
+  outline: none;
+}
+
+.answer.secondary:focus-visible {
+  background: var(--bg-pressed);
 }
 
 kbd {

@@ -43,7 +43,12 @@ const place = computed(() => {
       @click="emit('toggleLeft')"
     />
     <div class="location">
-      <button type="button" class="project" :title="project ? `${project.path} (press to open another)` : undefined" @click="choose">
+      <button
+        type="button"
+        class="project"
+        :title="project ? `${project.path} (press to open another)` : undefined"
+        @click="choose"
+      >
         {{ project?.name ?? "Open a folder" }}
       </button>
       <span class="separator" aria-hidden="true">/</span>
@@ -71,7 +76,6 @@ const place = computed(() => {
   max-width: var(--composer-width);
   height: var(--bottom-bar-height);
   padding: var(--space-1);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   background: var(--bg-root);
   box-shadow: var(--shadow-panel);

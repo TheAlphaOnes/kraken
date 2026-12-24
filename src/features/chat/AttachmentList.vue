@@ -74,15 +74,15 @@ const enlarged = shallowRef<{ name: string; source: string } | null>(null);
   width: 56px;
   height: 56px;
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-medium);
   background: var(--bg-hover);
   overflow: hidden;
-  transition: border-color var(--duration-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .enlarge:hover {
-  border-color: var(--border-strong);
+  opacity: 0.85;
 }
 
 .thumbnail {
@@ -101,7 +101,7 @@ const enlarged = shallowRef<{ name: string; source: string } | null>(null);
   width: 20px;
   height: 20px;
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: 50%;
   background: var(--bg-raised);
   color: var(--text-secondary);
@@ -132,7 +132,6 @@ const enlarged = shallowRef<{ name: string; source: string } | null>(null);
   max-width: 220px;
   min-height: 36px;
   padding-inline: var(--space-2) var(--space-1);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-medium);
   background: var(--bg-hover);
   font-size: var(--text-small);

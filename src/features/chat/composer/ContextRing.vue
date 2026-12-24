@@ -138,7 +138,6 @@ circle {
   gap: var(--space-4);
   width: 260px;
   padding: var(--space-3);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);

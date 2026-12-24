@@ -120,14 +120,10 @@ onBeforeUnmount(() => {
   z-index: 100;
   min-width: 184px;
   padding: var(--inset);
-  border: 1px solid var(--border-default);
   border-radius: calc(var(--radius-small) + var(--inset));
   outline: none;
   background: var(--bg-raised);
-  /* A faint light along the top edge lifts the menu off the page. */
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    var(--shadow-overlay);
+  box-shadow: var(--shadow-overlay);
   font-size: var(--text-small);
 }
 

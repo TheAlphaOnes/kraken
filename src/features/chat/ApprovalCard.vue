@@ -32,9 +32,9 @@ const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wan
       </Button>
     </div>
     <div v-else class="choices">
-      <Button variant="primary" @click="emit('answer', 'once')">Allow</Button>
-      <Button v-if="approval.always" @click="emit('answer', 'always')">{{ approval.always }}</Button>
       <Button class="deny" @click="emit('answer', 'deny')">Deny</Button>
+      <Button v-if="approval.always" @click="emit('answer', 'always')">{{ approval.always }}</Button>
+      <Button variant="primary" @click="emit('answer', 'once')">Allow</Button>
     </div>
   </section>
 </template>
@@ -43,8 +43,7 @@ const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wan
 .approval {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--border-default);
+  padding: var(--space-4);
   border-radius: var(--radius-large);
   background: var(--bg-root);
   font-size: var(--text-small);
@@ -56,13 +55,16 @@ const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wan
 
 .title {
   margin: 0;
-  color: var(--text-secondary);
+  font-weight: 600;
 }
 
 /* Shows all of it, because the user decides about it. */
 .target {
   max-height: 200px;
   margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--bg-hover);
   overflow-y: auto;
   font: 12px / 1.6 var(--font-mono);
   overflow-wrap: anywhere;
@@ -78,10 +80,11 @@ const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wan
 .choices {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--space-2);
 }
 
 .deny {
-  margin-left: auto;
+  margin-right: auto;
 }
 </style>

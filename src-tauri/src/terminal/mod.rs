@@ -193,16 +193,13 @@ pub async fn terminal_is_busy(terminals: State<'_, Terminals>, id: u32) -> Resul
     blocking(move || session.is_busy()).await
 }
 
+// Not async, so that the last of several themes is also the last one to arrive.
 #[tauri::command]
-pub async fn terminal_set_theme(
+pub fn terminal_set_theme(
     terminals: State<'_, Terminals>,
     id: u32,
     theme: Theme,
 ) -> Result<(), String> {
-    let session = terminals.get(id)?;
-    blocking(move || {
-        session.set_theme(theme);
-        Ok(())
-    })
-    .await
+    terminals.get(id)?.set_theme(theme);
+    Ok(())
 }
