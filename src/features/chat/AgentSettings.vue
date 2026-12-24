@@ -1,74 +1,107 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef } from "vue";
+import { Trash2 } from "reicon-vue";
 import { useSettingsStore } from "../../lib/settings";
+import Button from "../../ui/Button.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import IconButton from "../../ui/IconButton.vue";
+import AddAgent from "./AddAgent.vue";
 import AgentLogo from "./AgentLogo.vue";
-import { AGENTS } from "./agents";
+import AgentNotReady from "./AgentNotReady.vue";
 import type { Agent } from "./agents/agent";
 import { useAgentsStore } from "./agents/agents-store";
-import ExternalLink from "./markdown/ExternalLink.vue";
 
 /** Which agents work on this computer, and which one a new chat starts with. */
 const agents = useAgentsStore();
 const settings = useSettingsStore();
 agents.loadListings();
 
-function stateOf(agent: Agent): string {
-  const listing = agents.listingOf(agent);
-  switch (listing.type) {
-    case "loading":
-      return "Looking for it…";
-    case "missing":
-      return "Not installed.";
-    case "signedOut":
-      return `Not signed in. Run “${listing.command}” in a terminal.`;
-    case "failed":
-      return listing.message;
-    case "ready": {
-      const count = listing.models.length;
-      const model = agents.newSetup(agent.id).model;
-      return `Ready, with ${count} model${count === 1 ? "" : "s"}. New chats use ${model?.name ?? "its default model"}.`;
-    }
-  }
+const isAdding = shallowRef(false);
+const removing = shallowRef<Agent | null>(null);
+const problem = shallowRef("");
+
+const chosen = computed(() => agents.agentOf({ agent: settings.chatAgent }).id);
+const rows = computed(() => agents.all.map((agent) => ({ agent, listing: agents.listingOf(agent) })));
+
+function readyText(agent: Agent, count: number): string {
+  if (count === 0) return "Ready. It chooses its own model.";
+  const model = agents.newSetup(agent.id).model;
+  return `Ready, with ${count} model${count === 1 ? "" : "s"}. New chats use ${model?.name ?? "its default model"}.`;
 }
 
-const rows = computed(() =>
-  AGENTS.map((agent) => {
-    const listing = agents.listingOf(agent);
-    return {
-      agent,
-      state: stateOf(agent),
-      isReady: listing.type === "ready",
-      installUrl: listing.type === "missing" ? listing.installUrl : null,
-    };
-  }),
-);
+async function confirmRemoval() {
+  const agent = removing.value;
+  removing.value = null;
+  if (!agent) return;
+  try {
+    await agents.remove(agent);
+    problem.value = "";
+  } catch (reason) {
+    problem.value = String(reason);
+  }
+}
 </script>
 
 <template>
-  <fieldset class="agents" aria-label="Agent for new chats">
-    <label v-for="{ agent, state, isReady, installUrl } in rows" :key="agent.id" class="agent">
-      <AgentLogo :agent="agent.id" :size="18" />
-      <span class="text">
-        <span class="name">{{ agent.name }}</span>
-        <span class="state" :class="{ ready: isReady }">
-          {{ state }}
-          <ExternalLink v-if="installUrl" :href="installUrl">How to install it</ExternalLink>
-        </span>
-      </span>
-      <span v-if="agent.id === agents.agentOf({ agent: settings.chatAgent }).id" class="chosen">New chats</span>
-      <input
-        class="input"
-        type="radio"
-        name="agent"
-        :value="agent.id"
-        :checked="agent.id === agents.agentOf({ agent: settings.chatAgent }).id"
-        @change="agents.chooseDefault(agent)"
-      />
-    </label>
-  </fieldset>
+  <div class="settings">
+    <fieldset class="agents" aria-label="Agent for new chats">
+      <div v-for="{ agent, listing } in rows" :key="agent.id" class="row">
+        <label class="agent" :title="agent.command">
+          <AgentLogo :agent="agent.id" :size="18" />
+          <span class="text">
+            <span class="name">{{ agent.name }}</span>
+            <span class="state">
+              <template v-if="listing.type === 'loading'">Looking for it…</template>
+              <template v-else-if="listing.type === 'failed'">{{ listing.message }}</template>
+              <template v-else-if="listing.type === 'ready'">{{ readyText(agent, listing.models.length) }}</template>
+              <AgentNotReady v-else :agent="agent" :listing="listing" />
+            </span>
+          </span>
+          <span v-if="agent.id === chosen" class="chosen">New chats</span>
+          <input
+            class="input"
+            type="radio"
+            name="agent"
+            :value="agent.id"
+            :checked="agent.id === chosen"
+            @change="agents.chooseDefault(agent)"
+          />
+        </label>
+        <IconButton
+          v-if="agent.command"
+          :icon="Trash2"
+          :label="`Remove ${agent.name}`"
+          small
+          @click="removing = agent"
+        />
+      </div>
+    </fieldset>
+    <p v-if="problem || agents.addedError" class="problem" role="alert">{{ problem || agents.addedError }}</p>
+
+    <Button class="add" :aria-expanded="isAdding" @click="isAdding = !isAdding">
+      {{ isAdding ? "Done" : "Add an agent" }}
+    </Button>
+    <AddAgent v-if="isAdding" />
+
+    <ConfirmDialog
+      v-if="removing"
+      :title="`Remove ${removing.name}?`"
+      confirm-label="Remove"
+      @confirm="confirmRemoval"
+      @cancel="removing = null"
+    >
+      Its chats stay, and go on with {{ agents.all[0].name }}. Its program stays on this computer.
+    </ConfirmDialog>
+  </div>
 </template>
 
 <style scoped>
+.settings {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
 .agents {
   display: grid;
   gap: 2px;
@@ -78,9 +111,16 @@ const rows = computed(() =>
   border: 0;
 }
 
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .agent {
   position: relative;
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-3);
   min-height: 52px;
@@ -128,9 +168,13 @@ const rows = computed(() =>
   opacity: 0;
 }
 
-/* Above the input, which covers the row. */
-.state :deep(a) {
-  position: relative;
-  z-index: 1;
+.add {
+  justify-self: start;
+}
+
+.problem {
+  margin: 0;
+  color: var(--text-danger);
+  font-size: 12px;
 }
 </style>

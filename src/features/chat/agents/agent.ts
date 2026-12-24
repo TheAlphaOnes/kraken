@@ -46,8 +46,18 @@ export interface Offer {
   commands: Command[];
 }
 
-export type AgentState =
-  { type: "ready" } | { type: "missing"; installUrl: string } | { type: "signedOut"; command: string };
+/** A way to sign in that the agent handles by itself, often in the browser. */
+export interface SignIn {
+  id: string;
+  name: string;
+}
+
+/** Whether an agent can work, and what the user can choose for it. */
+export type AgentListing =
+  | { type: "ready"; models: Model[]; modes: Mode[] }
+  | { type: "missing"; installUrl: string | null }
+  /** The command is for a terminal. */
+  | { type: "signedOut"; command: string | null; methods: SignIn[] };
 
 export interface ReplyOptions {
   /** The id of a model. Null is the agent's own default. */
@@ -72,9 +82,11 @@ export interface Connection {
 export interface Agent {
   id: string;
   name: string;
-  state: (project: string) => Promise<AgentState>;
-  models: (project: string) => Promise<Model[]>;
-  modes: (project: string) => Promise<Mode[]>;
+  /** What an agent runs that the user added. Missing for those of the app. */
+  command?: string;
+  listing: (project: string) => Promise<AgentListing>;
+  /** Waits for the user. `method` is the id of a way to sign in. */
+  signIn: (project: string, method: string) => Promise<void>;
   offer: (project: string) => Promise<Offer>;
   connect: (project: string) => Connection;
 }

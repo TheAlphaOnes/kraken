@@ -22,7 +22,7 @@ pub struct Session {
     report: Report,
     /// Until a message has told it to the agent.
     credit: Mutex<Option<Credit>>,
-    name: &'static str,
+    name: String,
 }
 
 impl Session {
@@ -34,8 +34,8 @@ impl Session {
         }
         let (process, received) = Process::spawn(&mut command)
             .map_err(|error| format!("Could not start {}: {error}", driver.name))?;
-        let protocol = Mutex::new((driver.protocol)(root));
-        let session = Arc::new(Self { process, protocol, report, credit: Mutex::new(credit), name: driver.name });
+        let protocol = Mutex::new((driver.protocol)(driver, root));
+        let session = Arc::new(Self { process, protocol, report, credit: Mutex::new(credit), name: driver.name.clone() });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));

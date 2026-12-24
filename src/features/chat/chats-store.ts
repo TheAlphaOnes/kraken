@@ -260,7 +260,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (activeIds.get(chat.project) === id) create(chat.project);
   }
 
-  /** Ends the work on a chat and takes it out of the app. Its file stays. */  function forget(chat: Chat): void {
+  /** Ends the work on a chat and takes it out of the app. Its file stays. */ function forget(chat: Chat): void {
     stop(chat.id);
     disconnect(chat.id);
     release(chat);
@@ -323,6 +323,7 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   async function reply(chat: Chat): Promise<void> {
+    chat.setup = agents.usable(chat.setup);
     const answer = connect(chat).answer;
     const agent = agents.agentOf(chat.setup).name;
     const { id: model = null, effort = null } = chat.setup.model ?? {};

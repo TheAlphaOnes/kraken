@@ -5,7 +5,7 @@
 <h1 align="center">KrakenCode</h1>
 
 <p align="center">
-  A desktop coding agent for Claude, Codex and OpenCode, with an editor, a terminal and a drawing board in one window.
+  A desktop coding agent for Claude, Codex, OpenCode and other ACP agents, with an editor, a terminal and a drawing board in one window.
 </p>
 
 <p align="center">
@@ -22,7 +22,8 @@ KrakenCode runs the agent programs you already have installed, with your own log
 
 ## Features
 
-- **Three agents, one window.** Claude, Codex and OpenCode, each with its own models, modes and `/` commands.
+- **Many agents, one window.** Claude, Codex and OpenCode, each with its own models, modes and `/` commands.
+- **Bring your own agent.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) under Settings, Agents: from the public list, or with a command. An added agent decides by itself when it asks.
 - **Subagents.** The work of every subagent is listed under its chat and opens as its own conversation.
 - **Editor.** CodeMirror 6 with tabs, syntax highlighting, completion from the open files and the Catppuccin icon pack.
 - **Terminal.** The Ghostty engine in Rust, drawn with WebGL2, with images, text search and the theme's colors.
@@ -77,7 +78,7 @@ src/
   styles/       tokens and the base styles
   ui/           buttons, menus, dialogs, motion and file icons
 src-tauri/
-  src/agents/   the Claude, Codex and OpenCode drivers
+  src/agents/   the Claude, Codex and OpenCode drivers, and ACP for the others
   src/project/  the project files and .kraken
   src/terminal/ the Ghostty engine and the screen frames
 ```
