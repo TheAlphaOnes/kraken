@@ -22,6 +22,7 @@ use super::{
 use crate::project::{
     Projects,
     github::{self, Work},
+    parts::Part,
     publish::{self, Outline},
     run_program,
 };
@@ -40,10 +41,11 @@ pub async fn agent_write_commit(
     project: String,
     agent: String,
     paths: Vec<String>,
+    parts: Vec<Part>,
     credits: bool,
 ) -> Result<String, String> {
     with_agent(&app, projects, project, agent, move |driver, root| {
-        let message = write(driver, &commit_prompt(&publish::outline(&root, &paths)?))?;
+        let message = write(driver, &commit_prompt(&publish::outline(&root, &paths, &parts)?))?;
         Ok(if credits { format!("{message}\n\n{COMMIT}") } else { message })
     })
     .await

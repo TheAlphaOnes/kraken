@@ -9,6 +9,7 @@ use tauri::State;
 use super::{
     Projects, files,
     git::{self, Index, Kind, NO_GIT, first_line, lines, words},
+    parts::{self, Part},
     program,
     unfinished::expect_finished,
     with_root,
@@ -29,9 +30,9 @@ pub struct Outline {
     pub patch: String,
 }
 
-/// Commits these files as they are now, and nothing else. What the user staged of
+/// Commits these files as they are now, or only some parts of them, and nothing else. What the user staged of
 /// other files stays staged. Returns the name of the commit.
-pub fn commit(root: &Path, branch: &str, paths: &[String], message: &str) -> Result<String, String> {
+pub fn commit(root: &Path, branch: &str, paths: &[String], parts: &[Part], message: &str) -> Result<String, String> {
     if message.trim().is_empty() {
         return Err("Write a message for the commit.".to_owned());
     }
@@ -44,7 +45,8 @@ pub fn commit(root: &Path, branch: &str, paths: &[String], message: &str) -> Res
     // First, because no branch is open during a rebase.
     expect_finished(root)?;
     expect_branch(root, branch)?;
-    commit_only(root, paths, &format!("--message={}", message.trim()))?;
+    let message = format!("--message={}", message.trim());
+    if parts.is_empty() { commit_only(root, paths, &message)? } else { commit_parts(root, paths, parts, &message)? }
     Ok(first_line(&git::run(root, None, &["rev-parse", "HEAD"], b"")?))
 }
 
@@ -64,6 +66,20 @@ fn commit_only(root: &Path, paths: &[String], message: &str) -> Result<(), Strin
             Err(left) => format!("{error}\nThe new files stay staged. {left}"),
         }
     })
+}
+
+/// Like `git commit --only`, which knows no parts: with an index of its own, that the hooks see too.
+fn commit_parts(root: &Path, paths: &[String], parts: &[Part], message: &str) -> Result<(), String> {
+    let index = parts::index_of(root, paths, parts)?;
+    let mut command = command(root);
+    command.env("GIT_INDEX_FILE", &index.0).args(["commit", message]);
+    program::run("Git", &mut command, Some(COMMIT_TIME), b"")?;
+    unstage(root, paths).map_err(|error| format!("The commit is made, but Git still has the old state of its files staged. {error}"))
+}
+
+/// The index has these files as in the last commit again. The files stay as they are.
+pub(super) fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
+    git::run(root, None, &["reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"], &lines(paths)).map(drop)
 }
 
 /// Takes the last commit back. Its changes stay in the files.
@@ -114,17 +130,26 @@ fn paths_of(changes: Vec<git::Change>) -> Vec<String> {
 }
 
 /// These files, for an agent that writes the message.
-pub fn outline(root: &Path, paths: &[String]) -> Result<Outline, String> {
+pub fn outline(root: &Path, paths: &[String], parts: &[Part]) -> Result<Outline, String> {
     for path in paths {
         files::join(root, path)?;
     }
+    let mut chosen = Vec::new();
+    for part in parts {
+        chosen.extend(part.chosen(root, false)?);
+    }
+    let paths: Vec<_> = paths.iter().filter(|path| !parts.iter().any(|part| part.path == **path)).collect();
     let known = tracked(root)?;
-    let new: Vec<_> = paths.iter().filter(|path| !known.contains(*path)).cloned().collect();
+    let new: Vec<_> = paths.iter().copied().filter(|path| !known.contains(*path)).cloned().collect();
     let index = Index::copy(root)?;
     index.announce(root, &new.into_iter().filter(|path| root.join(path).is_file()).collect::<Vec<_>>())?;
     let base = git::last_commit(root)?;
     let diff = |more: &[&str]| -> Result<String, String> {
-        let args = git::with_diff(&[more, &[&base, "--"], &paths.iter().map(String::as_str).collect::<Vec<_>>()].concat());
+        // Without a path, it would be all of them.
+        if paths.is_empty() {
+            return Ok(String::new());
+        }
+        let args = git::with_diff(&[more, &[&base, "--"], &paths.iter().map(|path| path.as_str()).collect::<Vec<_>>()].concat());
         Ok(String::from_utf8_lossy(&git::run(root, Some(&index), &args, b"")?).into_owned())
     };
     // Fails before the first commit.
@@ -132,7 +157,7 @@ pub fn outline(root: &Path, paths: &[String]) -> Result<Outline, String> {
     Ok(Outline {
         earlier: String::from_utf8_lossy(&earlier).into_owned(),
         summary: cut(diff(&["--stat"])?, LARGEST_SUMMARY),
-        patch: cut(diff(&["--minimal"])?, LARGEST_DIFF),
+        patch: cut(String::from_utf8_lossy(&chosen).into_owned() + &diff(&["--minimal"])?, LARGEST_DIFF),
     })
 }
 
@@ -192,9 +217,10 @@ pub async fn git_commit(
     project: String,
     branch: String,
     paths: Vec<String>,
+    parts: Vec<Part>,
     message: String,
 ) -> Result<String, String> {
-    with_root(projects, project, move |root| commit(root, &branch, &paths, &message)).await
+    with_root(projects, project, move |root| commit(root, &branch, &paths, &parts, &message)).await
 }
 
 /// Begins a repository in a folder that is in none.
@@ -255,9 +281,9 @@ pub(super) mod tests {
         repo.git(&["add", "outside.txt"]);
         fs::remove_file(root.join("src/b.txt")).unwrap();
         let chosen = paths(&["a.txt", ":(top) ü.txt", "src/b.txt"]);
-        assert!(commit(&root, "other", &chosen, "x").unwrap_err().contains("now “main”"));
-        assert!(commit(&root, "main", &paths(&["../outside.txt"]), "x").is_err());
-        let name = commit(&root, "main", &chosen, "Add it\n\n# why\n").unwrap();
+        assert!(commit(&root, "other", &chosen, &[], "x").unwrap_err().contains("now “main”"));
+        assert!(commit(&root, "main", &paths(&["../outside.txt"]), &[], "x").is_err());
+        let name = commit(&root, "main", &chosen, &[], "Add it\n\n# why\n").unwrap();
         assert_eq!(repo.git(&["log", "-1", "--format=%B"]).trim(), "Add it\n\n# why");
         assert_eq!(repo.git(&["status", "--porcelain"]), "M  outside.txt\n?? app/other.txt\n");
 
@@ -277,7 +303,7 @@ pub(super) mod tests {
         repo.write("app/new.txt", "new\n");
         let before = repo.git(&["status", "--porcelain"]);
         hook(&repo, "pre-commit", "#!/bin/sh\necho 'the linter found something'\nexit 1\n");
-        let error = commit(&root, "main", &paths(&["a.txt", "new.txt"]), "x").unwrap_err();
+        let error = commit(&root, "main", &paths(&["a.txt", "new.txt"]), &[], "x").unwrap_err();
         assert!(error.contains("the linter found something"), "{error}");
         assert_eq!(repo.git(&["status", "--porcelain"]), before);
     }
@@ -310,7 +336,7 @@ pub(super) mod tests {
         let repo = ready("outline");
         repo.write("app/new.txt", "brand new\n");
         repo.write("app/a.txt", "secret\n");
-        let found = outline(&repo.root(), &paths(&["new.txt"])).unwrap();
+        let found = outline(&repo.root(), &paths(&["new.txt"]), &[]).unwrap();
         assert!(found.patch.contains("+brand new") && !found.patch.contains("secret"));
         assert!(found.summary.contains("new.txt"));
         assert_eq!(found.earlier, "x\n");

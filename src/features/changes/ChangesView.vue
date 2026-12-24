@@ -2,11 +2,14 @@
 import { storeToRefs } from "pinia";
 import type { ThemedToken } from "shiki";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { MessagePlus } from "reicon-vue";
+import { MessagePlus, Undo } from "reicon-vue";
 import Button from "../../ui/Button.vue";
+import CheckBox from "../../ui/CheckBox.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import { publishOf } from "../git/publish-api";
 import { usePublishStore } from "../git/publish-store";
 import PullRequestPage from "../git/PullRequestPage.vue";
+import { useSyncStore } from "../git/sync-store";
 import { gitOf } from "../project/git-api";
 import { baseName, parentFolder, useProjectStore } from "../project/project-store";
 import { useChangesStore, type Comment } from "./changes-store";
@@ -22,13 +25,17 @@ const emit = defineEmits<{ open: [path: string]; send: [comments: Comment[]] }>(
 
 const { folder } = storeToRefs(useProjectStore());
 const changes = useChangesStore();
-const { isProposing } = storeToRefs(usePublishStore());
+const publish = usePublishStore();
+const { isProposing } = storeToRefs(publish);
+const { sync } = storeToRefs(useSyncStore());
 const { scope, files, isReady, error, active, looks, comments } = storeToRefs(changes);
 
 /** More lines than this are drawn only when the user asks. */
 const MOST_LINES = 1500;
 
 const scroller = useTemplateRef<HTMLElement>("scroller");
+/** As Git wrote it. */
+const patch = shallowRef("");
 const lines = shallowRef<Line[]>([]);
 const colors = shallowRef<Map<Line, ThemedToken[]> | null>(null);
 const problem = shallowRef("");
@@ -74,10 +81,11 @@ async function read() {
     return;
   }
   try {
-    const next = readPatch(await gitOf(project).patch(path, scope.value));
+    const next = await gitOf(project).patch(path, scope.value);
     if (turn !== asked) return;
     const isOther = path !== shownPath.value;
-    lines.value = next;
+    patch.value = next;
+    lines.value = readPatch(next);
     colors.value = null;
     problem.value = "";
     shownPath.value = path;
@@ -97,6 +105,29 @@ async function read() {
 watch([() => active.value?.path, looks, editing, showsAll], () => editing.value === null && void read(), {
   immediate: true,
 });
+
+// Parts of the file
+
+/** A new file is chosen as a whole, and so is one that is gone. A merge takes all files. */
+const hasParts = computed(
+  () =>
+    !scope.value &&
+    !sync.value?.unfinished &&
+    active.value?.kind === "changed" &&
+    active.value.path === shownPath.value,
+);
+const isLeftOut = (line: Line) => hasParts.value && !changes.isPartPicked(shownPath.value!, line.hunk);
+const pickHunk = (hunk: number) => changes.pickPart(shownPath.value!, patch.value, hunk);
+
+/** Waits for a yes, with the patch that the user saw. */
+const discarding = shallowRef<{ path: string; patch: string; hunks: number[] } | null>(null);
+const askToDiscard = (hunk: number) =>
+  (discarding.value = { path: shownPath.value!, patch: patch.value, hunks: [hunk] });
+async function discard() {
+  const part = discarding.value;
+  discarding.value = null;
+  if (part) await publish.discardPart(part);
+}
 
 // The keyboard
 
@@ -126,6 +157,10 @@ function handleKey(event: KeyboardEvent) {
   else if (event.key === "ArrowUp") moveTo(current.value - 1);
   else if (event.key === "ArrowRight") void stepFile(1);
   else if (event.key === "ArrowLeft") void stepFile(-1);
+  else if (event.key === " " && isOnLine && hasParts.value && shown.value[current.value])
+    pickHunk(shown.value[current.value].hunk);
+  else if (["Backspace", "Delete"].includes(event.key) && isOnLine && hasParts.value && shown.value[current.value])
+    askToDiscard(shown.value[current.value].hunk);
   else if (event.key === "Enter" && isOnLine && shown.value[current.value]) write(current.value);
   else return;
   event.preventDefault();
@@ -221,10 +256,32 @@ const SIGNS = { same: "", added: "+", removed: "−" };
         </div>
 
         <template v-for="(line, i) in shown" :key="i">
-          <div v-if="line.isAfterGap" class="gap" aria-hidden="true">⋯</div>
+          <div v-if="line.hunk !== shown[i - 1]?.hunk && (hasParts || i > 0)" class="gap">
+            <CheckBox
+              v-if="hasParts"
+              class="pick"
+              :on="!isLeftOut(line)"
+              tabindex="-1"
+              :aria-label="`Commit part ${line.hunk + 1}, from line ${line.number}`"
+              title="A part of the next commit (Space)"
+              @toggle="pickHunk(line.hunk)"
+            />
+            <span v-if="i > 0" aria-hidden="true">⋯</span>
+            <button
+              v-if="hasParts"
+              type="button"
+              class="add discard"
+              tabindex="-1"
+              :aria-label="`Discard part ${line.hunk + 1}`"
+              title="Discard this part (Delete)"
+              @click="askToDiscard(line.hunk)"
+            >
+              <Undo :size="14" aria-hidden="true" />
+            </button>
+          </div>
           <div
             class="line"
-            :class="[line.kind, { current: i === current }]"
+            :class="[line.kind, { current: i === current, out: isLeftOut(line) }]"
             data-line
             :tabindex="i === current ? 0 : -1"
             @click="current = i"
@@ -277,12 +334,24 @@ const SIGNS = { same: "", added: "+", removed: "−" };
           <span v-if="files && files.length > 1"><kbd>←</kbd><kbd>→</kbd> File</span>
           <span><kbd>↑</kbd><kbd>↓</kbd> Line</span>
           <span><kbd>↵</kbd> Comment</span>
+          <span v-if="hasParts"><kbd>Space</kbd> Choose the part</span>
         </span>
         <Button v-if="comments.length > 0" variant="primary" @click="emit('send', changes.takeComments())">
           Add {{ comments.length === 1 ? "1 comment" : `${comments.length} comments` }} to the message
         </Button>
       </footer>
     </section>
+    <ConfirmDialog
+      v-if="discarding"
+      title="Discard this part?"
+      confirm-label="Discard"
+      is-danger
+      @confirm="discard"
+      @cancel="discarding = null"
+    >
+      These lines of <strong>{{ baseName(discarding.path) }}</strong> go back to the last commit. The rest of the file
+      stays.
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -440,10 +509,32 @@ const SIGNS = { same: "", added: "+", removed: "−" };
 }
 
 .gap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
   padding-left: 32px;
   color: var(--text-tertiary);
-  line-height: 28px;
   user-select: none;
+}
+
+/* On the line of the numbers. */
+.gap > .pick {
+  margin-right: var(--space-3);
+}
+
+.gap > .discard {
+  top: 2px;
+  height: 24px;
+}
+
+.gap:hover > .discard {
+  opacity: 1;
+}
+
+/* Not in the next commit. */
+.line.out > :is(.number, .sign, .code) {
+  opacity: 0.45;
 }
 
 .more {

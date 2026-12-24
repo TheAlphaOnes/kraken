@@ -3,7 +3,8 @@ import { computed, reactive, shallowRef, watch } from "vue";
 import { gitOf, type Change, type Scope } from "../project/git-api";
 import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
-import type { Line } from "./patch";
+import type { Part } from "../git/publish-api";
+import { hunksOf, type Line } from "./patch";
 
 /** What the user says about one line. It waits until they send all of them. */
 export interface Comment {
@@ -40,6 +41,8 @@ export const useChangesStore = defineStore("changes", () => {
     try {
       const found = await gitOf(project).changes(compared);
       if (!isSame()) return;
+      await followParts(project);
+      if (!isSame()) return;
       files.value = found;
       error.value = null;
       looks.value++;
@@ -74,15 +77,69 @@ export const useChangesStore = defineStore("changes", () => {
   const isPicked = (path: string) => !leftOut.get(folder.value ?? "")?.has(path);
   const picked = computed(() => (scope.value ? [] : (files.value ?? []).map(({ path }) => path).filter(isPicked)));
 
+  // Of some files only a part is chosen.
+  const byPart = reactive(new Map<string, Map<string, Part>>());
+  const partsOf = (place: string) => byPart.get(place) ?? new Map<string, Part>();
+  const partOf = (path: string) => partsOf(folder.value ?? "").get(path);
+  const parts = computed(() => picked.value.flatMap((path) => partOf(path) ?? []));
+  const isPartPicked = (path: string, hunk: number) => isPicked(path) && (partOf(path)?.hunks.includes(hunk) ?? true);
+
+  /** What is chosen in a file now. All of it and nothing are not a part. */
+  function choose(place: string, path: string, patch: string, hunks: number[]): void {
+    const count = hunksOf(patch).length;
+    const parts = new Map(partsOf(place));
+    if (hunks.length > 0 && hunks.length < count) parts.set(path, { path, patch, hunks });
+    else parts.delete(path);
+    byPart.set(place, parts);
+    const out = new Set(leftOut.get(place));
+    // Without hunks it is as in the last commit, and its next changes are new.
+    if (hunks.length === 0 && count > 0) out.add(path);
+    else out.delete(path);
+    leftOut.set(place, out);
+  }
+
+  function pickPart(path: string, patch: string, hunk: number): void {
+    const place = folder.value;
+    if (!place) return;
+    if (partOf(path) && partOf(path)?.patch !== patch) follow(place, path, patch);
+    const all = hunksOf(patch).map((_, i) => i);
+    const chosen = all.filter((i) => isPartPicked(path, i) !== (i === hunk));
+    choose(place, path, patch, chosen);
+  }
+
+  /** Keeps the chosen hunks of a file that changed. One that is new is not chosen, because the user has not seen it. */
+  function follow(place: string, path: string, patch: string): void {
+    const part = partsOf(place).get(path);
+    if (!part || part.patch === patch) return;
+    const before = hunksOf(part.patch);
+    const wanted = part.hunks.map((hunk) => before[hunk]);
+    const hunks = hunksOf(patch).flatMap((text, i) => {
+      const found = wanted.indexOf(text);
+      if (found < 0) return [];
+      wanted.splice(found, 1);
+      return [i];
+    });
+    choose(place, path, patch, hunks);
+  }
+
+  async function followParts(place: string): Promise<void> {
+    for (const path of partsOf(place).keys()) follow(place, path, await gitOf(place).patch(path));
+  }
+
   /** Without a path, all of them. */
   function pick(path?: string): void {
     const place = folder.value;
     if (!place) return;
     const out = new Set(leftOut.get(place));
     if (path) {
-      if (!out.delete(path)) out.add(path);
+      const parts = new Map(partsOf(place));
+      // From a part to the whole file, and from there to nothing.
+      if (parts.delete(path)) byPart.set(place, parts);
+      else if (!out.delete(path)) out.add(path);
     } else {
-      const isAll = picked.value.length === files.value?.length;
+      const isAll = picked.value.length === files.value?.length && parts.value.length === 0;
+      byPart.delete(place);
+
       out.clear();
       if (isAll) files.value?.forEach((file) => out.add(file.path));
     }
@@ -121,6 +178,10 @@ export const useChangesStore = defineStore("changes", () => {
     isPicked,
     picked,
     pick,
+    parts,
+    partOf,
+    isPartPicked,
+    pickPart,
     comments,
     comment,
     takeComments,
