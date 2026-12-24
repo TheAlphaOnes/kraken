@@ -51,6 +51,7 @@ export type TerminalInput =
   | { type: "focus"; focused: boolean }
   | { type: "resize"; size: GridSize }
   | { type: "selectAll" }
+  | { type: "deselect" }
   | { type: "clear" };
 
 export interface FindResult {
