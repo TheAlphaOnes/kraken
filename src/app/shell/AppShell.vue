@@ -64,6 +64,8 @@ defineExpose({
       label="Left sidebar"
       :open="leftOpen"
       :width="leftWidth"
+      @pointerenter="left.enter"
+      @pointerleave="left.leave"
       @resize="left.resize"
       @reset-width="left.resetWidth"
     >
@@ -95,6 +97,8 @@ defineExpose({
       label="Right sidebar"
       :open="rightOpen && hasRight"
       :width="rightWidth"
+      @pointerenter="right.enter"
+      @pointerleave="right.leave"
       @resize="right.resize"
       @reset-width="right.resetWidth"
     >
