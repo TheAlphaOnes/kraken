@@ -8,7 +8,7 @@ import { readTerminalTheme } from "./theme";
 export interface TerminalTab {
   id: number;
   title: string;
-  /** The path of its project, or null when it was opened without one. */
+  /** The path of its project or worktree, or null when it was opened without one. */
   project: string | null;
   /** The shell stopped before it was ready to use. */
   failed: boolean;
@@ -23,8 +23,8 @@ export const useTerminalsStore = defineStore("terminals", () => {
   const tabs = shallowReactive(new Map<number, TerminalTab>());
   /** The terminal in front of each project. */
   const activeIds = shallowReactive(new Map<string | null, number | null>());
-  const { openPath } = storeToRefs(useProjectStore());
-  const activeId = computed(() => activeIds.get(openPath.value) ?? null);
+  const { folder } = storeToRefs(useProjectStore());
+  const activeId = computed(() => activeIds.get(folder.value) ?? null);
   const idsOf = (project: string | null) =>
     [...tabs.values()].filter((tab) => tab.project === project).map(({ id }) => id);
   const error = shallowRef<string | null>(null);
@@ -81,7 +81,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
   async function open(): Promise<void> {
     if (!gridSize.value) return;
     error.value = null;
-    const project = openPath.value;
+    const project = folder.value;
     try {
       const id = await terminalApi.open(project, gridSize.value, readTerminalTheme());
       add(id, "", project);
@@ -137,7 +137,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
 
   return {
     /** Those of the open project. */
-    tabs: computed(() => [...tabs.values()].filter(({ project }) => project === openPath.value)),
+    tabs: computed(() => [...tabs.values()].filter(({ project }) => project === folder.value)),
     activeId,
     error,
     gridSize,

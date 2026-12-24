@@ -211,7 +211,11 @@ function finishRename(save: boolean) {
 async function confirmRemoval() {
   const target = removing.value;
   removing.value = null;
-  if (target?.type === "chat") chats.remove(target.chat.id);
+  if (target?.type === "chat") {
+    const worktree = chats.ownWorktree(target.chat);
+    if (worktree) await terminals.closeAll(worktree);
+    chats.remove(target.chat.id);
+  }
   if (target?.type !== "project") return;
   const { path } = target.project;
   await Promise.all([chats.closeAll(path), terminals.closeAll(path)]);
@@ -437,7 +441,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
       @confirm="confirmRemoval"
       @cancel="removing = null"
     >
-      <template v-if="removing.type === 'chat'">Its file goes to the Trash.</template>
+      <template v-if="removing.type === 'chat'">
+        Its file goes to the Trash.
+        <template v-if="chats.ownWorktree(removing.chat)">
+          Its worktree is removed too, unless it has changes that are not committed. The branch stays.
+        </template>
+      </template>
       <template v-else>
         The folder stays as it is. Its terminals close and its agents stop. The chats and drawings are there again when
         you open the folder again.

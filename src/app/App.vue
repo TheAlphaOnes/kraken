@@ -49,7 +49,7 @@ const chatActions = useChatActions(activeView);
 
 const shell = useTemplateRef("shell");
 const tree = useTemplateRef("tree");
-const { openPath } = storeToRefs(useProjectStore());
+const { openPath, folder } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();
@@ -130,7 +130,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <EditorView v-else-if="activeView === 'editor'" />
       <ChangesView v-else-if="activeView === 'changes'" @open="openFile" @send="addToMessage" />
       <DiagramView v-else-if="activeView === 'graph'" />
-      <TerminalView v-else-if="activeView === 'terminal'" :key="openPath ?? ''" />
+      <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
       <UsageView v-else-if="activeView === 'usage'" />
       <SettingsView v-else />
     </ViewStage>

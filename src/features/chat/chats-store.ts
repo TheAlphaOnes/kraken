@@ -3,6 +3,7 @@ import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { notify } from "../../lib/notify";
 import { krakenOf } from "../project/kraken-api";
+import { gitOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, Connection, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
@@ -51,6 +52,10 @@ export interface Chat {
   /** The title of the chat that it was branched from. */
   branchOf?: string;
   isWorking: boolean;
+  /** Where the agent works, when that is not the folder of the project. */
+  worktree?: string;
+  /** The first message makes a worktree that begins at this branch. */
+  worktreeFrom?: string;
   /** Of the agent that answered last. It goes on there, also after a restart. */
   session?: AgentSession;
   /** How full the memory of the agent is. Not saved, because the agent tells it again. */
@@ -76,7 +81,7 @@ export const useChatsStore = defineStore("chats", () => {
   const agents = useAgentsStore();
   const drafts = useDraftStore();
   const limits = useLimitsStore();
-  const { openPath } = storeToRefs(useProjectStore());
+  const { openPath, worktree } = storeToRefs(useProjectStore());
 
   const all: Map<string, Chat> = reactive(new Map<string, Chat>());
   /** The open chat of each project. */
@@ -123,7 +128,7 @@ export const useChatsStore = defineStore("chats", () => {
   let last: Promise<unknown> = Promise.resolve();
   function inOrder(work: () => Promise<void>): Promise<void> {
     const next = last.then(work).catch((reason) => {
-      error.value = String(reason);
+      error.value = reason instanceof Error ? reason.message : String(reason);
     });
     last = next;
     return next;
@@ -236,7 +241,7 @@ export const useChatsStore = defineStore("chats", () => {
       (chat) => chat.project === project && chat.isLoaded && !chat.isSaved && chat.messages.length === 0,
     );
     // An empty chat takes the last choices, also one that waited.
-    if (unused) unused.setup = agents.newSetup();
+    if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
     open((unused ?? add(project)).id);
   }
 
@@ -277,7 +282,7 @@ export const useChatsStore = defineStore("chats", () => {
       await loadMessages(chat);
       const end = from ? chat.messages.findIndex((message) => message.id === from) + 1 : chat.messages.length;
       const now = Date.now();
-      const { title, project, setup } = chat;
+      const { title, project, setup, worktree } = chat;
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
       const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
@@ -286,7 +291,7 @@ export const useChatsStore = defineStore("chats", () => {
       if (asked) messages.pop();
       // One without messages gets its name from the first one.
       const known = messages.length > 0 ? { ...header, messages, branchOf: title } : {};
-      const created = add(project, { ...known, setup: { ...setup } });
+      const created = add(project, { ...known, worktree, setup: { ...setup } });
       if (asked) drafts.restore(created.id, asked);
       open(created.id);
       await save(created.id);
@@ -355,16 +360,32 @@ export const useChatsStore = defineStore("chats", () => {
     all.delete(chat.id);
   }
 
+  /** The worktree of a chat, when no other chat works in it. */
+  function ownWorktree({ id, worktree }: Chat): string | undefined {
+    return [...all.values()].some((other) => other.id !== id && other.worktree === worktree) ? undefined : worktree;
+  }
+
+  /** Whether an agent works in a folder now. */
+  const isBusy = (folder: string): boolean =>
+    [...all.values()].some((chat) => chat.isWorking && (chat.worktree ?? chat.project) === folder);
+
   function remove(id: string): void {
     const chat = all.get(id);
     if (!chat) return;
-    const { project } = chat;
+    const { project, title } = chat;
+    const worktree = ownWorktree(chat);
     forget(chat);
     if (activeIds.get(project) === id) create(project);
     // After a save that is still going on, which may create the file.
     void inOrder(async () => {
       const files = filesOf(project);
       if ((await files.list()).some(({ name }) => name === id)) await files.trash(id);
+      if (!worktree) return;
+      await gitOf(project)
+        .removeWorktree(worktree)
+        .catch((reason) => {
+          throw new Error(`The worktree of “${title}” is still at ${worktree}. ${reason}`);
+        });
     });
   }
 
@@ -393,7 +414,11 @@ export const useChatsStore = defineStore("chats", () => {
       disconnect(chat.id);
       current = {
         agent: agent.id,
-        connection: agent.connect(chat.project, chat.session?.agent === agent.id ? chat.session.id : undefined),
+        connection: agent.connect(
+          chat.project,
+          chat.worktree,
+          chat.session?.agent === agent.id ? chat.session.id : undefined,
+        ),
       };
     }
     connections.delete(chat.id);
@@ -414,7 +439,6 @@ export const useChatsStore = defineStore("chats", () => {
 
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
-    const answer = connect(chat).answer;
     const { id: agentId, name: agent } = agents.agentOf(chat.setup);
     const { id: model = null, effort = null } = chat.setup.model ?? {};
     const { mode } = chat.setup;
@@ -435,14 +459,22 @@ export const useChatsStore = defineStore("chats", () => {
     chat.isWorking = true;
     void save(chat.id);
     try {
-      for await (const event of answer(history, {
-        model,
-        effort,
-        mode,
-        isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
-        others: agents.kept.map(({ id }) => id).filter((id) => id !== agentId),
-        signal: abort.signal,
-      })) {
+      if (chat.worktreeFrom && !chat.worktree) {
+        chat.worktree = (await gitOf(chat.project).addWorktree(chat.title, chat.worktreeFrom)).path;
+        chat.worktreeFrom = undefined;
+      }
+      // Stopped before the agent began.
+      const events = abort.signal.aborted
+        ? []
+        : connect(chat).answer(history, {
+            model,
+            effort,
+            mode,
+            isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
+            others: agents.kept.map(({ id }) => id).filter((id) => id !== agentId),
+            signal: abort.signal,
+          });
+      for await (const event of events) {
         if (abort.signal.aborted) break;
         if (event.type === "context") {
           chat.context = { agent: agentId, used: event.used, size: event.size };
@@ -460,11 +492,12 @@ export const useChatsStore = defineStore("chats", () => {
         saveSoon(chat.id);
         if (event.type === "approval") void notify(`${event.agent ?? agent} needs your answer`, chat.title);
       }
-      message.status = abort.signal.aborted ? "stopped" : "done";
+      message.status = "done";
     } catch (reason) {
       message.status = abort.signal.aborted ? "stopped" : "failed";
       if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
     } finally {
+      if (abort.signal.aborted) message.status = "stopped";
       closeReply(message, Date.now());
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
@@ -558,6 +591,13 @@ export const useChatsStore = defineStore("chats", () => {
     { immediate: true, flush: "sync" },
   );
 
+  // The files, the terminals and the changes that show are those of the open chat.
+  watch(
+    () => active.value?.worktree,
+    (open) => (worktree.value = open ?? null),
+    { immediate: true, flush: "sync" },
+  );
+
   return {
     active,
     error,
@@ -582,6 +622,8 @@ export const useChatsStore = defineStore("chats", () => {
     send,
     sendNow,
     replaceWaiting,
+    ownWorktree,
+    isBusy,
     retry,
     stop,
     answerApproval,
