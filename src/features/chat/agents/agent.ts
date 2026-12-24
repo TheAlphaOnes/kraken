@@ -113,6 +113,8 @@ export interface BackgroundTask {
 export interface Listener {
   /** All tasks of one source, in place of those before. */
   tasks: (source: string, tasks: BackgroundTask[]) => void;
+  /** The browser of the chat is open. Its picture comes from this port. */
+  browser: (port: number) => void;
   /** The agent works by itself. `goOn` has its reply. */
   woke: () => void;
 }

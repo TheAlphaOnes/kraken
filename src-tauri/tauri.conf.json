@@ -38,7 +38,7 @@
         "img-src": "'self' data: blob: kraken-media: http://kraken-media.localhost",
         "media-src": "'self' kraken-media: http://kraken-media.localhost",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost data: blob: ws://127.0.0.1:*",
         "object-src": "'none'",
         "frame-src": "'none'",
         "base-uri": "'none'",

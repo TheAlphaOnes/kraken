@@ -2,6 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** Mirrors `src-tauri/src/servers/mod.rs`. */
 
+/** The id of the server that the app has by itself. The user can only turn it on and off. */
+export const BROWSER = "browser";
+
 export type Runs = { type: "command"; program: string; args: string[] } | { type: "address"; url: string };
 
 export interface Tool {
@@ -28,6 +31,8 @@ export interface Server {
   needsSignIn: boolean;
   /** Null until it was asked. */
   tools: Tool[] | null;
+  /** For a terminal, when a program is missing that the app knows. */
+  installCommand: string | null;
 }
 
 export interface ServerDraft {

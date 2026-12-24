@@ -8,7 +8,7 @@ import Switch from "../../../ui/Switch.vue";
 import { useChatsStore } from "../../chat/chats-store";
 import OpenProject from "../../project/OpenProject.vue";
 import { useProjectStore } from "../../project/project-store";
-import type { Clash, Server } from "./api";
+import { BROWSER, type Clash, type Server } from "./api";
 import ImportServers from "./ImportServers.vue";
 import ServerForm from "./ServerForm.vue";
 import ServerPage from "./ServerPage.vue";
@@ -30,6 +30,9 @@ const chosen = computed(() => {
   return now && "id" in now ? store.servers.find((server) => server.id === now.id) : undefined;
 });
 
+/** The browser is always there. */
+const hasOwn = computed(() => store.servers.some(({ id }) => id !== BROWSER));
+
 const query = shallowRef("");
 const shown = computed(() => {
   const wanted = query.value.trim().toLowerCase();
@@ -49,7 +52,8 @@ const activeIndex = computed(() =>
   ),
 );
 
-function stateOf({ isOn, problem, needsSignIn, tools }: Server): { text: string; isProblem?: boolean } {
+function stateOf({ isOn, problem, needsSignIn, tools, installCommand }: Server): { text: string; isProblem?: boolean } {
+  if (installCommand) return { text: "Not installed" };
   if (!isOn) return { text: "Off" };
   if (needsSignIn) return { text: "Needs a sign-in", isProblem: true };
   if (problem) return { text: "Does not work", isProblem: true };
@@ -144,7 +148,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
           @keydown="handleKey"
         />
       </label>
-      <template v-if="store.servers.length > 0">
+      <template v-if="hasOwn">
         <button type="button" class="back import" @click="step = { type: 'import' }">Import</button>
         <Button @click="step = { type: 'add' }">Add a server</Button>
       </template>
@@ -152,7 +156,40 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
     <p v-if="store.problem" class="note problem" role="alert">{{ store.problem }}</p>
 
-    <div v-if="store.isLoaded && store.servers.length === 0" class="empty">
+    <!-- Pressing the mouse here must not take the focus out of the search. -->
+    <div :id="id" ref="list" class="list" role="listbox" aria-label="Servers" @mousedown.prevent>
+      <template v-for="(server, i) in shown" :key="server.id">
+        <p v-if="hasGroups && (i === 0 || groupOf(server) !== groupOf(shown[i - 1]))" class="group" role="presentation">
+          {{ groupOf(server) }}
+        </p>
+        <div
+          :id="`${id}-${i}`"
+          class="entry server"
+          :class="{ active: i === activeIndex, off: !server.isOn }"
+          role="option"
+          :aria-selected="i === activeIndex"
+          @mousemove="activeId = server.id"
+          @click="step = { type: 'server', id: server.id }"
+        >
+          <span class="name">{{ server.name }}</span>
+          <span class="line" :title="server.line">{{ server.line }}</span>
+          <span class="age" :class="{ problem: stateOf(server).isProblem }" :title="server.problem ?? undefined">
+            {{ stateOf(server).text }}
+          </span>
+          <Switch
+            tabindex="-1"
+            :aria-label="`Use ${server.name}`"
+            :model-value="server.isOn"
+            @click.stop
+            @update:model-value="store.setOn(server, $event)"
+          />
+        </div>
+      </template>
+      <p v-if="store.isLoaded && shown.length === 0" class="note">No server matches “{{ query.trim() }}”.</p>
+      <p v-for="clash in store.clashes" :key="clash.agent" class="note">{{ clashText(clash) }}</p>
+    </div>
+
+    <div v-if="store.isLoaded && !hasOwn" class="empty">
       <h2 class="empty-title">Set up a server once, for all agents</h2>
       <p class="empty-text">
         Servers give tools to an agent, such as your issues, a database or the documentation of a library. Every agent
@@ -164,55 +201,16 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
       </div>
     </div>
 
-    <template v-else>
-      <!-- Pressing the mouse here must not take the focus out of the search. -->
-      <div :id="id" ref="list" class="list" role="listbox" aria-label="Servers" @mousedown.prevent>
-        <template v-for="(server, i) in shown" :key="server.id">
-          <p
-            v-if="hasGroups && (i === 0 || groupOf(server) !== groupOf(shown[i - 1]))"
-            class="group"
-            role="presentation"
-          >
-            {{ groupOf(server) }}
-          </p>
-          <div
-            :id="`${id}-${i}`"
-            class="entry server"
-            :class="{ active: i === activeIndex, off: !server.isOn }"
-            role="option"
-            :aria-selected="i === activeIndex"
-            @mousemove="activeId = server.id"
-            @click="step = { type: 'server', id: server.id }"
-          >
-            <span class="name">{{ server.name }}</span>
-            <span class="line" :title="server.line">{{ server.line }}</span>
-            <span class="age" :class="{ problem: stateOf(server).isProblem }" :title="server.problem ?? undefined">
-              {{ stateOf(server).text }}
-            </span>
-            <Switch
-              tabindex="-1"
-              :aria-label="`Use ${server.name}`"
-              :model-value="server.isOn"
-              @click.stop
-              @update:model-value="store.setOn(server, $event)"
-            />
-          </div>
-        </template>
-        <p v-if="store.isLoaded && shown.length === 0" class="note">No server matches “{{ query.trim() }}”.</p>
-        <p v-for="clash in store.clashes" :key="clash.agent" class="note">{{ clashText(clash) }}</p>
-      </div>
-
-      <footer class="footer">
-        <span class="hint">{{ isLate ? "Open chats get the changes when their agent starts again." : "" }}</span>
-        <span class="keys" aria-hidden="true">
-          <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
-          <span><kbd>↵</kbd> Open</span>
-          <span
-            ><kbd>{{ shortcutLabel("↵") }}</kbd> On or off</span
-          >
-        </span>
-      </footer>
-    </template>
+    <footer class="footer">
+      <span class="hint">{{ isLate ? "Open chats get the changes when their agent starts again." : "" }}</span>
+      <span class="keys" aria-hidden="true">
+        <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
+        <span><kbd>↵</kbd> Open</span>
+        <span
+          ><kbd>{{ shortcutLabel("↵") }}</kbd> On or off</span
+        >
+      </span>
+    </footer>
   </section>
 </template>
 

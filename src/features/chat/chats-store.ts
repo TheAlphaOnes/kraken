@@ -67,6 +67,8 @@ export interface Chat {
   context?: Context;
   /** What its agents left running, and what ended a moment ago. Not saved, because they end with the app. */
   tasks: BackgroundTask[];
+  /** The port with the picture of its browser, while that is open. Not saved. */
+  browser?: number;
 }
 
 export interface Context {
@@ -123,6 +125,9 @@ export const useChatsStore = defineStore("chats", () => {
     open(chat.id);
     shownSubagent.value = id;
   }
+
+  /** The open chat shows its browser. */
+  const isBrowserShown = shallowRef(false);
 
   const runningTasks = ({ tasks }: Chat): BackgroundTask[] => tasks.filter(({ endedAt }) => endedAt === undefined);
 
@@ -246,6 +251,7 @@ export const useChatsStore = defineStore("chats", () => {
     isResuming.value = false;
     activeIds.set(chat.project, id);
     shownSubagent.value = null;
+    isBrowserShown.value = false;
     error.value = null;
     loadMessages(chat).catch((reason) => {
       error.value = `Could not open “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
@@ -467,6 +473,7 @@ export const useChatsStore = defineStore("chats", () => {
         // An archived chat has no list any more.
         if (chat.isLoaded) chat.tasks = [...chat.tasks.filter((task) => task.source !== source), ...tasks];
       },
+      browser: (port) => (chat.browser = port),
       // A reply that still ends looks for it by itself.
       woke: () => {
         if (!running.has(chat.id)) void goOn(chat, agent);
@@ -475,7 +482,11 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   function disconnect(id: string): void {
-    connections.get(id)?.connection.close();
+    const current = connections.get(id);
+    current?.connection.close();
+    const chat = all.get(id);
+    // It closes with the agent.
+    if (current && chat) chat.browser = undefined;
     connections.delete(id);
   }
 
@@ -724,6 +735,7 @@ export const useChatsStore = defineStore("chats", () => {
     subagentsOf,
     runningTasks,
     shownSubagent,
+    isBrowserShown,
     showSubagent,
     isResuming,
     hasSession,
