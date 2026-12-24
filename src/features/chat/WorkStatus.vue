@@ -10,7 +10,7 @@ const work = computed(() => currentWork(message));
 
 <template>
   <div class="status">
-    <span class="spinner" aria-hidden="true" />
+    <span class="spinner" data-progress aria-hidden="true" />
     <span class="label" role="status">{{ work.label }}</span>
     <span class="detail">{{ work.detail }}</span>
     <button type="button" class="stop" @click="emit('stop')">Stop</button>

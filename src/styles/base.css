@@ -52,10 +52,11 @@ button {
   }
 }
 
-/* The Animations setting in Settings. */
-:root[data-motion="off"] *,
-:root[data-motion="off"] *::before,
-:root[data-motion="off"] *::after {
+/* The Animations setting in Settings. What shows that work goes on has
+   `data-progress` and still moves, because without it the app looks stuck. */
+:root[data-motion="off"] :not([data-progress]),
+:root[data-motion="off"] ::before,
+:root[data-motion="off"] ::after {
   animation: none !important;
   transition: none !important;
 }
