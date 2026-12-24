@@ -44,6 +44,7 @@ const START_TIME: Duration = Duration::from_secs(120);
 const SIGN_IN_TIME: Duration = Duration::from_secs(300);
 /// Commands come after the session, without a sign that there will be any.
 const COMMANDS_TIME: Duration = Duration::from_secs(3);
+const LEAVE_TIME: Duration = Duration::from_secs(3);
 
 /// Where an agent differs from the protocol.
 pub trait Dialect: Send {
@@ -154,8 +155,16 @@ fn probe(
             Err(RecvTimeoutError::Timeout) => return Err("It did not answer in time.".to_owned()),
         }
     }
-    acp.leave(&mut out);
-    out.messages.into_iter().for_each(|message| process.send(message));
+    if let Some(message) = acp.leave() {
+        let id = message["id"].clone();
+        process.send(message);
+        let deadline = Instant::now() + LEAVE_TIME;
+        // An agent whose input closes ends at once, and would leave the session behind.
+        while let Ok(Received::Message(message)) =
+            received.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            && (message.get("method").is_some() || message["id"] != id)
+        {}
+    }
     Ok(acp)
 }
 
@@ -451,7 +460,7 @@ impl Acp {
     }
 
     /// Removes the session of a probe, so that it does not stay in the list of the agent.
-    fn leave(&mut self, out: &mut Output) {
+    fn leave(&mut self) -> Option<Value> {
         let can = |name: &str| self.agent.pointer(&format!("/agentCapabilities/sessionCapabilities/{name}"));
         let is_there = |value: Option<&Value>| value.is_some_and(|value| !value.is_null());
         let method = if is_there(can("delete")) {
@@ -459,9 +468,9 @@ impl Acp {
         } else if is_there(can("close")) {
             "session/close"
         } else {
-            return;
+            return None;
         };
-        out.send(self.calls.call(Call::Leave, method, json!({ "sessionId": self.session })));
+        Some(self.calls.call(Call::Leave, method, json!({ "sessionId": self.session })))
     }
 
     /// No session can be opened, so this prompt and the next ones fail.
