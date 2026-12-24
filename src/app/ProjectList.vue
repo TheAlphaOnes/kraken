@@ -338,7 +338,7 @@ function chatMenu(event: MouseEvent, chat: Chat) {
                 <AgentLogo class="logo" :agent="chat.setup.agent" :size="12" />
                 <span class="name">{{ setupOf(chat) }}</span>
                 <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
-                <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working" />
+                <span v-else-if="chat.isWorking" class="working" data-progress role="img" aria-label="Working" />
                 <span v-else class="age">{{ shortAge(chat.updatedAt, now) }}</span>
                 <span
                   v-if="chats.subagentsOf(chat).length > 0"
