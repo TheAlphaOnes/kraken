@@ -66,6 +66,10 @@ export interface ReplyOptions {
   effort: string | null;
   /** The id of a mode. Null is the agent's default. */
   mode: string | null;
+  /** The mode asks nothing. */
+  isRisky: boolean;
+  /** The ids of the agents that may work for this one, in a session that starts now. */
+  others: string[];
   signal: AbortSignal;
 }
 

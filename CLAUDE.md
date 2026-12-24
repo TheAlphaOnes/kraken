@@ -8,7 +8,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 - `pnpm tauri dev`: run the desktop app (Vite on port 1420, fixed)
 - `pnpm build`: type-check and build the frontend
 - `cargo check --manifest-path src-tauri/Cargo.toml`: check the Rust code
-- `cargo test --manifest-path src-tauri/Cargo.toml`: test the project files, the agents, and the terminal's input, images and text search. Add `-- --ignored` to also start the installed agents, without a prompt
+- `cargo test --manifest-path src-tauri/Cargo.toml`: test the project files, the agents, and the terminal's input, images and text search. Add `-- --ignored` to also start the installed agents, without a prompt. `KRAKEN_AGENT` in `session.rs` asks a real model
 
 ## Parts
 
@@ -26,6 +26,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 - **Chat files** (`chat-file.ts`, `chats-store.ts`): one `.jsonl` per chat. After a restart the agent gets the earlier messages as text. `branch` in the store copies a chat, whole or up to one message, and the copy is independent. A message can answer words of the agent (`replyTo`).
 - **Agents** (`src-tauri/src/agents/`): runs the programs of the agents that the user installed, with the user's own login. KrakenCode never sees or stores a login. They ask before they edit or run something. `protocol.rs` is the contract, each agent is one file, `driver.rs` lists them. A new agent is one file and one entry there, and one entry in `agents/index.ts`.
 - **ACP** (`src-tauri/src/agents/acp.rs`): the Agent Client Protocol, version 1. All but Claude and Codex use it, and only say where they differ (`Dialect`). Every agent that the user added uses it as it is. A reply can go on after the prompt is answered, while subagents work.
+- **Subagents from other agents** (`team.rs`, `tool_server.rs`, `bridge.rs`): the agent of a chat can give work to the other agents that the user keeps, with tools of an MCP server in the app. The agent starts KrakenCode once more as a bridge to it (`main.rs`), with a token for its session. They live as long as the reply, ask the user in the chat, never may do more than the chat, and can start none themselves.
 - **Added agents** (`added.rs`, `registry.rs`): from the public list of ACP agents, or a command that the user enters. Rust keeps what each one runs in `agents.json` in the config folder, and asks in a dialog of the system before it adds one. The page only sends its id.
 - **Usage** (`src/features/usage/`): the tokens of all agents, per day, agent and model. `src-tauri/src/agents/history.rs` counts them from the history that each agent keeps on the computer, also of work outside the app. It takes only the counts.
 - **Limits and context**: an agent tells the limits of the user's plan without a prompt (`limits` in `driver.rs`), and what changed while it answers (`Event::Limits`, `Event::Context`). `agents/limits-store.ts` keeps the limits, `composer/ContextRing.vue` shows both. Neither uses the user's login.

@@ -20,6 +20,7 @@ pub fn driver() -> Driver {
         install_url: Some("https://www.sarvam.ai/products/coding-agents".to_owned()),
         install_command: None,
         credit: Credit::Note,
+        tool_time: acp::TOOL_TIME,
         protocol: acp::protocol,
         listing: acp::listing,
         offer: acp::offer,

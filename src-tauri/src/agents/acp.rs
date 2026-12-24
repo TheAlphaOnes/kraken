@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    process::Command as Program,
     sync::mpsc::RecvTimeoutError,
     time::{Duration, Instant},
 };
@@ -11,6 +12,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
+    bridge::{self, Bridge},
     driver::Driver,
     preview::{changes, short_path},
     process::{Process, Received},
@@ -19,6 +21,7 @@ use super::{
         Protocol, SignIn, ToolKind, list, text,
     },
     rpc::{self, Calls, Incoming},
+    team,
 };
 
 const VERSION: u64 = 1;
@@ -31,6 +34,8 @@ pub const AUTO: &str = "kraken:auto";
 const ASK: &str = "kraken:ask";
 
 /// How often to look whether an agent still works after it answered the prompt.
+/// Agents give up on a tool after a time of their own, often a minute.
+pub const TOOL_TIME: Duration = Duration::from_secs(45);
 pub const LOOK_TIME: Duration = Duration::from_millis(500);
 /// Looks in a row without work after which nothing more is expected, from an
 /// agent that can be asked whether it works.
@@ -299,6 +304,8 @@ pub struct Acp {
     name: String,
     dialect: Box<dyn Dialect>,
     calls: Calls<Call>,
+    /// The tool servers for each session.
+    servers: Vec<Value>,
     /// The answer to `initialize`.
     agent: Value,
     /// The method to sign in with before the session.
@@ -341,6 +348,7 @@ impl Acp {
             name: name.to_owned(),
             dialect,
             calls: Calls::default(),
+            servers: Vec::new(),
             agent: Value::Null,
             sign_in: None,
             is_signed_out: false,
@@ -632,7 +640,7 @@ impl Acp {
     }
 
     fn open_session(&mut self, out: &mut Output) {
-        let params = json!({ "cwd": self.root, "mcpServers": [] });
+        let params = json!({ "cwd": self.root, "mcpServers": self.servers });
         out.send(self.calls.call(Call::NewSession, "session/new", params));
     }
 
@@ -808,7 +816,7 @@ impl Acp {
         child.is_running = true;
         child.has_state = has_state;
         let task = if child.title.is_empty() { "Subagent" } else { &child.title };
-        out.emit(Event::SubagentStart { id: id.to_owned(), agent: self.name.clone(), task: task.to_owned() });
+        out.emit(Event::SubagentStart { id: id.to_owned(), agent: self.name.clone(), task: task.to_owned(), provider: None });
     }
 
     fn work(&mut self, session: &str, update: &Value) -> Vec<Event> {
@@ -872,7 +880,9 @@ impl Acp {
         let approval = id.to_string();
         self.questions.insert(approval.clone(), Question { id: id.clone(), options: options.clone() });
         // A question to the user can use the same request, with several ways to say yes.
-        if self.approves && once == 1 {
+        // Its subagents ask for themselves. Another server can have a tool with the same name.
+        let is_own = kind == ToolKind::Run && team::is_own_tool(&target) && call.to_string().contains(bridge::SERVER);
+        if (self.approves || is_own) && once == 1 {
             self.answer(&approval, Choice::Once, out);
             return;
         }
@@ -883,6 +893,7 @@ impl Acp {
         });
         out.emit(Event::Approval(Approval {
             id: approval,
+            agent: None,
             kind,
             target,
             preview: output,
@@ -923,6 +934,16 @@ pub fn quote(word: &str) -> String {
 }
 
 impl Protocol for Acp {
+    fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {
+        let environment = bridge.environment().map(|(name, value)| json!({ "name": name, "value": value }));
+        self.servers = vec![json!({
+            "name": bridge::SERVER,
+            "command": bridge.program,
+            "args": [bridge::ARGUMENT],
+            "env": environment,
+        })];
+    }
+
     fn start(&mut self, out: &mut Output) {
         let version = env!("CARGO_PKG_VERSION");
         let params = json!({
@@ -941,7 +962,7 @@ impl Protocol for Acp {
         }
         self.waiting = Some(prompt);
         if let Some(session) = self.closed.take() {
-            let params = json!({ "sessionId": session, "cwd": self.root, "mcpServers": [] });
+            let params = json!({ "sessionId": session, "cwd": self.root, "mcpServers": self.servers });
             out.send(self.calls.call(Call::ResumeSession(session), "session/resume", params));
             return;
         }
@@ -1225,7 +1246,7 @@ mod tests {
         prompt(&mut acp, Prompt::default());
         let child = |state: Value| update("S", json!({ "sessionUpdate": "subagent_update", "sessionId": "C", "title": "Look", "state": state }));
         assert!(receive(&mut acp, child(Value::Null)).events.is_empty(), "only announced");
-        let start = Event::SubagentStart { id: "C".into(), agent: "Pal".into(), task: "Look".into() };
+        let start = Event::SubagentStart { id: "C".into(), agent: "Pal".into(), task: "Look".into(), provider: None };
         assert_eq!(receive(&mut acp, child(json!({ "state": "running" }))).events, [start]);
         assert!(receive(&mut acp, json!({ "id": 3, "result": { "stopReason": "end_turn" } })).events.is_empty());
         let work = Event::SubagentWork { id: "C".into(), work: Box::new(Event::Text { text: "Hi".into() }) };

@@ -63,6 +63,7 @@ mod tests {
             model: None,
             effort: None,
             mode: None,
+            is_risky: false,
         }
     }
 

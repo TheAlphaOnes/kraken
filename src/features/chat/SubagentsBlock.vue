@@ -32,7 +32,7 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
     <summary class="summary">
       <span class="faces" aria-hidden="true">
         <span v-for="agent in faces" :key="agent.id" class="face">
-          <AgentLogo :agent="provider" :size="13" />
+          <AgentLogo :agent="agent.provider ?? provider" :size="13" />
         </span>
         <span v-if="agents.length > MOST_FACES" class="face">+{{ agents.length - MOST_FACES }}</span>
       </span>
@@ -48,7 +48,7 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
     <ul class="list">
       <li v-for="agent in agents" :key="agent.id">
         <button type="button" class="agent" :title="`Open the work of “${agent.task}”`" @click="emit('open', agent.id)">
-          <AgentLogo class="logo" :agent="provider" :size="13" />
+          <AgentLogo class="logo" :agent="agent.provider ?? provider" :size="13" />
           <span class="task">{{ agent.task }}</span>
           <span class="name">{{ agent.agent }}</span>
           <span class="state" :class="agent.status">{{ STATUS[agent.status] }}</span>

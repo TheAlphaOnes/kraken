@@ -91,6 +91,7 @@ impl Added {
             install_url: self.website,
             install_command: None,
             credit: Credit::Note,
+            tool_time: acp::TOOL_TIME,
             protocol: acp::protocol,
             listing: acp::listing,
             offer: acp::offer,

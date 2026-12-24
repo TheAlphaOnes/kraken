@@ -30,6 +30,8 @@ libghostty-vt-sys = { version = "=0.2.2", features = ["pkg-config"] }
 portable-pty = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 base64 = "0.23"
+# The secret between the app and the tools that it gives to an agent.
+getrandom = "0.4"
 arboard = { version = "3", default-features = false }
 # Project files: the folder dialog, changes on disk, .gitignore and the Trash.
 tauri-plugin-dialog = "2"

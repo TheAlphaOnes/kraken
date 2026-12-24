@@ -397,7 +397,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
               :title="subagent.task"
               @click="showSubagent(chat, subagent.id)"
             >
-              <AgentLogo class="logo" :agent="chat.setup.agent" :size="12" />
+              <AgentLogo class="logo" :agent="subagent.provider ?? chat.setup.agent" :size="12" />
               <span class="name">{{ subagent.task }}</span>
               <span
                 v-if="subagent.status !== 'done'"

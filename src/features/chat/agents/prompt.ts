@@ -6,7 +6,7 @@ import type { Prompt } from "./api";
 export async function toPrompt(
   messages: readonly Message[],
   withHistory: boolean,
-): Promise<Omit<Prompt, "model" | "effort" | "mode">> {
+): Promise<Omit<Prompt, "model" | "effort" | "mode" | "isRisky">> {
   const last = messages[messages.length - 1];
   if (last?.role !== "user") throw new Error("There is no message to answer.");
 

@@ -395,6 +395,8 @@ export const useChatsStore = defineStore("chats", () => {
         model,
         effort,
         mode,
+        isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
+        others: agents.kept.map(({ id }) => id).filter((id) => id !== agentId),
         signal: abort.signal,
       })) {
         if (abort.signal.aborted) break;

@@ -3,11 +3,14 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    process::Command as Program,
+    time::Duration,
 };
 
 use serde_json::{Value, json};
 
 use super::{
+    bridge::{self, Bridge},
     credit::Credit,
     driver::{Driver, Login},
     history, iso_time,
@@ -17,6 +20,7 @@ use super::{
         Approval, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
+    team,
 };
 
 const LOGIN_COMMAND: &str = "claude auth login";
@@ -33,6 +37,9 @@ const ARGS: [&str; 9] = [
     // These need a dialog of their own. Without them Claude asks in its reply.
     "--disallowedTools=AskUserQuestion,EnterPlanMode,ExitPlanMode",
 ];
+
+/// Longer than the app takes to answer.
+const PATIENCE: Duration = Duration::from_secs(team::LONG_TOOL_TIME.as_secs() + 60);
 
 pub fn driver() -> Driver {
     Driver {
@@ -61,6 +68,7 @@ pub fn driver() -> Driver {
         install_url: Some("https://code.claude.com/docs/en/setup".to_owned()),
         install_command: Some("curl -fsSL https://claude.ai/install.sh | bash"),
         credit: Credit::ClaudeSettings,
+        tool_time: team::LONG_TOOL_TIME,
         protocol: |_, root| Box::new(Claude::new(root)),
         listing: |driver, root| {
             let modes = Mode::list(&MODES, "bypassPermissions");
@@ -364,6 +372,7 @@ impl Claude {
                 id: id.clone(),
                 agent: if kind.is_empty() { "Claude" } else { kind }.to_owned(),
                 task: text(input, "/description").to_owned(),
+                provider: None,
             });
             self.tools.insert(id, Tool::Subagent);
             return;
@@ -450,6 +459,7 @@ impl Claude {
         let (kind, target) = describe(&self.root, name, input);
         out.emit(Event::Approval(Approval {
             id: id.to_owned(),
+            agent: None,
             kind,
             target,
             preview: preview(name, input).or_else(|| explanation(name, request)),
@@ -489,6 +499,20 @@ impl Claude {
 }
 
 impl Protocol for Claude {
+    fn connect(&mut self, bridge: &Bridge, program: &mut Program) {
+        let environment = bridge.add_to_environment(program);
+        let server = json!({
+            "type": "stdio",
+            "command": bridge.program,
+            "args": [bridge::ARGUMENT],
+            "env": environment,
+            "timeout": u64::try_from(PATIENCE.as_millis()).unwrap_or(u64::MAX),
+        });
+        // Next to the servers of the user, not in place of them.
+        program.arg("--mcp-config").arg(json!({ "mcpServers": { bridge::SERVER: server } }).to_string());
+        program.arg(format!("--allowedTools=mcp__{}", bridge::SERVER));
+    }
+
     fn start(&mut self, out: &mut Output) {
         out.send(initialize());
     }

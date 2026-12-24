@@ -38,7 +38,7 @@ const task = computed<UserMessage>(() => ({
       <IconButton small :icon="ArrowLeft" :label="`Back to ${chatTitle}`" @click="emit('close')" />
       <span class="chat">{{ chatTitle }}</span>
       <span class="separator" aria-hidden="true">/</span>
-      <AgentLogo :agent="provider" :size="14" />
+      <AgentLogo :agent="subagent.provider ?? provider" :size="14" />
       <h1 class="title" :title="subagent.task">{{ subagent.task }}</h1>
       <span class="state" :class="subagent.status">{{ STATUS[subagent.status] }}</span>
     </header>
@@ -48,11 +48,7 @@ const task = computed<UserMessage>(() => ({
         <article class="agent" :aria-label="subagent.agent" :aria-busy="isRunning">
           <template v-for="(block, i) in blocks" :key="i">
             <MarkdownText v-if="block.type === 'text'" :source="block.text" />
-            <SubagentsBlock
-              v-else-if="block.type === 'subagents'"
-              :agents="block.agents"
-              :provider="provider"
-            />
+            <SubagentsBlock v-else-if="block.type === 'subagents'" :agents="block.agents" :provider="provider" />
             <WorkBlock v-else :steps="block.steps" :is-running="isRunning && i === blocks.length - 1" />
           </template>
           <p v-if="blocks.length === 0" class="empty">

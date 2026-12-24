@@ -60,7 +60,7 @@ function reply() {
     <ApprovalCard
       v-for="approval in message.approvals"
       :key="approval.id"
-      :agent="message.agent"
+      :agent="approval.agent ?? message.agent"
       :approval="approval"
       @answer="emit('answer', approval, $event)"
     />
@@ -73,8 +73,8 @@ function reply() {
 
     <div v-if="text" class="actions" :class="{ last: isLast }">
       <CopyButton :text="text" label="Copy reply" />
-      <!-- A press would clear the selection. -->
       <IconButton small :icon="Hierarchy" label="Branch from here" @click="emit('branch')" />
+      <!-- A press would clear the selection. -->
       <IconButton small :icon="Reply" label="Reply" @mousedown.prevent @click="reply" />
     </div>
   </article>

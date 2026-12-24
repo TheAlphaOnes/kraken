@@ -2006,6 +2006,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "base64 0.23.1",
+ "getrandom 0.4.4",
  "ignore",
  "image",
  "libghostty-vt",

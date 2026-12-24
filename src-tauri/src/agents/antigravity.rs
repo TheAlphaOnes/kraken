@@ -21,6 +21,7 @@ pub fn driver() -> Driver {
         install_url: Some("https://antigravity.google/docs/getting-started".to_owned()),
         install_command: Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
         credit: Credit::Note,
+        tool_time: acp::TOOL_TIME,
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(Antigravity))),
         listing: acp::listing,
         offer: acp::offer,
