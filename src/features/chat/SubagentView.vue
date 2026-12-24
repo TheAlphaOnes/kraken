@@ -4,7 +4,7 @@ import { ArrowLeft } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { toBlocks, type Subagent, type UserMessage } from "./conversation";
-import MarkdownText from "./markdown/MarkdownText.vue";
+import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import UserMessageView from "./UserMessage.vue";

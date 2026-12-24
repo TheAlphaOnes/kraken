@@ -42,6 +42,8 @@ ignore = "0.4"
 trash = "5"
 # Finds the few lines with token counts in histories of more than a gigabyte.
 memchr = "2"
+# Text search in the files of a project. The crate `ignore` has it already.
+regex = "1"
 
 # Hides the window buttons with the left sidebar. Tauri has no API for it.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -57,6 +59,14 @@ debug = false # Libraries without debug info make the builds much smaller.
 
 [profile.dev.package.memchr]
 opt-level = 3 # Without it, reading the token history takes minutes.
+
+# The same for the text search.
+[profile.dev.package.regex]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

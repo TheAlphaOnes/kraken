@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { FileText, Magnifier, MessageQuestion, Pen, TerminalSquare, type IconComponent } from "reicon-vue";
 import { TOOL_LABELS, type ToolPart } from "./conversation";
-import CodeBlock from "./markdown/CodeBlock.vue";
+import CodeBlock from "../../ui/markdown/CodeBlock.vue";
 import StepRow from "./StepRow.vue";
 
 const { tool } = defineProps<{ tool: ToolPart }>();
