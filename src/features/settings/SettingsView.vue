@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, useTemplateRef } from "vue";
+import { storeToRefs } from "pinia";
+import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
 import { Magnifier } from "reicon-vue";
 import { restart as restartApp } from "../../lib/leaving";
 import { shortcutLabel } from "../../lib/platform";
@@ -73,7 +74,8 @@ const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shor
 
 /** The button is where the user left, so the page scrolls back to it. */
 const agentSettings = useTemplateRef("agentSettings");
-const isAddingAgent = shallowRef(false);
+const { isAdding: isAddingAgent } = storeToRefs(agents);
+onBeforeUnmount(() => (isAddingAgent.value = false));
 
 async function closeAddAgent() {
   isAddingAgent.value = false;

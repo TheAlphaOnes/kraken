@@ -11,8 +11,8 @@ import TerminalPane from "./TerminalPane.vue";
 import { useTerminalsStore } from "./terminals-store";
 
 const terminals = useTerminalsStore();
-const { tabs, activeId, error, gridSize, pendingClose } = storeToRefs(terminals);
-const { load, open, activate, close, requestClose } = terminals;
+const { tabs, activeId, error, gridSize, pendingClose, requested } = storeToRefs(terminals);
+const { load, open, openRequested, activate, close, requestClose } = terminals;
 
 const pane = useTemplateRef<InstanceType<typeof TerminalPane>>("pane");
 const find = useTemplateRef<InstanceType<typeof TerminalFind>>("find");
@@ -40,7 +40,8 @@ async function start(measured: GridSize) {
   started = true;
   try {
     await load();
-    if (tabs.value.length === 0) await open();
+    if (requested.value !== null) await openRequested();
+    else if (tabs.value.length === 0) await open();
   } catch (reason) {
     problem.value = String(reason);
   }

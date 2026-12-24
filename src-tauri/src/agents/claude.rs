@@ -59,6 +59,7 @@ pub fn driver() -> Driver {
         ],
         login: Some(Login { check: &["auth", "status"], command: LOGIN_COMMAND }),
         install_url: Some("https://code.claude.com/docs/en/setup".to_owned()),
+        install_command: Some("curl -fsSL https://claude.ai/install.sh | bash"),
         credit: Credit::ClaudeSettings,
         protocol: |_, root| Box::new(Claude::new(root)),
         listing: |driver, root| {

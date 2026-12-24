@@ -24,6 +24,7 @@ pub fn driver() -> Driver {
         // It has free models, so it also works without a login.
         login: None,
         install_url: Some("https://opencode.ai/docs/".to_owned()),
+        install_command: Some("curl -fsSL https://opencode.ai/install | bash"),
         credit: Credit::Note,
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(OpenCode))),
         listing,

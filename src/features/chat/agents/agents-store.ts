@@ -38,6 +38,8 @@ export const useAgentsStore = defineStore("agents", () => {
   const preferred = computed(
     () => kept.value.find(({ id }) => id === settings.chatAgent) ?? kept.value[0] ?? BUILT_IN[0],
   );
+  /** The settings show the page to add an agent. */
+  const isAdding = shallowRef(false);
   /** Why the added agents are not there. */
   const addedError = shallowRef("");
 
@@ -260,6 +262,7 @@ export const useAgentsStore = defineStore("agents", () => {
     all,
     kept,
     preferred,
+    isAdding,
     addedError,
     keep,
     add,
