@@ -733,6 +733,13 @@ impl Acp {
                 return;
             }
             out.events.extend(self.work(session, update));
+            if text(update, "/sessionUpdate") == "usage_update"
+                && let Some(used) = update["used"].as_u64()
+            {
+                // Zero is a size that the agent does not know.
+                let size = update["size"].as_u64().filter(|size| *size > 0);
+                out.emit(Event::Context { used, size });
+            }
             let ends_reply = self.dialect.commands_outlive_prompt() && text(update, "/sessionUpdate") == "usage_update";
             if ends_reply
                 && !self.is_waiting()

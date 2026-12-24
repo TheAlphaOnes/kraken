@@ -8,6 +8,7 @@ use super::{
     acp::{Acp, Dialect, auto_mode},
     credit::Credit,
     driver::Driver,
+    history,
     protocol::{Command, Listing, Mode, Model, Offer, Skill, list, text},
 };
 
@@ -27,6 +28,8 @@ pub fn driver() -> Driver {
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(OpenCode))),
         listing,
         offer,
+        limits: None,
+        history: Some(history::opencode),
     }
 }
 

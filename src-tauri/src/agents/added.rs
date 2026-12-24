@@ -89,6 +89,8 @@ impl Added {
             protocol: acp::protocol,
             listing: acp::listing,
             offer: acp::offer,
+            limits: None,
+            history: None,
         }
     }
 }

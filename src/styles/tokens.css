@@ -122,6 +122,10 @@
   --duration-fast: 140ms;
 
   --logo-claude: #d97757;
+  /* Tell the agents apart in charts, also for people who see less color. */
+  --chart-claude: #d97757;
+  --chart-codex: #5b8def;
+  --chart-opencode: #3fa37a;
 
   --header-height: 40px;
   /* Left edge to the end of the macOS window buttons, plus a gap. */

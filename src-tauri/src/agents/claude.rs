@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 use super::{
     credit::Credit,
     driver::{Driver, Login},
+    history, iso_time,
     preview::{changes, short_path},
     process,
     protocol::{
-        Approval, Choice, Command, Event, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
 };
@@ -65,6 +66,8 @@ pub fn driver() -> Driver {
             Ok(Listing::Ready { models: models(driver, root)?, modes })
         },
         offer,
+        limits: Some(limits),
+        history: Some(history::claude),
     }
 }
 
@@ -83,6 +86,7 @@ const OWN_CONTROLS: [&str; 5] = ["clear", "model", "effort", "color", "focus"];
 const DEFAULT_MODEL: &str = "default";
 const INITIALIZE: &str = "initialize";
 const INTERRUPT: &str = "interrupt";
+const LIMITS: &str = "limits";
 
 fn control(id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
@@ -143,6 +147,67 @@ fn offered(commands: &[Value]) -> Offer {
     offer
 }
 
+/// Claude answers this without a prompt, so it costs nothing.
+fn limits(driver: &Driver, root: &Path) -> Result<Limits, String> {
+    let question = control(LIMITS, json!({ "subtype": "get_usage", "skipBehaviors": true }));
+    let answer = process::ask(&mut driver.command(root)?, vec![initialize(), question], |message| {
+        let response = &message["response"];
+        (text(response, "/request_id") == LIMITS).then(|| response.clone())
+    })?;
+    if text(&answer, "/subtype") != "success" {
+        return Err(text(&answer, "/error").to_owned());
+    }
+    Ok(read_limits(&answer["response"]))
+}
+
+fn read_limits(usage: &Value) -> Limits {
+    let plan = text(usage, "/subscription_type");
+    let windows = list(usage, "/rate_limits/limits")
+        .iter()
+        .filter_map(|limit| {
+            let used = limit["percent"].as_f64()?;
+            let model = text(limit, "/scope/model/display_name");
+            let (id, name) = match text(limit, "/kind") {
+                "session" => ("five_hour".to_owned(), "5 hours".to_owned()),
+                "weekly_all" => ("seven_day".to_owned(), "7 days".to_owned()),
+                // A weekly limit of one model.
+                _ if !model.is_empty() => (format!("seven_day_{}", model.to_lowercase()), format!("7 days, {model}")),
+                _ => return None,
+            };
+            let resets_at = iso_time::millis(text(limit, "/resets_at"));
+            Some(LimitWindow { id, name, used, resets_at, is_reached: used >= 100.0 })
+        })
+        .collect();
+    Limits { plan: (!plan.is_empty()).then(|| plan.to_owned()), windows }
+}
+
+/// Claude tells about a limit when it changes, one at a time.
+fn changed_limit(info: &Value) -> Option<LimitWindow> {
+    let id = text(info, "/rateLimitType");
+    let name = match id {
+        "five_hour" => "5 hours",
+        "seven_day" => "7 days",
+        "seven_day_opus" => "7 days, Opus",
+        "seven_day_sonnet" => "7 days, Sonnet",
+        _ => return None,
+    };
+    let is_rejected = text(info, "/status") == "rejected";
+    // Far from the limit, it does not say how much is used.
+    let used = if is_rejected { 100.0 } else { info["utilization"].as_f64()? * 100.0 };
+    let resets_at = info["resetsAt"].as_i64().map(|seconds| seconds * 1000);
+    let is_reached = is_rejected && info["isUsingOverage"] != true;
+    Some(LimitWindow { id: id.to_owned(), name: name.to_owned(), used, resets_at, is_reached })
+}
+
+/// One answer of the model has read everything before it and wrote its own text.
+fn context_of(usage: &Value) -> Option<u64> {
+    // Several calls can be behind one message. The last one has read the most.
+    let usage = list(usage, "/iterations").iter().rfind(|call| text(call, "/type") == "message").unwrap_or(usage);
+    let count = |name: &str| usage[name].as_u64().unwrap_or(0);
+    let read = count("input_tokens") + count("cache_creation_input_tokens") + count("cache_read_input_tokens");
+    (read > 0).then(|| read + count("output_tokens"))
+}
+
 /// One list from what Claude tells about itself when it starts.
 fn ask(driver: &Driver, root: &Path, pointer: &str) -> Result<Vec<Value>, String> {
     process::ask(&mut driver.command(root)?, vec![initialize()], |message| {
@@ -175,6 +240,11 @@ struct Claude {
     last_change: u32,
     is_running: bool,
     is_stopping: bool,
+    /// The model that answers, and how many tokens it has in mind.
+    answering: String,
+    context: u64,
+    /// How many tokens each model can hold. Only known after a reply.
+    sizes: HashMap<String, u64>,
     /// The message that arrives piece by piece. It also arrives once more, whole.
     streamed: String,
     has_text: bool,
@@ -198,6 +268,9 @@ impl Claude {
             last_change: 0,
             is_running: false,
             is_stopping: false,
+            answering: String::new(),
+            context: 0,
+            sizes: HashMap::new(),
             streamed: String::new(),
             has_text: false,
             tools: HashMap::new(),
@@ -218,7 +291,12 @@ impl Claude {
 
     fn streamed_event(&mut self, event: &Value, out: &mut Output) {
         match (text(event, "/type"), text(event, "/delta/type")) {
-            ("message_start", _) => self.streamed = text(event, "/message/id").to_owned(),
+            ("message_start", _) => {
+                self.streamed = text(event, "/message/id").to_owned();
+                self.answering = text(event, "/message/model").to_owned();
+                self.tell_context(context_of(&event["message"]["usage"]), out);
+            }
+            ("message_delta", _) => self.tell_context(context_of(&event["usage"]), out),
             ("content_block_start", _) if text(event, "/content_block/type") == "text" => {
                 self.start_text(out);
             }
@@ -229,6 +307,26 @@ impl Claude {
                 out.emit(Event::Thinking { text: text(event, "/delta/thinking").to_owned() });
             }
             _ => {}
+        }
+    }
+
+    fn tell_context(&mut self, used: Option<u64>, out: &mut Output) {
+        let Some(used) = used else { return };
+        self.context = used;
+        out.emit(Event::Context { used, size: self.sizes.get(&self.answering).copied() });
+    }
+
+    /// The end of a reply tells how much each of its models can hold.
+    fn learn_sizes(&mut self, result: &Value, out: &mut Output) {
+        for (model, usage) in result["modelUsage"].as_object().into_iter().flatten() {
+            if let Some(size) = usage["contextWindow"].as_u64() {
+                // Its name can end in the size, such as `[1m]`.
+                let name = model.split('[').next().unwrap_or(model);
+                self.sizes.insert(name.to_owned(), size);
+            }
+        }
+        if self.context > 0 {
+            self.tell_context(Some(self.context), out);
         }
     }
 
@@ -472,7 +570,16 @@ impl Protocol for Claude {
                 }
             }
             "control_response" => self.changed(message, out),
+            "rate_limit_event" => {
+                if let Some(window) = changed_limit(&message["rate_limit_info"]) {
+                    out.emit(Event::Limits { windows: vec![window] });
+                }
+            }
+            "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
+                self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);
+            }
             "result" if self.is_running => {
+                self.learn_sizes(message, out);
                 let event = if self.is_stopping { Event::Done } else { outcome(message) };
                 self.finish(event, out);
             }
@@ -617,6 +724,47 @@ mod tests {
         let mut out = Output::default();
         claude.receive(&message, &mut out);
         out
+    }
+
+    #[test]
+    fn tells_how_full_the_context_is() {
+        let mut claude = claude();
+        let stream = |event| json!({ "type": "stream_event", "parent_tool_use_id": null, "event": event });
+        let usage = json!({ "input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 8 });
+        let start = json!({ "type": "message_start", "message": { "id": "m", "model": "opus", "usage": usage } });
+        assert_eq!(receive(&mut claude, stream(start.clone())).events, [Event::Context { used: 1010, size: None }]);
+        let result = json!({ "type": "result", "subtype": "success", "modelUsage": {
+            "opus[1m]": { "contextWindow": 1_000_000 }, "haiku": { "contextWindow": 200_000 } } });
+        let context = Event::Context { used: 1010, size: Some(1_000_000) };
+        assert_eq!(receive(&mut claude, result).events, [context.clone(), Event::Done]);
+
+        claude.prompt(Prompt::default(), &mut Output::default());
+        assert_eq!(receive(&mut claude, stream(start.clone())).events, [context]);
+        let mut inner = stream(start);
+        inner["parent_tool_use_id"] = json!("subagent");
+        assert!(receive(&mut claude, inner).events.is_empty(), "a subagent has a context of its own");
+    }
+
+    #[test]
+    fn reads_the_limits_of_the_plan() {
+        let limits = read_limits(&json!({ "subscription_type": "pro", "rate_limits": { "limits": [
+            { "kind": "session", "percent": 78, "resets_at": "1970-01-01T00:00:01+00:00", "scope": null },
+            { "kind": "weekly_all", "percent": 100, "resets_at": null, "scope": null },
+            { "kind": "weekly_scoped", "percent": 5, "scope": { "model": { "display_name": "Opus" } } },
+            { "kind": "new", "percent": 5, "scope": null },
+        ] } }));
+        let short: Vec<_> = limits.windows.iter().map(|w| (w.id.as_str(), w.used, w.resets_at, w.is_reached)).collect();
+        let expected =
+            [("five_hour", 78.0, Some(1000), false), ("seven_day", 100.0, None, true), ("seven_day_opus", 5.0, None, false)];
+        assert_eq!(short, expected);
+        assert!(read_limits(&json!({ "rate_limits": null })).windows.is_empty());
+
+        let changed = |status: &str, used: Value| {
+            changed_limit(&json!({ "status": status, "rateLimitType": "five_hour", "resetsAt": 1, "utilization": used }))
+        };
+        assert_eq!(changed("allowed_warning", json!(0.5)).map(|window| (window.used, window.is_reached)), Some((50.0, false)));
+        assert_eq!(changed("rejected", Value::Null).map(|window| (window.used, window.is_reached)), Some((100.0, true)));
+        assert_eq!(changed("allowed", Value::Null), None);
     }
 
     #[test]

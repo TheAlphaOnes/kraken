@@ -5,6 +5,7 @@ import { krakenOf } from "../project/kraken-api";
 import { useProjectStore } from "../project/project-store";
 import type { Connection } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
+import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
 import { readHeader, readMessages, replaceHeader, writeChat } from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
@@ -44,6 +45,17 @@ export interface Chat {
   /** Kept out of the list; its messages are not read until it is opened. */
   isArchived: boolean;
   isWorking: boolean;
+  /** How full the memory of the agent is. Not saved, because after a restart the agent starts anew. */
+  context?: Context;
+}
+
+export interface Context {
+  /** The id of the agent it belongs to. */
+  agent: string;
+  /** In tokens. */
+  used: number;
+  /** Null until the agent tells it. */
+  size: number | null;
 }
 
 /** While an agent writes, the chat is saved this often. */
@@ -55,6 +67,7 @@ const MOST_WAITING = 3;
 export const useChatsStore = defineStore("chats", () => {
   const agents = useAgentsStore();
   const drafts = useDraftStore();
+  const limits = useLimitsStore();
   const { openPath } = storeToRefs(useProjectStore());
 
   const all: Map<string, Chat> = reactive(new Map<string, Chat>());
@@ -326,7 +339,7 @@ export const useChatsStore = defineStore("chats", () => {
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
     const answer = connect(chat).answer;
-    const agent = agents.agentOf(chat.setup).name;
+    const { id: agentId, name: agent } = agents.agentOf(chat.setup);
     const { id: model = null, effort = null } = chat.setup.model ?? {};
     const { mode } = chat.setup;
     const history = [...chat.messages];
@@ -353,6 +366,14 @@ export const useChatsStore = defineStore("chats", () => {
         signal: abort.signal,
       })) {
         if (abort.signal.aborted) break;
+        if (event.type === "context") {
+          chat.context = { agent: agentId, used: event.used, size: event.size };
+          continue;
+        }
+        if (event.type === "limits") {
+          limits.change(agentId, event.windows);
+          continue;
+        }
         applyEvent(message, event, Date.now());
         saveSoon(chat.id);
       }

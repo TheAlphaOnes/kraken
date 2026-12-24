@@ -36,6 +36,8 @@ tauri-plugin-dialog = "2"
 notify = "8"
 ignore = "0.4"
 trash = "5"
+# Finds the few lines with token counts in histories of more than a gigabyte.
+memchr = "2"
 
 # Hides the window buttons with the left sidebar. Tauri has no API for it.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -48,6 +50,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.dev.package."*"]
 debug = false # Libraries without debug info make the builds much smaller.
+
+[profile.dev.package.memchr]
+opt-level = 3 # Without it, reading the token history takes minutes.
 
 [profile.release]
 codegen-units = 1
