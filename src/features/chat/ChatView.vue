@@ -1,22 +1,29 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { Add } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
+import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
-import { useProjectStore } from "../project/project-store";
+import type { Touched } from "../project/git-api";
+import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
+import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
+import EditingNote from "./EditingNote.vue";
+import FindInChat from "./FindInChat.vue";
 import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
+import { useShownMessages } from "./use-shown-messages";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
+import TrustQuestion from "./TrustQuestion.vue";
 import UserMessage from "./UserMessage.vue";
 import WaitingMessages from "./WaitingMessages.vue";
 import WorkspaceRow from "./WorkspaceRow.vue";
@@ -33,7 +40,7 @@ const { chat, actions, findMentions, readMention } = defineProps<{
 
 const emit = defineEmits<{ openUsage: []; openChanges: [] }>();
 
-const { project } = storeToRefs(useProjectStore());
+const { project, folder, doubts } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
 const agents = useAgentsStore();
 const limits = useLimitsStore();
@@ -47,13 +54,69 @@ const scroller = useTemplateRef<HTMLElement>("scroller");
 const content = useTemplateRef<HTMLElement>("content");
 const composer = useTemplateRef<InstanceType<typeof Composer>>("composer");
 
-const { isFollowing, onScroll, follow } = useStickToBottom(scroller, content);
+const { shown, start, startTop, showEarlier, showAll, keepPlace } = useShownMessages(() => chat, scroller);
+const { isFollowing, onScroll, follow, leave } = useStickToBottom(scroller, content, startTop);
+onBeforeUnmount(() => keepPlace(isFollowing.value));
+
+const finder = useTemplateRef<InstanceType<typeof FindInChat>>("finder");
+const isFinding = shallowRef(false);
+
+async function openFind(event: KeyboardEvent) {
+  if (event.code !== "KeyF" || !hasMainModifier(event) || event.shiftKey || event.altKey) return;
+  if (!content.value || chat.messages.length === 0) return;
+  event.preventDefault();
+  await showAll(); // Only what is in the page can be found.
+  if (isFinding.value) finder.value?.focus();
+  isFinding.value = true;
+}
+
+function closeFind() {
+  isFinding.value = false;
+  composer.value?.focus();
+}
+onMounted(() => window.addEventListener("keydown", openFind));
+onBeforeUnmount(() => window.removeEventListener("keydown", openFind));
 const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(paths));
 
 async function send(draft: Draft) {
   const pieces = draft.content.map((piece) => (typeof piece === "string" ? piece : readMention(piece)));
-  chats.send(chat.id, { ...draft, content: await Promise.all(pieces) });
+  const whole = { ...draft, content: await Promise.all(pieces) };
+  if (chat.editing && !chat.isWorking) {
+    try {
+      await chats.sendInstead(chat.id, chat.editing.id, whole, filesToUndo.value);
+    } catch (reason) {
+      editProblem.value = `The message was not sent, because its files could not be undone. ${reason}`;
+      composer.value?.restore({ ...whole, id: "", role: "user" });
+      return;
+    }
+    filesToUndo.value = [];
+  } else {
+    chat.editing = undefined;
+    chats.send(chat.id, whole);
+  }
+  editProblem.value = "";
   follow();
+}
+
+const filesToUndo = shallowRef<Touched[]>([]);
+const editProblem = shallowRef("");
+
+/** Back in the message box. What was there comes back when the user stops. */
+function edit(message: Question) {
+  const before = chat.editing ? chat.editing.before : (composer.value?.take() ?? null);
+  filesToUndo.value = [];
+  chat.editing = { id: message.id, before };
+  composer.value?.restore(message);
+}
+
+function stopEditing() {
+  const before = chat.editing?.before;
+  chat.editing = undefined;
+  filesToUndo.value = [];
+  editProblem.value = "";
+  composer.value?.take();
+  if (before) composer.value?.restore({ ...before, id: "", role: "user" });
+  else composer.value?.focus();
 }
 
 /** Back in the message box. What was there waits in its place. */
@@ -74,6 +137,11 @@ function answer(approval: Approval, choice: Choice) {
 function resume() {
   if (chat.messages.length > 0) chats.create(chat.project);
   chats.isResuming = true;
+}
+
+async function startWriting() {
+  await nextTick(); // The message box takes the place of the question.
+  composer.value?.focus();
 }
 
 function startNew() {
@@ -106,22 +174,24 @@ function startNew() {
       </h1>
       <IconButton class="new" :icon="Add" label="New chat" @click="startNew" />
     </header>
-    <div ref="scroller" class="scroller" @scroll.passive="onScroll">
+    <FindInChat v-if="isFinding" ref="finder" class="finder" :content="content" @go="leave" @close="closeFind" />
+    <div ref="scroller" class="scroller" @scroll.passive="(onScroll(), showEarlier())">
       <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
         <slot name="empty" />
       </div>
       <div ref="content" class="messages" role="log">
-        <template v-for="(message, i) in chat.messages" :key="message.id">
+        <template v-for="(message, i) in shown" :key="message.id">
           <UserMessage
             v-if="message.role === 'user'"
             :message="message"
-            can-branch
-            @branch="chats.branch(chat.id, message.id)"
+            :can-edit="!chat.isWorking"
+            @edit="edit(message)"
           />
           <AgentMessage
             v-else
             :message="message"
-            :is-last="i === chat.messages.length - 1"
+            :is-last="start + i === chat.messages.length - 1"
+            :can-retry="start + i === chat.messages.length - 1 && shown[i - 1]?.role === 'user'"
             @retry="chats.retry(chat.id)"
             @stop="chats.stop(chat.id)"
             @answer="answer"
@@ -148,11 +218,13 @@ function startNew() {
           @open-changes="emit('openChanges')"
           @add="composer?.append([$event])"
         />
+        <BackgroundTasks v-if="chat.tasks.length > 0" :chat="chat" @close="composer?.focus()" />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
+      <TrustQuestion v-if="doubts" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
-        v-if="chat.isLoaded"
+        v-else-if="chat.isLoaded"
         ref="composer"
         :chat-id="chat.id"
         :setup="chat.setup"
@@ -167,6 +239,15 @@ function startNew() {
         @set-up="chats.setUp(chat.id, $event)"
         @open-usage="emit('openUsage')"
       >
+        <p v-if="editProblem" class="notice problem" role="alert">{{ editProblem }}</p>
+        <EditingNote
+          v-if="chat.editing"
+          :key="chat.editing.id"
+          v-model="filesToUndo"
+          :chat="chat"
+          :from="chat.editing.id"
+          @cancel="stopEditing"
+        />
         <WaitingMessages
           v-if="chat.queue.length > 0"
           :messages="chat.queue"
@@ -182,6 +263,7 @@ function startNew() {
 
 <style scoped>
 .chat {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -239,8 +321,18 @@ function startNew() {
   padding: var(--space-6);
 }
 
+/* Over the messages, below the title. */
+.finder {
+  position: absolute;
+  top: calc(var(--header-height) + var(--space-1));
+  right: var(--space-3);
+  z-index: 1;
+}
+
 .messages {
   display: grid;
+  user-select: text;
+  -webkit-user-select: text;
   gap: calc(var(--space-6) + var(--space-2));
   max-width: var(--composer-width);
   margin-inline: auto;

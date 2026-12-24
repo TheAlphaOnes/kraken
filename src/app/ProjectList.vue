@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onScopeDispose, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
 import {
+  Activity,
   Archive,
   ArchiveBox,
   FolderConnection,
@@ -75,7 +76,9 @@ const menu = shallowRef<{
   items: MenuItem[];
 } | null>(null);
 const renaming = shallowRef<{ id: string; title: string } | null>(null);
-const removing = shallowRef<{ type: "project"; project: ProjectInfo } | { type: "chat"; chat: Chat } | null>(null);
+const removing = shallowRef<
+  { type: "project"; project: ProjectInfo } | { type: "chat" | "archive"; chat: Chat } | null
+>(null);
 
 // Every session of every project is in the list, so read them all.
 watch(
@@ -218,9 +221,25 @@ function finishRename(save: boolean) {
   if (save && change.title.trim()) void chats.rename(change.id, change.title.trim());
 }
 
+/** The words of the question before something goes away. */
+const QUESTIONS = {
+  chat: { title: "Delete this chat?", confirm: "Delete chat" },
+  archive: { title: "Archive this chat?", confirm: "Archive and stop" },
+  project: { title: "Remove this project from the list?", confirm: "Remove project" },
+};
+
+const tasksText = (count: number) => `${count} background task${count === 1 ? "" : "s"}`;
+
+/** What a chat left running ends with it, so that is asked first. */
+function archive(chat: Chat) {
+  if (chats.runningTasks(chat).length > 0) removing.value = { type: "archive", chat };
+  else void chats.setArchived(chat.id, true);
+}
+
 async function confirmRemoval() {
   const target = removing.value;
   removing.value = null;
+  if (target?.type === "archive") void chats.setArchived(target.chat.id, true);
   if (target?.type === "chat") {
     const worktree = chats.ownWorktree(target.chat);
     if (worktree) await terminals.closeAll(worktree);
@@ -270,10 +289,10 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
   openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : [...use, remove]);
 }
 
-function archiveAction({ id, isArchived }: Chat): MenuItem {
-  return isArchived
-    ? { label: "Unarchive", icon: ArchiveBox, run: () => void chats.setArchived(id, false) }
-    : { label: "Archive", icon: Archive, run: () => void chats.setArchived(id, true) };
+function archiveAction(chat: Chat): MenuItem {
+  return chat.isArchived
+    ? { label: "Unarchive", icon: ArchiveBox, run: () => void chats.setArchived(chat.id, false) }
+    : { label: "Archive", icon: Archive, run: () => archive(chat) };
 }
 
 function chatMenu(event: MouseEvent, chat: Chat) {
@@ -382,7 +401,16 @@ function rhythmOf({ messages }: Chat): Rhythm {
                   <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working">
                     <BrailleLoader :rhythm="rhythmOf(chat)" />
                   </span>
-                  <span v-else class="age">{{ shortAge(chat.updatedAt, now) }}</span>
+                  <template v-else>
+                    <!-- Still, because the agent itself does not work. -->
+                    <Activity
+                      v-if="chats.runningTasks(chat).length > 0"
+                      class="left-running"
+                      :size="12"
+                      :aria-label="`${tasksText(chats.runningTasks(chat).length)} running`"
+                    />
+                    <span class="age">{{ shortAge(chat.updatedAt, now) }}</span>
+                  </template>
                 </span>
               </span>
               <span class="line second">
@@ -452,8 +480,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
     <ContextMenu v-if="menu" v-bind="menu" @close="menu = null" />
     <ConfirmDialog
       v-if="removing"
-      :title="removing.type === 'chat' ? 'Delete this chat?' : 'Remove this project from the list?'"
-      :confirm-label="removing.type === 'chat' ? 'Delete chat' : 'Remove project'"
+      :title="QUESTIONS[removing.type].title"
+      :confirm-label="QUESTIONS[removing.type].confirm"
       :is-danger="removing.type === 'chat'"
       @confirm="confirmRemoval"
       @cancel="removing = null"
@@ -464,10 +492,18 @@ function rhythmOf({ messages }: Chat): Rhythm {
           Its worktree is removed too, unless it has changes that are not committed. Then you find it under “Worktrees”
           in the menu of the project. The branch stays.
         </template>
+        <template v-if="chats.runningTasks(removing.chat).length > 0">
+          It stops {{ tasksText(chats.runningTasks(removing.chat).length) }}.
+        </template>
       </template>
-      <template v-else>
+      <template v-else-if="removing.type === 'project'">
         The folder of <strong>{{ removing.project.name }}</strong> stays as it is. Its terminals close and its agents
         stop. The chats and drawings are there again when you open the folder again.
+      </template>
+      <template v-else>
+        <strong>{{ removing.chat.title }}</strong> still has
+        {{ tasksText(chats.runningTasks(removing.chat).length) }} running. Archiving stops what runs. The chat stays as
+        it is.
       </template>
     </ConfirmDialog>
   </section>
@@ -613,6 +649,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
   color: var(--text-tertiary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.left-running {
+  flex: none;
+  margin-right: 6px;
+  color: var(--text-tertiary);
 }
 
 /* A session: its agent and name, then the project below the name. The names are

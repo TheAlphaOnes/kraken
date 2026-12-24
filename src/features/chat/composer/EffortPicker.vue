@@ -68,6 +68,7 @@ function handleKey(event: KeyboardEvent) {
   else return;
   event.preventDefault();
 }
+defineExpose({ show });
 </script>
 
 <template>

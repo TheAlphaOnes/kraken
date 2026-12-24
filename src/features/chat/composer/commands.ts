@@ -1,10 +1,12 @@
-import { Eraser, History, type IconComponent } from "reicon-vue";
+import { Cpu, Eraser, Flash, History, ShieldCheck, type IconComponent } from "reicon-vue";
 
 /** Runs at once, instead of becoming part of the message. */
 export interface ChatAction {
   name: string;
   description: string;
   icon: IconComponent;
+  /** Leaves the chat for another view. These come last. */
+  leaves?: boolean;
   run: () => void;
 }
 
@@ -19,3 +21,10 @@ export const RESUME_COMMAND = {
   description: "Go on with an earlier session of an agent",
   icon: History,
 } satisfies Omit<ChatAction, "run">;
+
+/** Every agent has these in its terminal. Here they open the pickers of the message box. */
+export const PICKER_COMMANDS = {
+  model: { name: "model", description: "Choose the agent and its model", icon: Cpu },
+  effort: { name: "effort", description: "Choose how much the model thinks", icon: Flash },
+  permissions: { name: "permissions", description: "Choose what the agent may do without asking", icon: ShieldCheck },
+} satisfies Record<string, Omit<ChatAction, "run">>;

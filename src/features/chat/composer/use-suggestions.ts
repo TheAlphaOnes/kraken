@@ -66,14 +66,18 @@ export function useSuggestions({ actions, findMentions, findSkills, findCommands
       editor.chain().focus().deleteRange(range).run();
       action();
     };
-    return [
-      ...[{ ...CLEAR_COMMAND, run: clear }, ...actions()].map((action) => ({
+    const appItems = [{ ...CLEAR_COMMAND, run: clear }, ...actions()].map(
+      ({ leaves = false, ...action }: ChatAction) => ({
         ...action,
+        leaves,
         id: `app-${action.name}`,
         label: action.name,
-        group: "In the app",
+        group: leaves ? "Open" : "In the app",
         choose: run(action.run),
-      })),
+      }),
+    );
+    return [
+      ...appItems.filter(({ leaves }) => !leaves),
       ...commands.map(({ id, description }) => ({
         id: `agent-${id}`,
         label: id,
@@ -88,6 +92,9 @@ export function useSuggestions({ actions, findMentions, findSkills, findCommands
             mentionSuggestionChar: "/",
           }),
       })),
+      // Some agents list their skills as commands too, and the others do not tell them there.
+      ...(await skillItems()).filter(({ label }) => !commands.some(({ id }) => id === label)),
+      ...appItems.filter(({ leaves }) => leaves),
     ];
   }
 

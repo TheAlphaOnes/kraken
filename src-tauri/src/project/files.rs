@@ -194,7 +194,7 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// A path that is there and, after links are followed, inside the project.
-fn existing(root: &Path, path: &str) -> Result<PathBuf, String> {
+pub(super) fn existing(root: &Path, path: &str) -> Result<PathBuf, String> {
     let joined = join(root, path)?;
     let real = joined.canonicalize().map_err(|error| describe("open", path, &error))?;
     inside(root, path, &real)?;
@@ -225,7 +225,7 @@ pub(super) fn join(root: &Path, path: &str) -> Result<PathBuf, String> {
     if plain { Ok(root.join(path)) } else { Err(outside(path)) }
 }
 
-pub(super) fn inside(root: &Path, path: &str, real: &Path) -> Result<(), String> {
+pub fn inside(root: &Path, path: &str, real: &Path) -> Result<(), String> {
     if real.starts_with(root) { Ok(()) } else { Err(outside(path)) }
 }
 
@@ -238,7 +238,7 @@ pub(super) fn version(details: &fs::Metadata) -> String {
     format!("{}-{}", changed.map_or(0, |time| time.as_nanos()), details.len())
 }
 
-pub(super) fn describe(action: &str, path: &str, error: &io::Error) -> String {
+pub fn describe(action: &str, path: &str, error: &io::Error) -> String {
     let reason = match error.kind() {
         io::ErrorKind::NotFound => "it does not exist".to_owned(),
         io::ErrorKind::AlreadyExists => "this name is already taken".to_owned(),

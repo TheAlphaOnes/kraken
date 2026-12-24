@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef } from "vue";
 import { ChevronRight, Lamp } from "reicon-vue";
 import { useClock } from "../../lib/clock";
 import { formatDuration, secondsOf, type Step } from "./conversation";
@@ -11,6 +11,8 @@ const { steps, isRunning } = defineProps<{
   isRunning: boolean;
 }>();
 
+/** The steps are made when they are first opened. */
+const wasOpened = shallowRef(false);
 const now = useClock(() => isRunning);
 const duration = computed(() => formatDuration(secondsOf(steps, now.value)));
 const hasFailure = computed(() => steps.some((step) => step.type === "tool" && step.status === "failed"));
@@ -18,12 +20,12 @@ const hasFailure = computed(() => steps.some((step) => step.type === "tool" && s
 
 <template>
   <details class="work">
-    <summary class="summary">
+    <summary class="summary" @click="wasOpened = true">
       {{ isRunning ? "Working" : "Worked" }} for {{ duration }}
       <span v-if="hasFailure && !isRunning" class="failure">A step failed</span>
       <ChevronRight class="chevron" :size="14" aria-hidden="true" />
     </summary>
-    <div class="steps">
+    <div v-if="wasOpened" class="steps">
       <template v-for="(step, i) in steps" :key="i">
         <ToolStep v-if="step.type === 'tool'" :tool="step" />
         <StepRow v-else :icon="Lamp" :is-running="!step.endedAt">

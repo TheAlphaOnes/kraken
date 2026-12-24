@@ -8,9 +8,10 @@ import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-sto
 import { viewLabel, type ViewId } from "../views";
 import ViewSwitcher from "./ViewSwitcher.vue";
 
-const { leftOpen, rightOpen, shortcuts } = defineProps<{
+const { leftOpen, rightOpen, hasRight, shortcuts } = defineProps<{
   leftOpen: boolean;
   rightOpen: boolean;
+  hasRight: boolean;
   shortcuts: { left: string; right: string };
 }>();
 
@@ -56,8 +57,9 @@ const place = computed(() => {
       <span v-if="place.isUnsaved" class="unsaved">Not saved</span>
     </div>
     <ViewSwitcher v-model="activeView" />
-    <span class="divider" aria-hidden="true" />
+    <span v-if="hasRight" class="divider" aria-hidden="true" />
     <IconButton
+      v-if="hasRight"
       :icon="SidebarRight"
       :label="rightOpen ? 'Hide right sidebar' : 'Show right sidebar'"
       :shortcut="shortcuts.right"

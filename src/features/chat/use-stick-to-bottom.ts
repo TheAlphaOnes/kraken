@@ -5,12 +5,13 @@ const NEAR_BOTTOM = 32;
 const INPUT_TIME = 600;
 const INPUTS = ["wheel", "pointerdown", "pointermove", "keydown"] as const;
 
-/** Follows new content, until the user scrolls up to read. */
+/** Follows new content, until the user scrolls up to read. With a `start` it waits there. */
 export function useStickToBottom(
   scroller: Readonly<Ref<HTMLElement | null>>,
   content: Readonly<Ref<HTMLElement | null>>,
+  start?: number,
 ) {
-  const isFollowing = shallowRef(true);
+  const isFollowing = shallowRef(start === undefined);
   let lastTop = 0;
   let lastInput = -Infinity;
 
@@ -32,6 +33,12 @@ export function useStickToBottom(
     scroller.value?.scrollTo({ top: scroller.value.scrollHeight });
   }
 
+  /** Goes to a place that the user asked for, and stays. */
+  function leave(go: () => void) {
+    isFollowing.value = false;
+    go();
+  }
+
   const observer = new ResizeObserver(() => {
     if (isFollowing.value) follow();
   });
@@ -40,6 +47,7 @@ export function useStickToBottom(
     lastInput = performance.now();
   };
   onMounted(() => {
+    if (start !== undefined && scroller.value) lastTop = scroller.value.scrollTop = start;
     // The listeners leave with the element.
     for (const type of INPUTS) scroller.value?.addEventListener(type, noteInput, { passive: true });
     if (content.value) observer.observe(content.value);
@@ -47,5 +55,5 @@ export function useStickToBottom(
   });
   onScopeDispose(() => observer.disconnect());
 
-  return { isFollowing: readonly(isFollowing), onScroll, follow };
+  return { isFollowing: readonly(isFollowing), onScroll, follow, leave };
 }

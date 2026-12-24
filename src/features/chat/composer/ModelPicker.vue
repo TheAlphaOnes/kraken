@@ -55,6 +55,7 @@ function choose(owner: Agent, model: Model) {
   emit("change", agents.withModel(setup, owner, model));
   leave();
 }
+defineExpose({ show });
 </script>
 
 <template>

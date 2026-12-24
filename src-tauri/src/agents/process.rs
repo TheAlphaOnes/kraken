@@ -15,7 +15,7 @@ use std::{
 use serde_json::Value;
 
 /// How long a closed agent may take to save its work.
-const GRACE: Duration = Duration::from_secs(2);
+pub const GRACE: Duration = Duration::from_secs(2);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 const LONGEST_REASON: usize = 600;
 
@@ -29,6 +29,7 @@ pub struct Process {
     /// `None` after closing. The program sees the end of its input.
     input: Mutex<Option<Sender<Value>>>,
     child: SharedChild,
+    id: u32,
 }
 
 /// `None` once it has ended, so that its id is never used for another program.
@@ -49,9 +50,15 @@ impl Process {
         else {
             return Err("The program has no input or output.".to_owned());
         };
+        let id = child.id();
         let child = Arc::new(Mutex::new(Some(child)));
         let received = start_reader(output, errors, child.clone());
-        Ok((Self { input: Mutex::new(Some(start_writer(input))), child }, received))
+        Ok((Self { input: Mutex::new(Some(start_writer(input))), child, id }, received))
+    }
+
+    /// Also that of its group. It is used again after the program has ended.
+    pub fn id(&self) -> u32 {
+        self.id
     }
 
     pub fn send(&self, message: Value) {
@@ -166,16 +173,31 @@ pub fn ask<T>(
     messages: Vec<Value>,
     pick: impl Fn(&Value) -> Option<T>,
 ) -> Result<T, String> {
+    ask_for_latest(command, messages, Duration::ZERO, pick)
+}
+
+/// Waits a little longer for a program that answers at once and then knows more.
+pub fn ask_for_latest<T>(
+    command: &mut Command,
+    messages: Vec<Value>,
+    patience: Duration,
+    pick: impl Fn(&Value) -> Option<T>,
+) -> Result<T, String> {
     let (process, received) = Process::spawn(command)?;
     messages.into_iter().for_each(|message| process.send(message));
-    let deadline = Instant::now() + ANSWER_TIME;
+    let mut deadline = Instant::now() + ANSWER_TIME;
+    let mut latest = None;
     loop {
         match received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Received::Message(message)) => {
-                if let Some(answer) = pick(&message) {
+                let Some(answer) = pick(&message) else { continue };
+                if patience.is_zero() || latest.is_some() {
                     return Ok(answer);
                 }
+                latest = Some(answer);
+                deadline = Instant::now() + patience;
             }
+            _ if latest.is_some() => return latest.ok_or_else(String::new),
             Ok(Received::Exit(reason)) if !reason.is_empty() => return Err(reason),
             Ok(Received::Exit(_)) | Err(RecvTimeoutError::Disconnected) => {
                 return Err("It ended without an answer.".to_owned());

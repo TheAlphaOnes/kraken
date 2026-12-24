@@ -11,7 +11,7 @@ mod claude;
 mod codex;
 mod credit;
 mod cursor;
-mod driver;
+pub mod driver;
 pub mod environment;
 mod grok;
 mod history;
@@ -19,14 +19,15 @@ mod iso_time;
 mod opencode;
 mod past;
 mod preview;
-mod process;
-mod protocol;
+pub mod process;
+pub mod protocol;
 pub mod registry;
 mod sarvam;
-mod rpc;
-mod session;
-mod team;
-mod tool_server;
+pub mod rpc;
+pub mod session;
+mod tasks;
+pub mod team;
+pub mod tool_server;
 pub mod writer;
 
 use std::{
@@ -39,17 +40,21 @@ use std::{
     time::Duration,
 };
 
-pub use bridge::run_if_asked as ran_as_bridge;
-use driver::Driver;
+pub use bridge::{SERVER as OWN_NAME, run_if_asked as ran_as_bridge};
+pub use driver::Driver;
 use history::{Day, Spent};
 use past::{PastSession, Said};
 use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
 use team::Team;
+pub use team::is_own_tool;
 use tool_server::ToolServer;
 use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
 
-use crate::project::Projects;
+use crate::{
+    project::{Projects, trust::nowhere},
+    servers::{self, Servers},
+};
 
 /// The app waits this long for each agent when it quits.
 const QUIT_TIME: Duration = Duration::from_millis(300);
@@ -64,6 +69,14 @@ pub struct Agents {
 struct Running {
     session: Arc<Session>,
     team: Arc<Team>,
+}
+
+impl Running {
+    /// The session of the chat, or that of a subagent of another agent.
+    fn session_of(&self, child: Option<&str>) -> Result<Arc<Session>, String> {
+        let Some(child) = child else { return Ok(self.session.clone()) };
+        self.team.session_of(child).ok_or_else(|| "This subagent has ended.".to_owned())
+    }
 }
 
 impl Drop for Running {
@@ -114,6 +127,21 @@ async fn with_agent<T: Send + 'static>(
     spawn_blocking(move || work(&driver, root)).await.map_err(|error| error.to_string())?
 }
 
+/// A question that is not about the project. In a folder that the user does not trust,
+/// it is asked elsewhere, because the agent would also start what the folder names.
+async fn ask_agent<T: Send + 'static>(
+    app: &AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+    work: impl FnOnce(&Driver, PathBuf) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    projects.root(&project)?;
+    let root = projects.trusted_root(&project).or_else(|_| nowhere(app))?;
+    let driver = added::find(app, &agent)?;
+    spawn_blocking(move || work(&driver, root)).await.map_err(|error| error.to_string())?
+}
+
 /// Whether an agent can work, with its models and its modes.
 #[tauri::command]
 pub async fn agent_listing(
@@ -122,7 +150,7 @@ pub async fn agent_listing(
     project: String,
     agent: String,
 ) -> Result<Listing, String> {
-    with_agent(&app, projects, project, agent, |driver, root| driver.list(&root)).await
+    ask_agent(&app, projects, project, agent, |driver, root| driver.list(&root)).await
 }
 
 /// Ends when the user has signed in, with a method that the listing named.
@@ -134,7 +162,7 @@ pub async fn agent_sign_in(
     agent: String,
     method: String,
 ) -> Result<(), String> {
-    with_agent(&app, projects, project, agent, move |driver, root| acp::sign_in(driver, &root, &method)).await
+    ask_agent(&app, projects, project, agent, move |driver, root| acp::sign_in(driver, &root, &method)).await
 }
 
 /// The skills and the commands.
@@ -145,7 +173,7 @@ pub async fn agent_offer(
     project: String,
     agent: String,
 ) -> Result<Offer, String> {
-    with_agent(&app, projects, project, agent, |driver, root| {
+    ask_agent(&app, projects, project, agent, |driver, root| {
         (driver.offer)(driver, &root)
             .map_err(|error| format!("Could not list the skills and commands of {}. {error}", driver.name))
     })
@@ -160,7 +188,7 @@ pub async fn agent_limits(
     project: String,
     agent: String,
 ) -> Result<Option<Limits>, String> {
-    with_agent(&app, projects, project, agent, |driver, root| {
+    ask_agent(&app, projects, project, agent, |driver, root| {
         // One that is not installed has no limits to show, and that is no problem.
         let Some(limits) = driver.limits.filter(|_| driver.is_installed()) else { return Ok(None) };
         limits(driver, &root).map(Some).map_err(|error| format!("Could not read the limits of {}. {error}", driver.name))
@@ -194,6 +222,7 @@ pub async fn agent_past_sessions(
     project: String,
     agent: String,
 ) -> Result<Vec<PastSession>, String> {
+    projects.trusted_root(&project)?;
     with_agent(&app, projects, project, agent, |driver, root| {
         // One that is not installed has none to go on with.
         if driver.is_installed() { (driver.past)(driver, &root) } else { Ok(Vec::new()) }
@@ -210,6 +239,7 @@ pub async fn agent_recall(
     agent: String,
     session: String,
 ) -> Result<Vec<Said>, String> {
+    projects.trusted_root(&project)?;
     with_agent(&app, projects, project, agent, move |driver, root| (driver.recall)(driver, &root, &session)).await
 }
 
@@ -220,6 +250,7 @@ pub async fn agent_open(
     app: AppHandle,
     agents: State<'_, Agents>,
     projects: State<'_, Projects>,
+    servers: State<'_, Servers>,
     project: String,
     agent: String,
     credits: bool,
@@ -227,9 +258,11 @@ pub async fn agent_open(
     others: Vec<String>,
     events: Channel<Event>,
 ) -> Result<u32, String> {
+    projects.trusted_root(&project)?;
     // One that was removed meanwhile is left out.
     let others: Vec<_> = accounts::others_of(&agent, &others).filter_map(|other| added::find(&app, other).ok()).collect();
     let tools = agents.tools.clone();
+    let offered = servers.offered(&app, projects.owner(&projects.root(&project)?)?)?;
     let running = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {
             if let Err(error) = events.send(event) {
@@ -239,10 +272,18 @@ pub async fn agent_open(
         let others: Vec<_> = others.into_iter().filter(Driver::is_installed).collect();
         let has_others = !others.is_empty();
         let team = Team::new(root.clone(), credits, others, driver.tool_time, Box::new(report));
-        let bridge = if has_others { Some(tools.bridge(&team)?) } else { None };
+        let (server, folder) = (tools.clone(), root.clone());
+        team.connect(Box::new(move |team, driver| {
+            let bridges = offered.relays(driver, &folder).into_iter().map(|(name, relay)| server.bridge_to(team, name, relay));
+            bridges.filter_map(|bridge| bridge.inspect_err(|error| eprintln!("could not offer a tool server: {error}")).ok()).collect()
+        }));
+        let mut bridges = team.bridges(driver);
+        if has_others && !servers::is_managed(driver) {
+            bridges.push(tools.bridge(&team)?);
+        }
         let listener = team.clone();
         let session =
-            Session::open(driver, &root, credits, earlier.as_deref(), bridge.as_ref(), Box::new(move |event| listener.pass_on(event)))?;
+            Session::open(driver, &root, credits, earlier.as_deref(), &bridges, Box::new(move |event| listener.pass_on(event)))?;
         Ok(Arc::new(Running { session, team }))
     })
     .await?;
@@ -279,6 +320,19 @@ pub fn agent_stop(agents: State<'_, Agents>, id: u32) -> Result<(), String> {
     let running = agents.get(id)?;
     running.team.stop();
     running.session.stop()
+}
+
+/// Stops one background task. The page only knows its id.
+#[tauri::command]
+pub fn agent_stop_task(agents: State<'_, Agents>, id: u32, of: Option<String>, task: String) -> Result<(), String> {
+    agents.get(id)?.session_of(of.as_deref())?.stop_task(&task)
+}
+
+/// The last lines that a background task printed.
+#[tauri::command]
+pub async fn agent_task_output(agents: State<'_, Agents>, id: u32, of: Option<String>, task: String) -> Result<String, String> {
+    let session = agents.get(id)?.session_of(of.as_deref())?;
+    spawn_blocking(move || session.task_output(&task)).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

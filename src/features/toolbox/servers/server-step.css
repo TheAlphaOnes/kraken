@@ -1,0 +1,93 @@
+/* What stands in the place of the list: a server, a form, the import. */
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 48px;
+  padding-right: var(--space-3);
+}
+
+.heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-heading);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3) var(--space-6);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.label {
+  display: block;
+  margin: var(--space-6) 0 var(--space-2);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.label:first-child {
+  margin-top: 0;
+}
+
+.about {
+  margin: var(--space-2) 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.about.problem {
+  color: var(--text-danger);
+}
+
+.input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-medium);
+  outline: none;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font: inherit;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.input:focus {
+  background: var(--bg-selected);
+}
+
+.input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.code {
+  font: 12px var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.actions .about {
+  flex: 1;
+  margin: 0;
+}

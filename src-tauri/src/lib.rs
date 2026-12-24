@@ -5,8 +5,11 @@ mod key_repeat;
 mod leaving;
 mod notify;
 mod project;
+mod servers;
+mod skills;
 mod terminal;
 mod themes;
+mod web;
 mod window_controls;
 
 use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
@@ -28,6 +31,7 @@ pub fn run() {
         .manage(themes::ThemeWatcher::default())
         .manage(terminal::Terminals::default())
         .manage(agents::Agents::default())
+        .manage(servers::Servers::default())
         .manage(dropped_files::DroppedFiles::default())
         .manage(leaving::Leaving::default())
         .on_window_event(leaving::on_window_event)
@@ -36,6 +40,10 @@ pub fn run() {
             if page.event() == PageLoadEvent::Started {
                 webview.state::<agents::Agents>().close_all();
             }
+        })
+        .register_asynchronous_uri_scheme_protocol(project::media::SCHEME, |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(project::media::respond(&app, &request)));
         })
         .invoke_handler(tauri::generate_handler![
             leaving::restart_app,
@@ -52,6 +60,7 @@ pub fn run() {
             project::project_files,
             project::project_read,
             project::project_picture,
+            project::media::project_media,
             project::project_search,
             project::project_write,
             project::project_create,
@@ -59,6 +68,8 @@ pub fn run() {
             project::project_duplicate,
             project::project_trash,
             project::project_enter,
+            project::trust::project_doubts,
+            project::trust::project_trust,
             project::git_head,
             project::git_branches,
             project::git_switch,
@@ -109,6 +120,16 @@ pub fn run() {
             project::kraken_rename,
             project::kraken_trash,
             project::kraken_skills,
+            skills::skills_popular,
+            skills::skills_search,
+            skills::skills_audits,
+            skills::skills_in_project,
+            skills::skills_with_update,
+            skills::skill_look,
+            skills::skill_open,
+            skills::skill_add,
+            skills::skill_remove,
+            skills::skill_make,
             themes::themes_read,
             themes::themes_write,
             themes::themes_load,
@@ -149,7 +170,20 @@ pub fn run() {
             agents::agent_prompt,
             agents::agent_answer,
             agents::agent_stop,
-            agents::agent_close
+            agents::agent_stop_task,
+            agents::agent_task_output,
+            agents::agent_close,
+            servers::server_list,
+            servers::server_save,
+            servers::server_switch,
+            servers::server_remove,
+            servers::server_check,
+            servers::server_clashes,
+            servers::server_found,
+            servers::server_import,
+            servers::server_sign_in,
+            servers::server_cancel_sign_in,
+            servers::server_sign_out
         ])
         .setup(|app| {
             if let Err(error) = app.state::<project::Projects>().restore(app.handle()) {
@@ -173,6 +207,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 app.state::<agents::Agents>().quit();
+                app.state::<servers::Servers>().quit();
             }
         });
 }
