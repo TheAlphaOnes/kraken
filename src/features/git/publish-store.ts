@@ -155,6 +155,22 @@ export const usePublishStore = defineStore("publish", () => {
     });
   }
 
+  /** `name` is what was not finished, such as “merge”. */
+  function finish(name: string): Promise<boolean> {
+    return run("Finishing…", async (place) => ({
+      text: (await publishOf(place).finish())
+        ? `Finished the ${name}`
+        : `The ${name} stopped again at the next commit. Look at its files`,
+    }));
+  }
+
+  function cancelUnfinished(name: string): Promise<boolean> {
+    return run("Cancelling…", async (place) => {
+      await publishOf(place).cancel();
+      return { text: `Cancelled the ${name}` };
+    });
+  }
+
   const undo = () => {
     const undo = work.value.notice?.undo;
     return undo ? run("Taking it back…", async () => (await undo(), null)) : Promise.resolve(false);
@@ -189,6 +205,8 @@ export const usePublishStore = defineStore("publish", () => {
     publishRepository,
     textOf,
     discard,
+    finish,
+    cancelUnfinished,
     undo,
     writeMessage,
   };

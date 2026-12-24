@@ -14,6 +14,7 @@ import { usePublishStore } from "./publish-store";
 import PublishStep from "./PublishStep.vue";
 import PushStep from "./PushStep.vue";
 import { useSyncStore } from "./sync-store";
+import UnfinishedStep from "./UnfinishedStep.vue";
 
 /** The message for the chosen files, and the one button that does what comes next. */
 const { paths, agent } = defineProps<{
@@ -21,6 +22,8 @@ const { paths, agent } = defineProps<{
   /** The id of the agent that can write the message. */
   agent?: string;
 }>();
+/** A message for the agent of the chat. */
+const emit = defineEmits<{ ask: [text: string] }>();
 
 const ICONS = {
   commit: Check,
@@ -151,8 +154,14 @@ function handleKey(event: KeyboardEvent) {
         Open on GitHub
       </button>
     </p>
+    <UnfinishedStep
+      v-if="sync?.unfinished"
+      :what="sync.unfinished"
+      :conflicts="sync.conflicts"
+      @ask="emit('ask', $event)"
+    />
     <PushStep
-      v-if="asked"
+      v-else-if="asked"
       :branch="head?.branch ?? ''"
       :message="asked === 'commitAndPush' ? work.message : ''"
       @push="(newBranch) => asked && run(asked, newBranch)"
@@ -170,7 +179,7 @@ function handleKey(event: KeyboardEvent) {
       :title="`${shortcutLabel('↵')} commits`"
       @keydown="handleKey"
     />
-    <div v-if="!asked && !isPublishing && (next || work.doing)" class="row">
+    <div v-if="!sync?.unfinished && !asked && !isPublishing && (next || work.doing)" class="row">
       <button
         v-if="agent && paths.length > 0"
         type="button"

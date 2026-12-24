@@ -11,10 +11,10 @@ import {
   watch,
 } from "vue";
 import ChangedFiles from "../features/changes/ChangedFiles.vue";
-import type { Comment } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore } from "../features/chat/chats-store";
 import { useDraftStore } from "../features/chat/composer/draft-store";
+import type { UserMessage } from "../features/chat/conversation";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
 import FileTree from "../features/project/FileTree.vue";
@@ -80,10 +80,10 @@ async function searchProject() {
   void search.value?.focus(text);
 }
 
-/** Puts the comments in the message box of the open chat. The user sends them. */
-function addToMessage(comments: Comment[]) {
+/** Puts something in the message box of the open chat. The user sends it. */
+function addToMessage(content: UserMessage["content"]) {
   if (!chat.value) return;
-  drafts.append(chat.value.id, commentsAsContent(comments));
+  drafts.append(chat.value.id, content);
   chats.open(chat.value.id);
   activeView.value = "agent";
 }
@@ -162,7 +162,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         v-else-if="activeView === 'changes'"
         :agent="chat?.setup.agent"
         @open="openFile"
-        @send="addToMessage"
+        @send="addToMessage(commentsAsContent($event))"
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
@@ -192,7 +192,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         @close="isSearching = false"
       />
       <Scratchpad v-if="activeView === 'agent' && openPath" :key="openPath" :project="openPath" />
-      <ChangedFiles v-else-if="activeView === 'changes'" :agent="chat?.setup.agent" />
+      <ChangedFiles v-else-if="activeView === 'changes'" :agent="chat?.setup.agent" @ask="addToMessage([$event])" />
       <TerminalSessions v-else-if="activeView === 'terminal'" />
       <DrawingSessions v-else-if="activeView === 'graph'" />
     </template>
