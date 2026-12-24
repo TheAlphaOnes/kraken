@@ -137,7 +137,7 @@ pub fn write(driver: &Driver, prompt: &str) -> Result<String, String> {
 fn in_a_session(driver: &Driver, home: &Path, prompt: &str) -> Result<String, String> {
     let (sender, events) = channel();
     let report = move |event| drop(sender.send(event));
-    let session = Session::open(driver, home, false, None, None, Box::new(report))?;
+    let session = Session::open(driver, home, false, None, &[], Box::new(report))?;
     session.prompt(Prompt { text: prompt.to_owned(), ..Prompt::default() })?;
     let deadline = Instant::now() + PATIENCE;
     let mut answer = String::new();

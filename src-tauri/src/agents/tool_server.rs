@@ -6,8 +6,11 @@ use std::{
     env,
     fmt::Write as _,
     io::{BufRead, BufReader, Read, Write},
-    net::{Ipv4Addr, TcpListener, TcpStream},
-    sync::{Arc, Mutex, Weak},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -20,6 +23,7 @@ use super::{
     rpc::{self, Incoming},
     team::{self, Finding, Outcome, Task, Team},
 };
+use crate::servers::Relay;
 
 /// A program that connects and says nothing is not a bridge.
 const TOKEN_TIME: Duration = Duration::from_secs(5);
@@ -28,27 +32,40 @@ const TOKEN_BYTES: usize = 32;
 const MOST_MODELS: usize = 40;
 const VERSION: &str = "2025-06-18";
 
-type Teams = Arc<Mutex<HashMap<String, Weak<Team>>>>;
+/// Where a token leads: to the tools of the app, or to one server of the user.
+type Door = (Weak<Team>, Option<Arc<Relay>>);
+type Doors = Arc<Mutex<HashMap<String, Door>>>;
 
 #[derive(Default)]
 pub struct ToolServer {
     port: Mutex<Option<u16>>,
-    /// By the token of their session.
-    teams: Teams,
+    /// By the token, which is only for one session and one server.
+    doors: Doors,
+    last_number: AtomicUsize,
 }
 
 impl ToolServer {
     /// A way in for one session. It ends with the team.
     pub fn bridge(&self, team: &Arc<Team>) -> Result<Bridge, String> {
+        self.open(team, SERVER.to_owned(), None)
+    }
+
+    /// The same for a server of the user.
+    pub fn bridge_to(&self, team: &Arc<Team>, name: String, relay: Relay) -> Result<Bridge, String> {
+        self.open(team, name, Some(Arc::new(relay)))
+    }
+
+    fn open(&self, team: &Arc<Team>, name: String, relay: Option<Arc<Relay>>) -> Result<Bridge, String> {
         let program = env::current_exe().map_err(|error| error.to_string())?;
         let mut bytes = [0; TOKEN_BYTES];
         getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
         let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let port = self.port()?;
-        let mut teams = self.teams.lock().map_err(|error| error.to_string())?;
-        teams.retain(|_, team| team.strong_count() > 0);
-        teams.insert(token.clone(), Arc::downgrade(team));
-        Ok(Bridge { program: program.to_string_lossy().into_owned(), port, token })
+        let number = self.last_number.fetch_add(1, Ordering::Relaxed);
+        let mut doors = self.doors.lock().map_err(|error| error.to_string())?;
+        doors.retain(|_, (team, _)| team.strong_count() > 0);
+        doors.insert(token.clone(), (Arc::downgrade(team), relay));
+        Ok(Bridge { name, number, program: program.to_string_lossy().into_owned(), port, token })
     }
 
     /// Starts to listen the first time. Only this computer can connect.
@@ -59,11 +76,11 @@ impl ToolServer {
         }
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|error| error.to_string())?;
         let chosen = listener.local_addr().map_err(|error| error.to_string())?.port();
-        let teams = self.teams.clone();
+        let doors = self.doors.clone();
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let teams = teams.clone();
-                thread::spawn(move || serve(stream, &teams));
+                let doors = doors.clone();
+                thread::spawn(move || serve(stream, &doors));
             }
         });
         *port = Some(chosen);
@@ -72,7 +89,7 @@ impl ToolServer {
 }
 
 /// Ends without a word when the token is wrong.
-fn serve(stream: TcpStream, teams: &Teams) {
+fn serve(stream: TcpStream, doors: &Doors) {
     let Ok(writer) = stream.try_clone() else { return };
     if stream.set_read_timeout(Some(TOKEN_TIME)).is_err() {
         return;
@@ -83,7 +100,10 @@ fn serve(stream: TcpStream, teams: &Teams) {
     if reader.by_ref().take(longest).read_line(&mut token).is_err() || reader.get_ref().set_read_timeout(None).is_err() {
         return;
     }
-    let Some(team) = teams.lock().ok().and_then(|teams| teams.get(token.trim_end()).cloned()) else { return };
+    let door = doors.lock().ok().and_then(|doors| doors.get(token.trim_end()).cloned());
+    // The team of a closed chat is gone, and its tools say so. A server of the user must not even start.
+    let Some((team, relay)) = door.filter(|(team, relay)| relay.is_none() || team.strong_count() > 0) else { return };
+    let Ok(connection) = writer.try_clone() else { return };
     let writer = Arc::new(Mutex::new(writer));
     let send = move |message: Value| {
         // Fails only when the agent is gone, and then nobody waits for it.
@@ -91,8 +111,13 @@ fn serve(stream: TcpStream, teams: &Teams) {
             let _ = writer.write_all(format!("{message}\n").as_bytes());
         }
     };
-    for line in reader.lines().map_while(Result::ok) {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+    let messages = reader.lines().map_while(Result::ok).filter_map(|line| serde_json::from_str::<Value>(&line).ok());
+    if let Some(relay) = relay {
+        // Fails only when the connection has already ended.
+        relay.serve(messages, send, move || drop(connection.shutdown(Shutdown::Both)));
+        return;
+    }
+    for message in messages {
         let Some(Incoming::Request { id, method, params }) = rpc::read(&message) else { continue };
         match method {
             "initialize" => send(rpc::reply(id, hello(params))),
@@ -295,6 +320,27 @@ mod tests {
         let closed = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": team::LIST } });
         let answer = ask(bridge.port, &bridge.token, &closed).unwrap();
         assert_eq!(answer["result"]["isError"], true);
+    }
+
+    #[test]
+    fn the_tokens_of_a_session_are_for_one_server_each_and_not_in_arguments() {
+        let (server, team) = (ToolServer::default(), team(Box::new(drop)));
+        let home = env::temp_dir().join("kraken-no-servers");
+        let relay = Relay { home: home.clone(), id: "a".into(), root: home, seen: Default::default(), running: Default::default() };
+        let bridges = [server.bridge(&team).unwrap(), server.bridge_to(&team, "files".into(), relay).unwrap()];
+        assert_ne!(bridges[0].token, bridges[1].token);
+        for driver in built_in() {
+            let mut command = driver.command(&env::temp_dir()).unwrap_or_else(|_| std::process::Command::new("none"));
+            let mut protocol = (driver.protocol)(&driver, &env::temp_dir());
+            bridges.iter().for_each(|bridge| protocol.connect(bridge, &mut command));
+            let arguments = format!("{:?}", command.get_args().collect::<Vec<_>>());
+            assert!(bridges.iter().all(|bridge| !arguments.contains(&bridge.token)), "{arguments}");
+            // Only the tools of the app need no question.
+            assert!(!arguments.contains("--allowedTools=mcp__files"), "{arguments}");
+        }
+        // This one leads to a server that is not in the list, so not to the tools of the app.
+        let question = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        assert_eq!(ask(bridges[1].port, &bridges[1].token, &question), None);
     }
 
     #[test]
