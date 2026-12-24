@@ -13,8 +13,8 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 ## Parts
 
 - **State**: Pinia. Each feature keeps its shared state in `<name>-store.ts`. The settings are in `src/lib/settings.ts`.
-- **Views** fill the center: Agent, Editor, Changes, Graph, Terminal, Usage, Settings (`src/app/views.ts`).
-- **Left sidebar** (`src/app/ProjectList.vue`): the projects, the chats inside each one, and settings. Put nothing else there.
+- **Views** fill the center: Agent, Editor, Changes, Graph, Terminal, Toolbox, Usage, Settings (`src/app/views.ts`).
+- **Left sidebar** (`src/app/ProjectList.vue`): the projects, the chats inside each one, and the buttons of the app at the bottom. Put nothing else there.
 - **Projects**: a project is a folder. Chats, drawings, terminals, open files and notes belong to one project. Every command names its project by path, and Rust refuses a path that the user did not choose in the folder dialog. `src/features/project/project-store.ts` has the list and the open one.
 - **`.kraken`** (`src-tauri/src/project/kraken.rs`, `src/features/project/kraken-api.ts`): a folder in the project, made at the first save. `chats/` and `notes/` are private (its `.gitignore`), `drawings/` can be committed, `skills/<name>/SKILL.md` are offered to every agent after `$`.
 - **Project files** (`src/features/project/`): the file tree, in the right sidebar of the Editor. Rust reads and writes them, and refuses paths outside the project (`src-tauri/src/project/`).
@@ -42,6 +42,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 - **Subagents from other agents** (`team.rs`, `tool_server.rs`, `bridge.rs`): the agent of a chat can give work to the other agents that the user keeps, with tools of an MCP server in the app. The agent starts KrakenCode once more as a bridge to it (`main.rs`), with a token for its session. They live as long as the reply, ask the user in the chat, never may do more than the chat, and can start none themselves.
 - **Accounts** (`accounts.rs`, `AccountForm.vue`): another account of the user for Claude or Codex is an agent with the id `claude@work` and a folder of its own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). The makers forbid to share a login and to get around a limit. So the user alone chooses the account, the app never changes it or suggests to, no login is read or copied, and an account never works for another chat (`others_of`).
 - **Added agents** (`added.rs`, `registry.rs`): from the public list of ACP agents, or a command that the user enters. Rust keeps what each one runs in `agents.json` in the config folder, and asks in a dialog of the system before it adds one. The page only sends its id.
+- **Toolbox** (`src/features/toolbox/`): what the user gives to every agent. Two tabs that share nothing, also not a search: `skills/` and `servers/` (MCP).
 - **Usage** (`src/features/usage/`): the tokens of all agents, per day, agent and model. `src-tauri/src/agents/history.rs` counts them from the history that each agent keeps on the computer, also of work outside the app. It takes only the counts.
 - **Limits and context**: an agent tells the limits of the user's plan without a prompt (`limits` in `driver.rs`), and what changed while it answers (`Event::Limits`, `Event::Context`). `agents/limits-store.ts` keeps the limits, `composer/ContextRing.vue` shows both. Neither uses the user's login.
 - **Saving at the end** (`src/lib/leaving.ts`, `src-tauri/src/leaving.rs`): what saves with a delay registers with `beforeLeaving`. The app waits for it before it quits.
