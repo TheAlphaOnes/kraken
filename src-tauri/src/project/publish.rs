@@ -143,7 +143,7 @@ pub fn discard(root: &Path, paths: &[String]) -> Result<String, String> {
     }
     let chosen: HashSet<_> = paths.iter().collect();
     let changes = git::changes(root)?.ok_or(NO_GIT)?;
-    let before = git::snapshot(root)?.ok_or(NO_GIT)?;
+    let before = git::snapshot_with(root, &chosen)?.ok_or(NO_GIT)?;
     let (new, old): (Vec<_>, Vec<_>) =
         changes.into_iter().filter(|change| chosen.contains(&change.path)).partition(|change| change.kind == Kind::Added);
     let (new, old) = (paths_of(new), paths_of(old));
@@ -396,6 +396,14 @@ pub(super) mod tests {
         let back = serde_json::from_value(serde_json::json!([{ "path": "a.txt", "tree": before }])).unwrap();
         git::put_back(&root, back).unwrap();
         assert_eq!(repo.read("app/a.txt").unwrap(), "work\n");
+
+        // One that is too large for the other snapshots is not lost either.
+        repo.write("app/a.txt", &"work\n".repeat(3 << 20));
+        let before = discard(&root, &paths(&["a.txt"])).unwrap();
+        assert_ne!(repo.read("app/a.txt").unwrap().len(), 15 << 20);
+        let back = serde_json::from_value(serde_json::json!([{ "path": "a.txt", "tree": before }])).unwrap();
+        git::put_back(&root, back).unwrap();
+        assert_eq!(repo.read("app/a.txt").unwrap().len(), 15 << 20);
     }
 
     #[test]
