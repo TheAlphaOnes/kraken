@@ -35,6 +35,13 @@ export interface AddedAgent {
   icon: string | null;
 }
 
+/** Another account of the user for an agent of the app. */
+export interface Account {
+  /** The id of the agent, then `@` and that of the account. */
+  id: string;
+  name: string;
+}
+
 /** One of the public list of agents. */
 export interface RegistryAgent {
   id: string;
@@ -96,6 +103,10 @@ export const agentApi = {
   add: (agent: CustomAgent) => invoke<boolean>("agent_add", { ...agent }),
   addListed: (agent: string) => invoke<boolean>("agent_add_listed", { agent }),
   remove: (agent: string) => invoke<void>("agent_remove", { agent }),
+  accounts: () => invoke<Account[]>("agent_accounts"),
+  addAccount: (agent: string, name: string) => invoke<void>("agent_add_account", { agent, name }),
+  /** Signs out, and moves its folder to the Trash. */
+  removeAccount: (account: string) => invoke<void>("agent_remove_account", { account }),
   listing: (project: string, agent: string) => invoke<AgentListing>("agent_listing", { project, agent }),
   signIn: (project: string, agent: string, method: string) => invoke<void>("agent_sign_in", { project, agent, method }),
   offer: (project: string, agent: string) => invoke<Offer>("agent_offer", { project, agent }),

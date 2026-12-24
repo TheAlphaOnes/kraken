@@ -24,7 +24,6 @@ use super::{
     team,
 };
 
-const LOGIN_COMMAND: &str = "claude auth login";
 const ARGS: [&str; 9] = [
     "--print",
     "--verbose",
@@ -53,7 +52,7 @@ pub fn driver() -> Driver {
         environment: vec![("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_owned(), "1".to_owned())],
         // Set when the app itself was started from Claude Code. A new Claude would
         // take them as its own and act as part of that session.
-        hidden_environment: &[
+        hidden_environment: vec![
             "CLAUDECODE",
             "CLAUDE_CODE_ENTRYPOINT",
             "CLAUDE_CODE_SESSION_ID",
@@ -65,7 +64,7 @@ pub fn driver() -> Driver {
             "CLAUDE_EFFORT",
             "CLAUDE_PID",
         ],
-        login: Some(Login { check: &["auth", "status"], command: LOGIN_COMMAND }),
+        login: Some(Login { check: &["auth", "status"], command: "claude auth login".to_owned() }),
         install_url: Some("https://code.claude.com/docs/en/setup".to_owned()),
         install_command: Some("curl -fsSL https://claude.ai/install.sh | bash"),
         credit: Credit::ClaudeSettings,
@@ -78,8 +77,8 @@ pub fn driver() -> Driver {
         offer,
         limits: Some(limits),
         history: Some(history::claude),
-        past: |_, root| past::of_claude(root),
-        recall: |_, root, id| past::recall_claude(root, id),
+        past: past::of_claude,
+        recall: past::recall_claude,
     }
 }
 
@@ -699,7 +698,7 @@ fn outcome(result: &Value) -> Event {
     let errors: Vec<&str> = list(result, "/errors").iter().filter_map(Value::as_str).collect();
     let message = match (text(result, "/result"), errors.join("\n")) {
         (reason, _) if reason.contains("/login") => {
-            format!("Claude is not signed in. Run “{}” in a terminal, then try again.", LOGIN_COMMAND)
+            "Claude is not signed in. Open the list of models to see how.".to_owned()
         }
         (reason, _) if !reason.is_empty() => reason.to_owned(),
         (_, errors) if !errors.is_empty() => errors,

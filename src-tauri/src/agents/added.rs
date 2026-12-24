@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager, async_runtime::spawn_blocking};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use super::{
+    accounts,
     acp::{self, quote},
     credit::Credit,
     driver::{Driver, built_in},
@@ -86,7 +87,7 @@ impl Added {
             program: self.program,
             args: self.args,
             environment: self.environment,
-            hidden_environment: &[],
+            hidden_environment: Vec::new(),
             login: None,
             install_url: self.website,
             install_command: None,
@@ -110,6 +111,9 @@ fn is_hidden(letter: char) -> bool {
 }
 
 pub fn find(app: &AppHandle, id: &str) -> Result<Driver, String> {
+    if let Some(account) = accounts::find(app, id) {
+        return account;
+    }
     if let Some(driver) = built_in().into_iter().find(|driver| driver.id == id) {
         return Ok(driver);
     }

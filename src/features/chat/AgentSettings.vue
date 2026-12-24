@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef } from "vue";
+import { computed, nextTick, shallowRef, useTemplateRef } from "vue";
 import { MinusCircle } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import IconButton from "../../ui/IconButton.vue";
+import AccountForm from "./AccountForm.vue";
 import AgentLogo from "./AgentLogo.vue";
 import AgentNotReady from "./AgentNotReady.vue";
 import type { Agent } from "./agents/agent";
@@ -18,6 +19,14 @@ agents.loadListings();
 const addButton = useTemplateRef("addButton");
 const removing = shallowRef<Agent | null>(null);
 const problem = shallowRef("");
+const isAddingAccount = shallowRef(false);
+const accountButton = useTemplateRef("accountButton");
+
+async function closeAccountForm() {
+  isAddingAccount.value = false;
+  await nextTick();
+  (accountButton.value?.$el as HTMLElement | undefined)?.focus();
+}
 
 const chosen = computed(() => agents.preferred.id);
 const rows = computed(() => agents.kept.map((agent) => ({ agent, listing: agents.listingOf(agent) })));
@@ -28,9 +37,9 @@ function readyText(agent: Agent, count: number): string {
   return `Ready, with ${count} model${count === 1 ? "" : "s"}. New chats use ${model?.name ?? "its default model"}.`;
 }
 
-/** Only one that the user added is gone for good. */
+/** One of the app is only hidden. */
 function askToRemove(agent: Agent) {
-  if (agent.command) removing.value = agent;
+  if (agent.command || agent.accountOf) removing.value = agent;
   else void remove(agent);
 }
 
@@ -83,7 +92,11 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
     </fieldset>
     <p v-if="problem || agents.addedError" class="problem" role="alert">{{ problem || agents.addedError }}</p>
 
-    <Button ref="addButton" class="add" @click="emit('add')">Add an agent</Button>
+    <AccountForm v-if="isAddingAccount" class="account" @added="closeAccountForm" @cancel="closeAccountForm" />
+    <div v-else class="add">
+      <Button ref="addButton" @click="emit('add')">Add an agent</Button>
+      <Button ref="accountButton" @click="isAddingAccount = true">Add an account</Button>
+    </div>
 
     <ConfirmDialog
       v-if="removing"
@@ -92,7 +105,13 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
       @confirm="remove(removing)"
       @cancel="removing = null"
     >
-      Its chats stay, and go on with the agent for new chats. Its program stays on this computer.
+      <template v-if="removing.accountOf">
+        This signs out of it, and moves its settings and history to the Trash. Its chats stay, and go on with the agent
+        for new chats.
+      </template>
+      <template v-else>
+        Its chats stay, and go on with the agent for new chats. Its program stays on this computer.
+      </template>
     </ConfirmDialog>
   </div>
 </template>
@@ -172,7 +191,12 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
 }
 
 .add {
-  justify-self: start;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.add,
+.account {
   margin-bottom: var(--space-3);
 }
 
