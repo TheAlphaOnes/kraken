@@ -110,5 +110,6 @@ export interface Agent {
   pastSessions: (project: string) => Promise<PastSession[]>;
   recall: (project: string, session: string) => Promise<Said[]>;
   /** `earlier` is the id of a session to go on with. */
-  connect: (project: string, earlier?: string) => Connection;
+  /** `worktree` is where it works, when that is not the folder of the project. */
+  connect: (project: string, worktree?: string, earlier?: string) => Connection;
 }

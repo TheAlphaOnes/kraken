@@ -2,6 +2,21 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** Mirrors `src-tauri/src/project/git.rs`. */
 
+export interface Head {
+  /** Null when a commit without a branch is open. */
+  branch: string | null;
+  /** The short name of the commit. Null before the first one. */
+  commit: string | null;
+}
+
+export interface Branch {
+  /** With the name of its remote when it is only there, such as `origin/main`. */
+  name: string;
+  isRemote: boolean;
+  /** The folder that has it open. Git allows one for each branch. */
+  folder: string | null;
+}
+
 type ChangeKind = "added" | "changed" | "removed";
 
 /** A file that is not as in the last commit. */
@@ -31,8 +46,20 @@ export interface Touched extends Earlier {
   kind: ChangeKind;
 }
 
+/** Takes the path of a project or of a worktree. */
 export function gitOf(project: string) {
   return {
+    /** Null when the project is not in Git. */
+    head: () => invoke<Head | null>("git_head", { project }),
+    /** The last used first. */
+    branches: () => invoke<Branch[]>("git_branches", { project }),
+    /** Opens a branch, or makes it from what is open. */
+    switch: (branch: string, isNew: boolean) => invoke<void>("git_switch", { project, branch, isNew }),
+    /** Makes a folder for a chat, on a new branch that begins at `base`. */
+    addWorktree: (title: string, base: string) =>
+      invoke<{ path: string; branch: string }>("git_add_worktree", { project, title, base }),
+    /** The branch stays. Fails when there are changes that are not committed. */
+    removeWorktree: (worktree: string) => invoke<void>("git_remove_worktree", { project, worktree }),
     /** Null when the project is not in Git. */
     changes: () => invoke<Change[] | null>("git_changes", { project }),
     /** Empty for a file that is large or not text. */

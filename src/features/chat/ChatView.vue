@@ -18,6 +18,7 @@ import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
 import UserMessage from "./UserMessage.vue";
 import WaitingMessages from "./WaitingMessages.vue";
+import WorkspaceRow from "./WorkspaceRow.vue";
 
 /** Give it a key per chat. */
 const { chat, actions, findMentions, readMention } = defineProps<{
@@ -149,6 +150,7 @@ function startNew() {
         {{ chats.error }}
       </p>
       <p v-if="limitNotice" class="notice" role="status">{{ limitNotice }}</p>
+      <WorkspaceRow v-if="chat.isLoaded" :chat="chat" @close="composer?.focus()" />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-if="chat.isLoaded"

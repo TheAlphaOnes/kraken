@@ -73,7 +73,7 @@ function takeFromDisk(file: OpenFile, disk: OpenFile): void {
 
 /** The files in the tabs of the editor. */
 export const useOpenFilesStore = defineStore("openFiles", () => {
-  const { project, revision } = storeToRefs(useProjectStore());
+  const { folder: place, revision } = storeToRefs(useProjectStore());
 
   const files = shallowReactive(new Map<string, OpenFile>());
   const activePath = shallowRef<string | null>(null);
@@ -270,13 +270,13 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
   }
 
   watch(
-    () => project.value?.path,
+    place,
     (path) => {
       void storeSession();
       files.clear();
       activePath.value = null;
       pendingClose.value = null;
-      folder = path ?? null;
+      folder = path;
       void attempt(restoreSession);
     },
     { immediate: true },

@@ -25,18 +25,28 @@ export function localAgent(id: string, name: string, command?: string, icon?: st
     offer: (project) => agentApi.offer(project, id),
     pastSessions: (project) => agentApi.pastSessions(project, id),
     recall: (project, session) => agentApi.recall(project, id, session),
-    connect: (project, earlier) => connect(project, id, earlier),
+    connect: (project, worktree, earlier) => connect(project, worktree, id, earlier),
   };
 }
 
-function connect(project: string, agent: string, earlier: string | null = null): Connection {
+function connect(
+  project: string,
+  worktree: string | undefined,
+  agent: string,
+  earlier: string | null = null,
+): Connection {
   let session: Session | null = null;
   let isClosed = false;
 
   async function open(others: string[], earlier: string | null): Promise<Session> {
     const events = new EventQueue<LocalEvent>();
-    const id = await agentApi.open(project, agent, useSettingsStore().creditsKraken, earlier, others, (event) =>
-      events.push(event),
+    const id = await agentApi.open(
+      worktree ?? project,
+      agent,
+      useSettingsStore().creditsKraken,
+      earlier,
+      others,
+      (event) => events.push(event),
     );
     session = { id, events };
     // The chat can be closed while the agent starts.
@@ -82,7 +92,7 @@ function connect(project: string, agent: string, earlier: string | null = null):
     // A new session knows nothing, also after a switch from another agent.
     const isNew = session === null && resumed === null;
     const prompt = {
-      ...(await toPrompt(messages, isNew)),
+      ...(await toPrompt(messages, isNew, worktree ? `${project}/` : "")),
       model,
       effort,
       mode,

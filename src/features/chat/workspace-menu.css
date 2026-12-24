@@ -1,0 +1,99 @@
+/* The two menus of the row above the message box. */
+.picker {
+  position: relative;
+  min-width: 0;
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--text-small);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+button.quiet:is(:hover, [aria-expanded="true"]) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.quiet svg,
+.icon,
+.check {
+  flex: none;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  z-index: 10;
+  padding: var(--space-1);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-large);
+  outline: none;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-small);
+}
+
+.menu-enter-active,
+.menu-leave-active {
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.menu-leave-active {
+  pointer-events: none;
+}
+
+.menu-enter-from,
+.menu-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-size);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-medium);
+}
+
+.option.active {
+  background: var(--bg-hover);
+}
+
+.icon {
+  color: var(--text-tertiary);
+}
+
+.check {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  color: var(--text-secondary);
+}

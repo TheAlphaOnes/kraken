@@ -35,12 +35,12 @@ const emit = defineEmits<{
 const MOST_FOUND = 100;
 
 const projects = useProjectStore();
-const { project, error, revision } = storeToRefs(projects);
+const { project, folder: place, error, revision } = storeToRefs(projects);
 const { choose, listFiles } = projects;
 
 function files() {
-  if (!project.value) throw new Error("No project is open.");
-  return filesOf(project.value.path);
+  if (!place.value) throw new Error("No project is open.");
+  return filesOf(place.value);
 }
 
 const folders = reactive(new Map<string, Entry[]>());
@@ -182,7 +182,7 @@ const menuItems = computed<MenuItem[]>(() => {
   const entry = menu.value?.entry ?? null;
   const path = entry?.path ?? "";
   const folder = !entry || entry.isFolder ? path : parentFolder(path);
-  const fullPath = [project.value?.path, path].filter(Boolean).join("/");
+  const fullPath = [place.value, path].filter(Boolean).join("/");
   const create: MenuItem[] = [
     { label: "New file", icon: FilePlus, run: () => void startNaming({ folder, isFolder: false }) },
     { label: "New folder", icon: FolderAdd, run: () => void startNaming({ folder, isFolder: true }) },
@@ -281,7 +281,7 @@ function openFound(path: string) {
 }
 
 watch(
-  () => project.value?.path,
+  place,
   () => {
     folders.clear();
     expanded.clear();
@@ -336,7 +336,7 @@ defineExpose({
     <template v-else>
       <!-- The top row of the sidebar, so it also moves the window. -->
       <header class="header" data-tauri-drag-region>
-        <h2 class="title" data-tauri-drag-region :title="project.path">{{ project.name }}</h2>
+        <h2 class="title" data-tauri-drag-region :title="place ?? undefined">{{ project.name }}</h2>
         <IconButton small :icon="Add" label="New file" @click="startNew(false)" />
         <IconButton small :icon="FolderAdd" label="New folder" @click="startNew(true)" />
       </header>

@@ -12,9 +12,9 @@ export interface Comment {
   text: string;
 }
 
-/** What changed in the open project since its last commit. */
+/** What changed in the folder of the open chat since its last commit. */
 export const useChangesStore = defineStore("changes", () => {
-  const { openPath, revision } = storeToRefs(useProjectStore());
+  const { folder, revision } = storeToRefs(useProjectStore());
 
   /** Null when the project is not in Git. */
   const files = shallowRef<Change[] | null>([]);
@@ -29,21 +29,21 @@ export const useChangesStore = defineStore("changes", () => {
   /** Only while somebody looks at them. */
   const isShown = shallowRef(false);
   async function look(): Promise<void> {
-    const project = openPath.value;
+    const project = folder.value;
     if (!project || !isShown.value) return;
     try {
       const found = await gitOf(project).changes();
-      if (project !== openPath.value) return;
+      if (project !== folder.value) return;
       files.value = found;
       error.value = null;
       looks.value++;
     } catch (reason) {
-      if (project === openPath.value) error.value = String(reason);
+      if (project === folder.value) error.value = String(reason);
     }
     isReady.value = true;
   }
   watch([isShown, revision], look);
-  watch(openPath, () => {
+  watch(folder, () => {
     files.value = [];
     isReady.value = false;
     void look();
@@ -57,8 +57,8 @@ export const useChangesStore = defineStore("changes", () => {
   }
 
   const byProject = reactive(new Map<string, Comment[]>());
-  const comments = computed(() => byProject.get(openPath.value ?? "") ?? []);
-  const setComments = (next: Comment[]) => openPath.value && byProject.set(openPath.value, next);
+  const comments = computed(() => byProject.get(folder.value ?? "") ?? []);
+  const setComments = (next: Comment[]) => folder.value && byProject.set(folder.value, next);
 
   /** Without words, there is no comment. */
   function comment(path: string, { kind, number, text: code }: Comment["line"], text: string, id?: string): void {

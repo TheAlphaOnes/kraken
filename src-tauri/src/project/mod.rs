@@ -13,7 +13,7 @@ use std::{
 };
 
 use files::{Entry, TextFile, Written};
-use git::{Change, Earlier, Span, Touched};
+use git::{Branch, Change, Earlier, Head, Span, Touched, Worktree};
 use kraken::{Item, KrakenSkill, Shelf};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -36,9 +36,13 @@ pub struct Projects(Mutex<Contents>);
 struct Contents {
     known: Vec<PathBuf>,
     open: Option<Open>,
+    /// The worktree of the chat in front.
+    entered: Option<Open>,
+    /// Where the app keeps the worktrees that it made.
+    worktrees: PathBuf,
 }
 
-/// The project in front. Only its files are watched.
+/// A folder in front. Only its files are watched.
 struct Open {
     root: PathBuf,
     /// Watches as long as it lives. `None` if the system cannot watch.
@@ -68,9 +72,12 @@ pub struct ProjectList {
 }
 
 impl Projects {
-    /// The folder of a project in the list.
+    /// The folder of a project in the list, or a worktree that the app made for one of its chats.
     pub fn root(&self, project: &str) -> Result<PathBuf, String> {
         let state = self.lock()?;
+        if Path::new(project).starts_with(&state.worktrees) {
+            return worktree(&state.worktrees, project);
+        }
         let root = state.known.iter().find(|known| *known == Path::new(project));
         root.cloned().ok_or_else(|| "This project is not in the list. Open its folder again.".to_owned())
     }
@@ -90,7 +97,14 @@ impl Projects {
                 Saved { projects: only.clone().into_iter().collect(), open: only }
             }
         };
-        self.lock()?.known = saved.projects;
+        let home = app.path().app_data_dir().map_err(|error| error.to_string())?.join("worktrees");
+        fs::create_dir_all(&home).map_err(|error| error.to_string())?;
+        {
+            let mut state = self.lock()?;
+            state.known = saved.projects;
+            // As Git tells the paths in it.
+            state.worktrees = home.canonicalize().map_err(|error| error.to_string())?;
+        }
         if let Some(open) = saved.open.filter(|open| open.is_dir()) {
             self.open(app, open)?;
         }
@@ -101,7 +115,9 @@ impl Projects {
         let watcher = watch(app.clone(), &root)
             .inspect_err(|error| eprintln!("cannot watch the project: {error}"))
             .ok();
-        self.lock()?.open = Some(Open { root, _watcher: watcher });
+        let mut state = self.lock()?;
+        state.open = Some(Open { root, _watcher: watcher });
+        state.entered = None;
         Ok(())
     }
 
@@ -113,6 +129,12 @@ impl Projects {
         fs::write(config_folder(app)?.join(SAVED_NAME), text)
             .map_err(|error| format!("Could not remember the projects: {error}"))
     }
+}
+
+fn worktree(home: &Path, path: &str) -> Result<PathBuf, String> {
+    let gone = || "The worktree of this chat is not there any more.".to_owned();
+    let folder = Path::new(path).canonicalize().map_err(|_| gone())?;
+    (folder.starts_with(home) && folder != home && folder.is_dir()).then_some(folder).ok_or_else(gone)
 }
 
 fn info(root: &Path) -> ProjectInfo {
@@ -129,8 +151,8 @@ fn watch(app: AppHandle, root: &Path) -> notify::Result<RecommendedWatcher> {
         let Ok(event) = event else { return };
         let matters = event.paths.iter().any(|path| {
             files::relative(&base, path).is_some_and(|path| {
-                // Git writes it with each commit.
-                path == ".git/logs/HEAD"
+                // Git writes them with each commit, and for another branch.
+                path == ".git/logs/HEAD" || path == ".git/HEAD"
                     || !kraken::PRIVATE.iter().any(|private| path.starts_with(private))
                         && !path.split('/').any(|part| NOISY.contains(&part))
             })
@@ -214,6 +236,18 @@ pub async fn project_open(
     projects.save(&app)
 }
 
+/// Watches the worktree of the chat in front too, or none.
+#[tauri::command]
+pub async fn project_enter(app: AppHandle, projects: State<'_, Projects>, worktree: Option<String>) -> Result<(), String> {
+    let root = worktree.map(|worktree| projects.root(&worktree)).transpose()?;
+    let entered = root.map(|root| {
+        let watcher = watch(app, &root).inspect_err(|error| eprintln!("cannot watch the worktree: {error}")).ok();
+        Open { root, _watcher: watcher }
+    });
+    projects.lock()?.entered = entered;
+    Ok(())
+}
+
 /// Takes a project out of the list. Its files stay.
 #[tauri::command]
 pub async fn project_remove(
@@ -290,6 +324,39 @@ pub async fn project_duplicate(projects: State<'_, Projects>, project: String, p
 #[tauri::command]
 pub async fn project_trash(projects: State<'_, Projects>, project: String, path: String) -> Result<(), String> {
     with_root(projects, project, move |root| files::move_to_trash(root, &path)).await
+}
+
+#[tauri::command]
+pub async fn git_head(projects: State<'_, Projects>, project: String) -> Result<Option<Head>, String> {
+    with_root(projects, project, git::head).await
+}
+
+#[tauri::command]
+pub async fn git_branches(projects: State<'_, Projects>, project: String) -> Result<Vec<Branch>, String> {
+    with_root(projects, project, git::branches).await
+}
+
+#[tauri::command]
+pub async fn git_switch(projects: State<'_, Projects>, project: String, branch: String, is_new: bool) -> Result<(), String> {
+    with_root(projects, project, move |root| git::switch(root, &branch, is_new)).await
+}
+
+#[tauri::command]
+pub async fn git_add_worktree(
+    projects: State<'_, Projects>,
+    project: String,
+    title: String,
+    base: String,
+) -> Result<Worktree, String> {
+    let home = projects.lock()?.worktrees.clone();
+    with_root(projects, project, move |root| git::add_worktree(root, &home, &title, &base)).await
+}
+
+#[tauri::command]
+pub async fn git_remove_worktree(projects: State<'_, Projects>, project: String, worktree: String) -> Result<(), String> {
+    let home = projects.lock()?.worktrees.clone();
+    let folder = self::worktree(&home, &worktree)?;
+    with_root(projects, project, move |root| git::remove_worktree(root, &folder)).await
 }
 
 #[tauri::command]
