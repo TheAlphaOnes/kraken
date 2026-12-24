@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, nextTick, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { Add } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
+import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { baseName, useProjectStore } from "../project/project-store";
@@ -13,8 +14,10 @@ import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
+import FindInChat from "./FindInChat.vue";
 import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
+import { useShownMessages } from "./use-shown-messages";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
 import TrustQuestion from "./TrustQuestion.vue";
@@ -48,7 +51,28 @@ const scroller = useTemplateRef<HTMLElement>("scroller");
 const content = useTemplateRef<HTMLElement>("content");
 const composer = useTemplateRef<InstanceType<typeof Composer>>("composer");
 
-const { isFollowing, onScroll, follow } = useStickToBottom(scroller, content);
+const { shown, start, startTop, showEarlier, showAll, keepPlace } = useShownMessages(() => chat, scroller);
+const { isFollowing, onScroll, follow, leave } = useStickToBottom(scroller, content, startTop);
+onBeforeUnmount(() => keepPlace(isFollowing.value));
+
+const finder = useTemplateRef<InstanceType<typeof FindInChat>>("finder");
+const isFinding = shallowRef(false);
+
+async function openFind(event: KeyboardEvent) {
+  if (event.code !== "KeyF" || !hasMainModifier(event) || event.shiftKey || event.altKey) return;
+  if (!content.value || chat.messages.length === 0) return;
+  event.preventDefault();
+  await showAll(); // Only what is in the page can be found.
+  if (isFinding.value) finder.value?.focus();
+  isFinding.value = true;
+}
+
+function closeFind() {
+  isFinding.value = false;
+  composer.value?.focus();
+}
+onMounted(() => window.addEventListener("keydown", openFind));
+onBeforeUnmount(() => window.removeEventListener("keydown", openFind));
 const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(paths));
 
 async function send(draft: Draft) {
@@ -112,12 +136,13 @@ function startNew() {
       </h1>
       <IconButton class="new" :icon="Add" label="New chat" @click="startNew" />
     </header>
-    <div ref="scroller" class="scroller" @scroll.passive="onScroll">
+    <FindInChat v-if="isFinding" ref="finder" class="finder" :content="content" @go="leave" @close="closeFind" />
+    <div ref="scroller" class="scroller" @scroll.passive="(onScroll(), showEarlier())">
       <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
         <slot name="empty" />
       </div>
       <div ref="content" class="messages" role="log">
-        <template v-for="(message, i) in chat.messages" :key="message.id">
+        <template v-for="(message, i) in shown" :key="message.id">
           <UserMessage
             v-if="message.role === 'user'"
             :message="message"
@@ -127,7 +152,7 @@ function startNew() {
           <AgentMessage
             v-else
             :message="message"
-            :is-last="i === chat.messages.length - 1"
+            :is-last="start + i === chat.messages.length - 1"
             @retry="chats.retry(chat.id)"
             @stop="chats.stop(chat.id)"
             @answer="answer"
@@ -189,6 +214,7 @@ function startNew() {
 
 <style scoped>
 .chat {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -246,8 +272,18 @@ function startNew() {
   padding: var(--space-6);
 }
 
+/* Over the messages, below the title. */
+.finder {
+  position: absolute;
+  top: calc(var(--header-height) + var(--space-1));
+  right: var(--space-3);
+  z-index: 1;
+}
+
 .messages {
   display: grid;
+  user-select: text;
+  -webkit-user-select: text;
   gap: calc(var(--space-6) + var(--space-2));
   max-width: var(--composer-width);
   margin-inline: auto;

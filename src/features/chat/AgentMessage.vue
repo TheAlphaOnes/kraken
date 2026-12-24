@@ -5,13 +5,14 @@ import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import ApprovalCard from "./ApprovalCard.vue";
-import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
+import { formatDuration, replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
 import CopyButton from "../../ui/CopyButton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import QuestionCard from "./QuestionCard.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
 import WorkBlock from "./WorkBlock.vue";
 import WorkStatus from "./WorkStatus.vue";
+import { clockTime } from "../../lib/age";
 
 const { message, isLast } = defineProps<{
   message: AgentMessage;
@@ -32,6 +33,14 @@ const isWorking = computed(() => message.status === "working");
 /** The message keeps the name of its agent. */
 const provider = computed(() => agents.all.find(({ name }) => name === message.agent)?.id ?? "");
 const blocks = computed(() => toBlocks(message.parts));
+
+/** When it ended, and how long it took. */
+const time = computed(() => {
+  const { startedAt, endedAt } = message;
+  if (!endedAt) return "";
+  const took = startedAt ? `, took ${formatDuration(Math.round((endedAt - startedAt) / 1000))}` : "";
+  return `${clockTime(endedAt)}${took}`;
+});
 
 const text = computed(() => (isWorking.value ? "" : replyText(message)));
 
@@ -85,6 +94,7 @@ function reply() {
       <IconButton small :icon="Hierarchy" label="Branch from here" @click="emit('branch')" />
       <!-- A press would clear the selection. -->
       <IconButton small :icon="Reply" label="Reply" @mousedown.prevent @click="reply" />
+      <span v-if="time" class="time">{{ time }}</span>
     </div>
   </article>
 </template>
@@ -117,9 +127,17 @@ function reply() {
   justify-self: start;
 }
 
+.time {
+  margin-left: var(--space-2);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The icon, not its larger hit area, lines up with the text. */
 .actions {
   display: flex;
+  align-items: center;
   margin: calc(-1 * var(--space-2)) 0 0 -5px;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
