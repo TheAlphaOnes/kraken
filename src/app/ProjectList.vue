@@ -5,6 +5,7 @@ import {
   Activity,
   Archive,
   ArchiveBox,
+  CheckCircle,
   FolderConnection,
   Hierarchy,
   ChatPlus,
@@ -21,6 +22,7 @@ import {
   Pen,
   Trash2,
   TriangleWarning,
+  X,
 } from "reicon-vue";
 import { shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
@@ -30,7 +32,8 @@ import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { useSidebarStore } from "./sidebar-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
-import { projectApi, type ProjectInfo } from "../features/project/api";
+import { projectApi, type CloneSnapshot, type CloneStage, type ProjectInfo } from "../features/project/api";
+import { useCloneStore } from "../features/project/clone-store";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
 import Button from "../ui/Button.vue";
@@ -47,6 +50,7 @@ const WORTH_HIDING = 4;
 
 const store = useProjectStore();
 const { projects, openPath, isReady, error } = storeToRefs(store);
+const clones = useCloneStore();
 const chats = useChatsStore();
 const sidebar = useSidebarStore();
 const terminals = useTerminalsStore();
@@ -285,6 +289,35 @@ function showClone() {
   store.isCloning = true;
 }
 
+function cloneLabel(clone: CloneSnapshot): string {
+  const found = clone.address.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/);
+  return found?.[1] ?? clone.name;
+}
+
+const CLONE_STAGES: Record<CloneStage, string> = {
+  connecting: "Connecting",
+  counting: "Counting objects",
+  receiving: "Receiving objects",
+  resolving: "Resolving deltas",
+  checkout: "Checking out files",
+};
+
+function cloneSummary(clone: CloneSnapshot): string {
+  if (clone.phase === "running") {
+    const parts = [CLONE_STAGES[clone.stage]];
+    if (clone.percent !== null) parts.push(`${clone.percent}%`);
+    if (clone.stalled) parts.push("Waiting for the server…");
+    return parts.join(" · ");
+  }
+  if (clone.phase === "done") return "Cloned";
+  if (clone.phase === "cancelled") return "Cancelled";
+  return "Could not clone";
+}
+
+function cloneAction(action: Promise<unknown>) {
+  action.catch((reason) => (error.value = String(reason)));
+}
+
 function addMenu(event: MouseEvent) {
   openMenu(event, "Add a project", [
     { label: "Open a folder", icon: FolderAdd, run: () => void chooseProject() },
@@ -371,6 +404,57 @@ function rhythmOf({ messages }: Chat): Rhythm {
     <p v-if="error ?? chats.error" class="note problem" role="alert">
       {{ error ?? chats.error }}
     </p>
+
+    <ul v-if="clones.clones.length > 0" class="clones" aria-label="Clones">
+      <li v-for="clone in clones.clones" :key="clone.id" class="clone-row" :class="clone.phase">
+        <button type="button" class="clone-open" :title="clone.destination" @click="showClone">
+          <span class="clone-line">
+            <BrailleLoader v-if="clone.phase === 'running'" rhythm="work" />
+            <TriangleWarning v-else-if="clone.phase === 'failed'" class="clone-failed" :size="14" aria-hidden="true" />
+            <CheckCircle v-else-if="clone.phase === 'done'" class="clone-done" :size="14" aria-hidden="true" />
+            <X v-else class="clone-cancelled" :size="14" aria-hidden="true" />
+            <span class="clone-name">{{ cloneLabel(clone) }}</span>
+          </span>
+          <span class="clone-state">{{ cloneSummary(clone) }}</span>
+        </button>
+        <span class="clone-actions">
+          <button
+            v-if="clone.phase === 'running'"
+            type="button"
+            class="clone-action"
+            @click="cloneAction(clones.cancel(clone.id))"
+          >
+            Cancel
+          </button>
+          <button
+            v-else-if="clone.phase === 'done'"
+            type="button"
+            class="clone-action"
+            @click="cloneAction(clones.open(clone.id))"
+          >
+            Open
+          </button>
+          <button v-else type="button" class="clone-action" @click="cloneAction(clones.retry(clone.id))">
+            Retry
+          </button>
+          <IconButton
+            v-if="clone.phase !== 'running'"
+            small
+            :icon="X"
+            label="Dismiss"
+            @click="cloneAction(clones.discard(clone.id))"
+          />
+        </span>
+        <span v-if="clone.phase === 'running'" class="clone-bar" aria-hidden="true">
+          <span
+            class="clone-fill"
+            data-progress
+            :class="{ unknown: clone.percent === null, stalled: clone.stalled }"
+            :style="clone.percent !== null ? { width: `${clone.percent}%` } : undefined"
+          />
+        </span>
+      </li>
+    </ul>
 
     <div v-if="isReady && projects.length === 0" class="empty">
       <p>A project is a folder. Its chats, drawings and terminals stay with it.</p>
@@ -949,6 +1033,147 @@ button .project-name:hover {
   color: var(--text-secondary);
   font-size: var(--text-small);
   line-height: 1.5;
+}
+
+/* A clone that runs or just ended, above the sessions. */
+.clones {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.clone-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--radius-medium);
+  color: var(--text-secondary);
+}
+
+.clone-row:hover {
+  background: var(--bg-hover);
+}
+
+.clone-open {
+  display: grid;
+  flex: 1;
+  gap: 0;
+  min-width: 0;
+  padding: 7px var(--inset);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.clone-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 20px;
+}
+
+.clone-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clone-state {
+  height: 16px;
+  padding-left: calc(14px + var(--space-2));
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clone-actions {
+  --control-size: 24px;
+  --hit-target: 24px;
+
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding-right: 6px;
+}
+
+.clone-action {
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.clone-action:hover {
+  color: var(--text-primary);
+}
+
+.clone-failed {
+  flex: none;
+  color: var(--text-danger);
+}
+
+.clone-done {
+  flex: none;
+  color: var(--text-success);
+}
+
+.clone-cancelled {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.clone-bar {
+  position: absolute;
+  right: var(--inset);
+  bottom: 2px;
+  left: var(--inset);
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--bg-hover);
+  pointer-events: none;
+}
+
+.clone-fill {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+  transition: width var(--duration-standard) var(--ease-out);
+}
+
+.clone-fill.unknown {
+  width: 30%;
+  animation: clone-slide 1.2s var(--ease-out) infinite;
+}
+
+.clone-fill.stalled {
+  background: var(--text-warning);
+}
+
+@keyframes clone-slide {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(340%);
+  }
 }
 
 .empty p,

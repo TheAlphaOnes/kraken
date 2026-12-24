@@ -1,5 +1,6 @@
 //! The folders the user works in.
 
+pub mod clone;
 pub mod files;
 pub mod github;
 mod git;
@@ -329,23 +330,6 @@ pub async fn project_choose(
     let Some(choice) = choice else { return Ok(None) };
     let folder = choice.into_path().map_err(|error| error.to_string())?;
     projects.add(&app, &folder).map(Some)
-}
-
-/// Asks where, gets a repository of the internet there, and adds it to the list. Nothing after a cancel.
-#[tauri::command]
-pub async fn project_clone(
-    app: AppHandle,
-    projects: State<'_, Projects>,
-    address: String,
-) -> Result<Option<ProjectInfo>, String> {
-    let dialog = app.dialog().file().set_title("Choose where the new folder goes");
-    let folder = spawn_blocking(move || {
-        let Some(home) = dialog.blocking_pick_folder() else { return Ok(None) };
-        github::clone(&address, &home.into_path().map_err(|error| error.to_string())?).map(Some)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
-    folder.map(|folder| projects.add(&app, &folder)).transpose()
 }
 
 /// Puts a project in front.
