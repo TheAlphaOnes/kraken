@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, shallowRef } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { filesOf, projectApi, type ProjectInfo } from "./api";
 
 /**
@@ -9,10 +9,14 @@ import { filesOf, projectApi, type ProjectInfo } from "./api";
 export const useProjectStore = defineStore("project", () => {
   const projects = shallowRef<ProjectInfo[]>([]);
   const openPath = shallowRef<string | null>(null);
+  /** The worktree of the open chat. Null when it works in the folder of the project. */
+  const worktree = shallowRef<string | null>(null);
+  /** Where the files, the terminals and the agent of the open chat are. */
+  const folder = computed(() => worktree.value ?? openPath.value);
   /** False until the list from last time is there. */
   const isReady = shallowRef(false);
   const error = shallowRef<string | null>(null);
-  /** Goes up when files in the open project change, whoever changed them. */
+  /** Goes up when files in the open project or its worktree change, whoever changed them. */
   const revision = shallowRef(0);
 
   const project = computed(() => projects.value.find(({ path }) => path === openPath.value) ?? null);
@@ -57,11 +61,16 @@ export const useProjectStore = defineStore("project", () => {
     });
   }
 
+  watch([openPath, worktree], ([, worktree]) => {
+    // Changes that nobody reports show with the next look, so the work goes on.
+    projectApi.enter(worktree).catch((reason) => (error.value = String(reason)));
+  });
+
   let files: { project: string; revision: number; list: Promise<string[]> } | null = null;
 
   /** Every file that Git does not ignore. Read again only after a change. */
   function listFiles(): Promise<string[]> {
-    const path = openPath.value;
+    const path = folder.value;
     if (!path) return Promise.resolve([]);
     if (files?.project !== path || files.revision !== revision.value) {
       files = { project: path, revision: revision.value, list: filesOf(path).all() };
@@ -76,11 +85,11 @@ export const useProjectStore = defineStore("project", () => {
   }).finally(() => (isReady.value = true));
   projectApi
     .onChange((path) => {
-      if (path === openPath.value) revision.value++;
+      if (path === openPath.value || path === folder.value) revision.value++;
     })
     .catch((reason) => (error.value = String(reason)));
 
-  return { projects, project, openPath, isReady, error, revision, open, choose, remove, listFiles };
+  return { projects, project, openPath, worktree, folder, isReady, error, revision, open, choose, remove, listFiles };
 });
 
 /** Puts files whose name matches before files whose folder matches. */

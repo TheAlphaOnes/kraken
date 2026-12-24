@@ -2,10 +2,14 @@ import { readAttachment } from "../attachments";
 import { replyText, type Message, type UserMessage } from "../conversation";
 import type { Prompt } from "./api";
 
-/** Puts the last message in words for an agent that can read files itself. */
+/**
+ * Puts the last message in words for an agent that can read files itself.
+ * `home` leads to the drawings and the skills of the project, which a worktree may not have.
+ */
 export async function toPrompt(
   messages: readonly Message[],
   withHistory: boolean,
+  home: string,
 ): Promise<Omit<Prompt, "model" | "effort" | "mode" | "isRisky">> {
   const last = messages[messages.length - 1];
   if (last?.role !== "user") throw new Error("There is no message to answer.");
@@ -20,13 +24,13 @@ export async function toPrompt(
     text ? [`The newest output of the terminal “${label}”:\n\n${text}`] : [],
   );
   const projectSkills = mentions.flatMap(({ kind, id, label }) =>
-    kind === "projectSkill" ? [`Use the skill “${label}”. Read its instructions first: ${id}`] : [],
+    kind === "projectSkill" ? [`Use the skill “${label}”. Read its instructions first: ${home}${id}`] : [],
   );
 
   // A command such as `/compact` would take the earlier messages as its words.
-  const history = withHistory && !last.command ? historyText(messages.slice(0, -1)) : "";
+  const history = withHistory && !last.command ? historyText(messages.slice(0, -1), home) : "";
   return {
-    text: [history, wordsOf(last), ...projectSkills, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
+    text: [history, wordsOf(last, home), ...projectSkills, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
     command: last.command ?? null,
     skills: mentions.flatMap(({ kind, id }) => (kind === "skill" ? [id] : [])),
     images: images.map(({ mediaType, data }) => ({ mediaType, data })),
@@ -34,29 +38,30 @@ export async function toPrompt(
 }
 
 /** What the user wrote, with the words that it answers. */
-function wordsOf(message: UserMessage): string {
+function wordsOf(message: UserMessage, home: string): string {
   const { replyTo, command } = message;
-  if (!replyTo) return askedText(message);
+  if (!replyTo) return askedText(message, home);
   const quote = `This answers these words of ${replyTo.agent}:\n${replyTo.text.replace(/^/gm, "> ")}`;
   // What follows a command are its words, so they stay first.
-  return (command ? [askedText(message), quote] : [quote, askedText(message)]).join("\n\n");
+  return (command ? [askedText(message, home), quote] : [quote, askedText(message, home)]).join("\n\n");
 }
 
-function askedText({ content }: UserMessage): string {
+function askedText({ content }: UserMessage, home: string): string {
   return content
     .map((piece) => {
       if (typeof piece === "string") return piece;
       if (piece.kind === "skill") return `$${piece.id}`;
-      return piece.kind === "file" || piece.kind === "drawing" ? `@${piece.id}` : piece.label;
+      if (piece.kind === "drawing") return `@${home}${piece.id}`;
+      return piece.kind === "file" ? `@${piece.id}` : piece.label;
     })
     .join("");
 }
 
-function historyText(messages: readonly Message[]): string {
+function historyText(messages: readonly Message[], home: string): string {
   const turns = messages
     .map((message) =>
       message.role === "user"
-        ? `User: ${message.command ? `/${message.command} ` : ""}${wordsOf(message)}`
+        ? `User: ${message.command ? `/${message.command} ` : ""}${wordsOf(message, home)}`
         : `Assistant: ${replyText(message)}`,
     )
     .join("\n\n");

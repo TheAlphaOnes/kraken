@@ -16,7 +16,7 @@ import { readPatch, type Line } from "./patch";
 /** What changed since the last commit, one file at a time. */
 const emit = defineEmits<{ open: [path: string]; send: [comments: Comment[]] }>();
 
-const { openPath } = storeToRefs(useProjectStore());
+const { folder } = storeToRefs(useProjectStore());
 const changes = useChangesStore();
 const { files, isReady, error, active, looks, comments } = storeToRefs(changes);
 
@@ -60,7 +60,7 @@ const nameOf = ({ path, line }: Comment) => `${baseName(path)}, line ${line.numb
 let asked = 0;
 async function read() {
   const path = active.value?.path ?? null;
-  const project = openPath.value;
+  const project = folder.value;
   const turn = ++asked;
   if (!path || !project) {
     lines.value = [];

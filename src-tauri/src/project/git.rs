@@ -22,6 +22,8 @@ use super::files;
 
 /// A message waits for this before it goes to the agent.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// Writing all files of a large repository takes longer.
+const LONG_PATIENCE: Duration = Duration::from_secs(120);
 /// Larger files are never copied into the repository.
 const LARGEST_FILE: u64 = 10 * 1024 * 1024;
 /// More than this is a folder that `.gitignore` forgot.
@@ -68,6 +70,144 @@ pub struct Touched {
     file: Earlier,
     /// What happened to the file since.
     kind: Kind,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch {
+    /// With the name of its remote when it is only there, such as `origin/main`.
+    name: String,
+    is_remote: bool,
+    /// The folder that has it open. Git allows one for each branch.
+    folder: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Head {
+    /// `None` when a commit without a branch is open.
+    branch: Option<String>,
+    /// The short name of the commit. `None` before the first one.
+    commit: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Worktree {
+    path: String,
+    branch: String,
+}
+
+/// What is open. `None` outside of a repository.
+pub fn head(root: &Path) -> Result<Option<Head>, String> {
+    if !has_git(root) {
+        return Ok(None);
+    }
+    // Both fail when there is none, which is no problem.
+    let ask = |args: &[&str]| run(root, None, args, b"").ok().map(|name| first_line(&name));
+    let branch = ask(&["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let commit = ask(&["rev-parse", "--verify", "--quiet", "--short", "HEAD^{commit}"]);
+    if branch.is_none() && commit.is_none() {
+        // Says why, for example that the folder belongs to another user.
+        run(root, None, &["rev-parse", "--git-dir"], b"")?;
+    }
+    Ok(Some(Head { branch, commit }))
+}
+
+/// Every branch, the last used first. One of a remote only when there is no own one of that name.
+pub fn branches(root: &Path) -> Result<Vec<Branch>, String> {
+    let format = "--format=%(refname)%09%(symref)%09%(worktreepath)";
+    let output = run(root, None, &["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"], b"")?;
+    let output = String::from_utf8_lossy(&output);
+    let refs: Vec<_> = output.lines().filter_map(|line| line.split_once('\t')).collect();
+    let own: HashSet<&str> = refs.iter().filter_map(|(name, _)| name.strip_prefix("refs/heads/")).collect();
+    let branches = refs.iter().filter_map(|(name, rest)| {
+        let (points_to, folder) = rest.split_once('\t')?;
+        let folder = (!folder.is_empty()).then(|| folder.to_owned());
+        if let Some(name) = name.strip_prefix("refs/heads/") {
+            return Some(Branch { name: name.to_owned(), is_remote: false, folder });
+        }
+        let name = name.strip_prefix("refs/remotes/")?;
+        let (_, short) = name.split_once('/')?;
+        // `origin/HEAD` is another name for one of the others.
+        let is_new = points_to.is_empty() && !own.contains(short);
+        is_new.then(|| Branch { name: name.to_owned(), is_remote: true, folder })
+    });
+    Ok(branches.collect())
+}
+
+/// Opens a branch, or makes it from what is open. Git refuses when that would lose changes.
+pub fn switch(root: &Path, name: &str, is_new: bool) -> Result<(), String> {
+    check_branch(root, name)?;
+    let remote = format!("refs/remotes/{name}");
+    let is_remote = !is_new && !has_ref(root, &format!("refs/heads/{name}")) && has_ref(root, &remote);
+    let how = if is_new { "--create" } else if is_remote { "--track" } else { "--no-guess" };
+    run_for(LONG_PATIENCE, root, None, &["switch", how, name], b"").map(drop)
+}
+
+/// Makes a folder of its own for a chat, on a new branch that begins at `base`.
+pub fn add_worktree(root: &Path, home: &Path, title: &str, base: &str) -> Result<Worktree, String> {
+    check_branch(root, base)?;
+    if head(root)?.is_none_or(|head| head.commit.is_none()) {
+        return Err("Make a first commit. A worktree begins at one.".to_owned());
+    }
+    let project = slug(&root.file_name().unwrap_or_default().to_string_lossy(), "project");
+    let name = slug(title, "work");
+    // Two projects can have the same name.
+    let home = home.join(format!("{project}-{:08x}", hash(root) as u32));
+    fs::create_dir_all(&home).map_err(|error| format!("Could not make the folder of the worktrees: {error}"))?;
+    let (branch, folder) = (1..)
+        .map(|count| if count == 1 { name.clone() } else { format!("{name}-{count}") })
+        .map(|name| (format!("kraken/{name}"), home.join(name)))
+        .find(|(branch, folder)| !folder.exists() && !has_ref(root, &format!("refs/heads/{branch}")))
+        .ok_or("There is no free name for the worktree.")?;
+    let place = folder.to_string_lossy();
+    run_for(LONG_PATIENCE, root, None, &["worktree", "add", "--no-track", "-b", &branch, &place, base], b"")?;
+    // The project can be a folder inside of the repository.
+    let prefix = first_line(&run(root, None, &["rev-parse", "--show-prefix"], b"")?);
+    let path = folder.join(prefix.trim_end_matches('/'));
+    if !path.is_dir() {
+        return Err(format!("The branch “{base}” does not have the folder of this project."));
+    }
+    Ok(Worktree { path: path.to_string_lossy().trim_end_matches('/').to_owned(), branch })
+}
+
+/// Removes the folder of a worktree. Its branch stays. Git refuses when it has changes that are not committed.
+pub fn remove_worktree(root: &Path, worktree: &Path) -> Result<(), String> {
+    let top = first_line(&run(worktree, None, &["rev-parse", "--show-toplevel"], b"")?);
+    // The user can hide new files from the status, and Git would not see them here either.
+    let args = ["-c", "status.showUntrackedFiles=all", "worktree", "remove", &top];
+    run_for(LONG_PATIENCE, root, None, &args, b"").map(drop)
+}
+
+/// It comes from the page, and must not be read as an option.
+fn check_branch(root: &Path, name: &str) -> Result<(), String> {
+    let is_name = !name.starts_with('-') && run(root, None, &["check-ref-format", &format!("refs/heads/{name}")], b"").is_ok();
+    is_name.then_some(()).ok_or_else(|| format!("“{name}” cannot be the name of a branch."))
+}
+
+fn has_ref(root: &Path, name: &str) -> bool {
+    run(root, None, &["show-ref", "--verify", "--quiet", name], b"").is_ok()
+}
+
+/// Letters and digits with a `-` between the words, for a branch and a folder.
+fn slug(text: &str, or: &str) -> String {
+    let lower = text.to_lowercase();
+    let words = lower.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
+    let mut slug = String::new();
+    for word in words {
+        if slug.len() + word.len() > 40 {
+            break;
+        }
+        if !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.push_str(word);
+    }
+    if slug.is_empty() { or.to_owned() } else { slug }
+}
+
+/// The same for the same folder, also in later versions of the app.
+fn hash(path: &Path) -> u64 {
+    path.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// All that changed since the last commit. `None` outside of a repository.
@@ -300,6 +440,10 @@ impl Drop for Index {
 }
 
 fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+    run_for(PATIENCE, root, index, args, input)
+}
+
+fn run_for(patience: Duration, root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
     let mut command = Command::new("git");
     command
         .current_dir(root)
@@ -309,6 +453,8 @@ fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Resul
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
+        // Nobody could answer.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -325,7 +471,7 @@ fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Resul
     // Fails when Git ends early, which its status tells.
     thread::spawn(move || drop(stdin.write_all(&input)));
     let (output, problem) = (read(stdout), read(stderr));
-    let deadline = Instant::now() + PATIENCE;
+    let deadline = Instant::now() + patience;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             break status;
@@ -496,6 +642,53 @@ mod tests {
         let listed = changes(&repo.root()).unwrap().unwrap();
         assert_eq!(listed, [Change { path: "video".into(), kind: Kind::Added, added: None, removed: None }]);
         assert_eq!(patch(&repo.root(), "video").unwrap(), "");
+    }
+
+    #[test]
+    fn branches_and_worktrees() {
+        let repo = Repo::new("branches");
+        let root = repo.root();
+        let home = repo.0.with_extension("worktrees");
+        assert!(add_worktree(&root, &home, "x", "main").is_err(), "there is no commit yet");
+        repo.commit();
+        repo.git(&["branch", "-M", "main"]);
+        repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        repo.git(&["update-ref", "refs/remotes/origin/other", "HEAD"]);
+        repo.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        let names = || branches(&root).unwrap().into_iter().map(|branch| branch.name).collect::<HashSet<_>>();
+        assert_eq!(names(), HashSet::from(["main".to_owned(), "origin/other".to_owned()]));
+
+        switch(&root, "feature/a", true).unwrap();
+        assert_eq!(head(&root).unwrap().unwrap().branch.as_deref(), Some("feature/a"));
+        assert!(switch(&root, "--detach", false).is_err());
+        assert!(switch(&root, "a b", true).is_err());
+        repo.write("app/a.txt", "other\n");
+        repo.commit();
+        repo.write("app/a.txt", "not committed\n");
+        assert!(switch(&root, "main", false).unwrap_err().contains("a.txt"), "nothing is lost");
+        assert_eq!(repo.read("app/a.txt").unwrap(), "not committed\n");
+
+        let first = add_worktree(&root, &home, "Fix the login: page!", "main").unwrap();
+        let second = add_worktree(&root, &home, "Fix the login page", "main").unwrap();
+        assert_eq!((first.branch.as_str(), second.branch.as_str()), ("kraken/fix-the-login-page", "kraken/fix-the-login-page-2"));
+        let path = Path::new(&first.path);
+        assert!(path.ends_with("fix-the-login-page/app"));
+        assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "one\ntwo\n");
+        assert_eq!(changes(path).unwrap(), Some(vec![]));
+        fs::write(path.join("a.txt"), "work").unwrap();
+        assert_eq!(changes(path).unwrap().unwrap().len(), 1);
+        assert!(snapshot(path).unwrap().is_some());
+
+        assert!(remove_worktree(&root, path).is_err(), "it has changes");
+        repo.git(&["config", "status.showUntrackedFiles", "no"]);
+        fs::write(Path::new(&second.path).join("new.txt"), "work").unwrap();
+        assert!(remove_worktree(&root, Path::new(&second.path)).is_err(), "it has a new file");
+        fs::remove_file(Path::new(&second.path).join("new.txt")).unwrap();
+        assert!(path.exists());
+        remove_worktree(&root, Path::new(&second.path)).unwrap();
+        assert!(!Path::new(&second.path).exists());
+        assert!(names().contains("kraken/fix-the-login-page-2"), "the branch stays");
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

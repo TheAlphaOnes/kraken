@@ -30,11 +30,13 @@ export const projectApi = {
   /** Asks for a folder and adds it to the list. Null after a cancel. */
   choose: () => invoke<ProjectInfo | null>("project_choose"),
   open: (project: string) => invoke<void>("project_open", { project }),
+  /** Watches the worktree of the chat in front too, or none. */
+  enter: (worktree: string | null) => invoke<void>("project_enter", { worktree }),
   /** Takes it out of the list. The files stay. */
   remove: (project: string) => invoke<void>("project_remove", { project }),
   /** Takes a full path. */
   reveal: (fullPath: string) => revealItemInDir(fullPath),
-  /** Only the open project is watched. */
+  /** Only the open project and its worktree in front are watched. */
   onChange: (handler: (project: string) => void) =>
     listen<string>("project-changed", ({ payload }) => handler(payload)),
 };
