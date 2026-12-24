@@ -136,11 +136,11 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
     <div class="page">
       <header class="header">
         <IconButton ref="back" class="back" :icon="ArrowLeft" label="Back" @click="goBack" />
-        <h1 id="add-agent-title" class="heading">{{ usesCommand ? "Use a command" : "Add an agent" }}</h1>
+        <h1 id="add-agent-title" class="heading">{{ usesCommand ? "Add with a command" : "Add an agent" }}</h1>
         <Button v-if="!usesCommand" @click="usesCommand = true">Use a command</Button>
       </header>
 
-      <AgentCommandForm v-if="usesCommand" @added="emit('close')" />
+      <AgentCommandForm v-if="usesCommand" @added="emit('close')" @cancel="usesCommand = false" />
       <template v-else>
         <label class="search">
           <Magnifier :size="16" aria-hidden="true" />
