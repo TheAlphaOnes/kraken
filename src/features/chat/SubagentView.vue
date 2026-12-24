@@ -136,6 +136,8 @@ const task = computed<UserMessage>(() => ({
 }
 
 .messages {
+  user-select: text;
+  -webkit-user-select: text;
   display: grid;
   gap: calc(var(--space-6) + var(--space-2));
   max-width: var(--composer-width);

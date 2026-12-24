@@ -2,10 +2,10 @@
 import { storeToRefs } from "pinia";
 import {
   defineAsyncComponent,
-  computed,
   nextTick,
   onBeforeUnmount,
   onMounted,
+  provide,
   shallowRef,
   useTemplateRef,
   watch,
@@ -29,6 +29,7 @@ import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import ProjectList from "./ProjectList.vue";
+import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import ViewStage from "./ViewStage.vue";
@@ -49,8 +50,6 @@ const DrawingSessions = defineAsyncComponent(() => import("../features/diagrams/
 const TerminalSessions = defineAsyncComponent(() => import("../features/terminal/TerminalSessions.vue"));
 
 const activeView = shallowRef<ViewId>("agent");
-/** The views whose right sidebar carries the faint kraken watermark. */
-const ghost = computed(() => ["agent", "editor", "changes", "graph", "terminal"].includes(activeView.value));
 const chatActions = useChatActions(activeView);
 
 const shell = useTemplateRef("shell");
@@ -64,7 +63,15 @@ const { activePath } = storeToRefs(openFiles);
 const { isOpen: showsWorktrees } = storeToRefs(useWorktreesStore());
 const { open, handleRename, handleRemoval } = openFiles;
 
-function openFile(path: string, place?: Match) {
+/** A file that an agent named in a chat. */
+provide(OPEN_LOCAL, (address) => {
+  const { path, line } = splitAddress(address);
+  // Agents also write the whole path. The editor opens only what is in the project.
+  const inProject = folder.value && path.startsWith(`${folder.value}/`) ? path.slice(folder.value.length + 1) : path;
+  openFile(inProject.replace(/^\.\//, ""), line ? { line, column: 0, length: 0 } : undefined);
+});
+
+function openFile(path: string, place?: Pick<Match, "line" | "column" | "length">) {
   activeView.value = "editor";
   void open(path, place && { line: place.line, column: place.column, length: place.length });
 }
@@ -134,7 +141,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 
 <template>
   <SplashScreen />
-  <AppShell ref="shell" v-model:active-view="activeView" :ghost="ghost">
+  <AppShell ref="shell" v-model:active-view="activeView" :has-right="!isOwnView(activeView)">
     <template #left-header>
       <span class="brand">KrakenCode</span>
     </template>
@@ -178,7 +185,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
       <UsageView v-else-if="activeView === 'usage'" />
-      <ToolboxView v-else-if="activeView === 'toolbox'" />
+      <ToolboxView v-else-if="activeView === 'toolbox'" @open="openFile" />
       <SettingsView v-else />
     </ViewStage>
 

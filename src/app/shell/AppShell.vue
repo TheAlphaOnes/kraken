@@ -10,8 +10,8 @@ import { useSidePanel } from "./side-panel";
 import { useWindowControls } from "./window-controls";
 
 const activeView = defineModel<ViewId>("activeView", { required: true });
-/** Shows the faint kraken watermark behind the right sidebar's content. */
-const { ghost } = defineProps<{ ghost?: boolean }>();
+/** Some views have nothing for the right sidebar. They get its place, and it comes back after them. */
+const { hasRight } = defineProps<{ hasRight: boolean }>();
 
 const left = useSidePanel("left");
 const right = useSidePanel("right");
@@ -32,7 +32,8 @@ function handleShortcut(event: KeyboardEvent) {
   }
   if (!hasMainModifier(event) || event.shiftKey || event.repeat || event.code !== "KeyB") return;
   event.preventDefault();
-  (event.altKey ? right : left).toggle();
+  if (!event.altKey) left.toggle();
+  else if (hasRight) right.toggle();
 }
 
 onMounted(() => window.addEventListener("keydown", handleShortcut));
@@ -70,6 +71,7 @@ defineExpose({
           v-model:active-view="activeView"
           :left-open="leftOpen"
           :right-open="rightOpen"
+          :has-right="hasRight"
           :shortcuts="shortcuts"
           @toggle-left="left.toggle"
           @toggle-right="right.toggle"
@@ -80,12 +82,12 @@ defineExpose({
     <SidePanel
       side="right"
       label="Right sidebar"
-      :open="rightOpen"
+      :open="rightOpen && hasRight"
       :width="rightWidth"
       @resize="right.resize"
       @reset-width="right.resetWidth"
     >
-      <div v-if="ghost" class="ghost" aria-hidden="true">
+      <div class="ghost" aria-hidden="true">
         <img :src="banner" alt="" draggable="false" />
       </div>
       <div class="panel-body">

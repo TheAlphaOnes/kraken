@@ -1,7 +1,301 @@
-<script setup lang="ts"></script>
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { Magnifier } from "reicon-vue";
+import { storeToRefs } from "pinia";
+import { hasMainModifier, shortcutLabel } from "../../../lib/platform";
+import Button from "../../../ui/Button.vue";
+import Switch from "../../../ui/Switch.vue";
+import { useChatsStore } from "../../chat/chats-store";
+import OpenProject from "../../project/OpenProject.vue";
+import { useProjectStore } from "../../project/project-store";
+import type { Clash, Server } from "./api";
+import ImportServers from "./ImportServers.vue";
+import ServerForm from "./ServerForm.vue";
+import ServerPage from "./ServerPage.vue";
+import { useServersStore } from "./servers-store";
+
+/** The servers of the user, set up once for all agents. */
+const store = useServersStore();
+const chats = useChatsStore();
+const { openPath } = storeToRefs(useProjectStore());
+const id = useId();
+const field = useTemplateRef<HTMLInputElement>("field");
+const list = useTemplateRef<HTMLElement>("list");
+
+/** What stands in the place of the list. The id is the one of a server. */
+type Step = { type: "add" } | { type: "import" } | { type: "server"; id: string } | { type: "edit"; id: string };
+const step = shallowRef<Step | null>(null);
+const chosen = computed(() => {
+  const now = step.value;
+  return now && "id" in now ? store.servers.find((server) => server.id === now.id) : undefined;
+});
+
+const query = shallowRef("");
+const shown = computed(() => {
+  const wanted = query.value.trim().toLowerCase();
+  const tools = ({ tools }: Server) => tools?.map(({ name }) => name).join(" ") ?? "";
+  return store.servers.filter((server) =>
+    `${server.name} ${server.line} ${tools(server)}`.toLowerCase().includes(wanted),
+  );
+});
+const hasGroups = computed(() => store.servers.some(({ project }) => project));
+const groupOf = (server: Server) => (server.project ? "This project" : "All projects");
+
+const activeId = shallowRef("");
+const activeIndex = computed(() =>
+  Math.max(
+    0,
+    shown.value.findIndex((server) => server.id === activeId.value),
+  ),
+);
+
+function stateOf({ isOn, problem, needsSignIn, tools }: Server): { text: string; isProblem?: boolean } {
+  if (!isOn) return { text: "Off" };
+  if (needsSignIn) return { text: "Needs a sign-in", isProblem: true };
+  if (problem) return { text: "Does not work", isProblem: true };
+  return { text: tools ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"}` : "" };
+}
+
+function handleKey(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  const { length } = shown.value;
+  const move = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+  const server = shown.value[activeIndex.value];
+  if (move !== 0 && length > 0) activeId.value = shown.value[(activeIndex.value + move + length) % length].id;
+  else if (event.key === "Enter" && server && hasMainModifier(event)) void store.setOn(server, !server.isOn);
+  else if (event.key === "Enter" && server) step.value = { type: "server", id: server.id };
+  else if (event.key === "Escape" && query.value) query.value = "";
+  else return;
+  event.preventDefault();
+}
+
+watch(query, () => (activeId.value = ""));
+watch(activeIndex, () => list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), {
+  flush: "post",
+});
+
+async function focusList() {
+  await nextTick();
+  field.value?.focus({ preventScroll: true });
+}
+
+function goBack() {
+  step.value = null;
+  void focusList();
+}
+
+// It can be removed, or belong to another project.
+watch([openPath, chosen], () => {
+  if (step.value && "id" in step.value && !chosen.value && store.isLoaded) step.value = null;
+});
+
+function clashText({ agent, names, isManaged }: Clash): string {
+  if (isManaged) return `${agent} gets no servers from here, because your organization decides them.`;
+  return `${agent} has its own ${names.map((name) => `“${name}”`).join(", ")} and uses ${names.length === 1 ? "that one" : "those"}.`;
+}
+
+/** An agent that already runs keeps the servers that it started with. */
+const isLate = computed(() => store.isChanged && chats.allChats().some(({ session }) => session));
+
+const load = () => void store.load();
+onMounted(() => {
+  load();
+  void focusList();
+  // A chat can have started a server meanwhile.
+  window.addEventListener("focus", load);
+});
+onBeforeUnmount(() => window.removeEventListener("focus", load));
+</script>
 
 <template>
-  <section class="page" aria-label="Servers"></section>
+  <OpenProject v-if="!openPath" text="Open a project to set up servers for your agents." />
+  <ServerForm v-else-if="step?.type === 'add'" @close="goBack" />
+  <ImportServers v-else-if="step?.type === 'import'" @close="goBack" />
+  <ServerForm
+    v-else-if="step?.type === 'edit' && chosen"
+    :server="chosen"
+    @close="step = { type: 'server', id: chosen.id }"
+  />
+  <ServerPage
+    v-else-if="step?.type === 'server' && chosen"
+    :key="chosen.id"
+    :server="chosen"
+    @close="goBack"
+    @edit="step = { type: 'edit', id: chosen.id }"
+  />
+
+  <section v-else class="page" aria-label="Servers">
+    <div class="top">
+      <label class="search">
+        <Magnifier :size="16" aria-hidden="true" />
+        <input
+          ref="field"
+          v-model="query"
+          class="field"
+          type="text"
+          role="combobox"
+          placeholder="Search servers"
+          aria-label="Search servers"
+          aria-expanded="true"
+          :aria-controls="id"
+          :aria-activedescendant="shown.length > 0 ? `${id}-${activeIndex}` : undefined"
+          autocomplete="off"
+          spellcheck="false"
+          @keydown="handleKey"
+        />
+      </label>
+      <template v-if="store.servers.length > 0">
+        <button type="button" class="back import" @click="step = { type: 'import' }">Import</button>
+        <Button @click="step = { type: 'add' }">Add a server</Button>
+      </template>
+    </div>
+
+    <p v-if="store.problem" class="note problem" role="alert">{{ store.problem }}</p>
+
+    <div v-if="store.isLoaded && store.servers.length === 0" class="empty">
+      <h2 class="empty-title">Set up a server once, for all agents</h2>
+      <p class="empty-text">
+        Servers give tools to an agent, such as your issues, a database or the documentation of a library. Every agent
+        in KrakenCode gets the ones that you add here.
+      </p>
+      <div class="empty-actions">
+        <Button variant="primary" @click="step = { type: 'add' }">Add a server</Button>
+        <Button @click="step = { type: 'import' }">Import from your agents</Button>
+      </div>
+    </div>
+
+    <template v-else>
+      <!-- Pressing the mouse here must not take the focus out of the search. -->
+      <div :id="id" ref="list" class="list" role="listbox" aria-label="Servers" @mousedown.prevent>
+        <template v-for="(server, i) in shown" :key="server.id">
+          <p
+            v-if="hasGroups && (i === 0 || groupOf(server) !== groupOf(shown[i - 1]))"
+            class="group"
+            role="presentation"
+          >
+            {{ groupOf(server) }}
+          </p>
+          <div
+            :id="`${id}-${i}`"
+            class="entry server"
+            :class="{ active: i === activeIndex, off: !server.isOn }"
+            role="option"
+            :aria-selected="i === activeIndex"
+            @mousemove="activeId = server.id"
+            @click="step = { type: 'server', id: server.id }"
+          >
+            <span class="name">{{ server.name }}</span>
+            <span class="line" :title="server.line">{{ server.line }}</span>
+            <span class="age" :class="{ problem: stateOf(server).isProblem }" :title="server.problem ?? undefined">
+              {{ stateOf(server).text }}
+            </span>
+            <Switch
+              tabindex="-1"
+              :aria-label="`Use ${server.name}`"
+              :model-value="server.isOn"
+              @click.stop
+              @update:model-value="store.setOn(server, $event)"
+            />
+          </div>
+        </template>
+        <p v-if="store.isLoaded && shown.length === 0" class="note">No server matches “{{ query.trim() }}”.</p>
+        <p v-for="clash in store.clashes" :key="clash.agent" class="note">{{ clashText(clash) }}</p>
+      </div>
+
+      <footer class="footer">
+        <span class="hint">{{ isLate ? "Open chats get the changes when their agent starts again." : "" }}</span>
+        <span class="keys" aria-hidden="true">
+          <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
+          <span><kbd>↵</kbd> Open</span>
+          <span
+            ><kbd>{{ shortcutLabel("↵") }}</kbd> On or off</span
+          >
+        </span>
+      </footer>
+    </template>
+  </section>
 </template>
 
 <style scoped src="../../../ui/list-page.css"></style>
+<style scoped>
+.top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding-right: var(--space-3);
+}
+
+.search {
+  flex: 1;
+}
+
+.import {
+  color: var(--text-secondary);
+}
+
+.server {
+  height: 44px;
+}
+
+.name {
+  flex: none;
+  width: 160px;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.off .name {
+  color: var(--text-tertiary);
+}
+
+.line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.age.problem {
+  color: var(--text-warning);
+}
+
+.group {
+  margin: 0;
+  padding: var(--space-4) var(--space-3) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.group:first-child {
+  padding-top: var(--space-2);
+}
+
+.empty {
+  max-width: 460px;
+  padding: var(--space-6) var(--space-3);
+}
+
+.empty-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.empty-text {
+  margin: var(--space-2) 0 0;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.empty-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-6);
+}
+</style>

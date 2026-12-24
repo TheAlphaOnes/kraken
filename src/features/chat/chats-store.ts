@@ -3,9 +3,9 @@ import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { notify } from "../../lib/notify";
 import { krakenOf } from "../project/kraken-api";
-import { gitOf } from "../project/git-api";
+import { gitOf, type Earlier } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
-import type { Agent, Connection, PastSession } from "./agents/agent";
+import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
@@ -19,8 +19,10 @@ import {
   chatTitle,
   closeApproval,
   closeReply,
+  type AgentEvent,
   type AgentMessage,
   type Approval,
+  type ChangedFiles,
   type Choice,
   type Message,
   type Subagent,
@@ -59,8 +61,12 @@ export interface Chat {
   worktreeFrom?: string;
   /** Of the agent that answered last. It goes on there, also after a restart. */
   session?: AgentSession;
+  /** An earlier message that is in the message box again, and what was in the box before. Not saved. */
+  editing?: { id: string; before: Draft | null };
   /** How full the memory of the agent is. Not saved, because the agent tells it again. */
   context?: Context;
+  /** What its agents left running, and what ended a moment ago. Not saved, because they end with the app. */
+  tasks: BackgroundTask[];
 }
 
 export interface Context {
@@ -74,6 +80,8 @@ export interface Context {
 
 /** While an agent writes, the chat is saved this often. */
 const SAVE_DELAY = 2000;
+/** And rests this many times as long as a save takes. */
+const SAVE_REST = 50;
 /** Agents that wait for a next message. Each one is a running program. */
 const MOST_WAITING = 3;
 
@@ -116,6 +124,8 @@ export const useChatsStore = defineStore("chats", () => {
     shownSubagent.value = id;
   }
 
+  const runningTasks = ({ tasks }: Chat): BackgroundTask[] => tasks.filter(({ endedAt }) => endedAt === undefined);
+
   const isWaiting = ({ messages }: Chat): boolean => {
     const last = messages[messages.length - 1];
     return last?.role === "agent" && last.approvals.length > 0;
@@ -125,6 +135,8 @@ export const useChatsStore = defineStore("chats", () => {
 
   const filesOf = (project: string) => krakenOf(project, "chats");
   const timers = new Map<string, number>();
+  /** How long the last save took. A chat is written whole each time, so a long one is saved less often. */
+  let saveTime = 0;
 
   // One after the other, so that a deleted chat is not written again.
   let last: Promise<unknown> = Promise.resolve();
@@ -142,10 +154,12 @@ export const useChatsStore = defineStore("chats", () => {
     return inOrder(async () => {
       const chat = all.get(id);
       if (!chat || !chat.isLoaded || chat.messages.length === 0) return;
+      const start = performance.now();
       await filesOf(chat.project).write(
         id,
         await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
       );
+      saveTime = performance.now() - start;
       chat.isSaved = true;
       error.value = null;
     });
@@ -155,7 +169,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (!timers.has(id))
       timers.set(
         id,
-        window.setTimeout(() => void save(id), SAVE_DELAY),
+        window.setTimeout(() => void save(id), Math.max(SAVE_DELAY, saveTime * SAVE_REST)),
       );
   }
   beforeLeaving(() => Promise.all([...timers.keys()].map(save)));
@@ -220,6 +234,7 @@ export const useChatsStore = defineStore("chats", () => {
       isSaved: false,
       isArchived: false,
       isWorking: false,
+      tasks: [],
       ...known,
     });
     return all.get(id) as Chat;
@@ -280,8 +295,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /**
    * Goes on in a new chat, up to and with one message, or with all of them. The
-   * two chats share nothing after that. A message of the user goes back to the
-   * message box, to ask it in another way.
+   * two chats share nothing after that.
    */
   async function branch(id: string, from?: string): Promise<void> {
     const chat = all.get(id);
@@ -294,13 +308,9 @@ export const useChatsStore = defineStore("chats", () => {
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
       const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
-      const last = messages[messages.length - 1];
-      const asked = from && last?.role === "user" ? last : null;
-      if (asked) messages.pop();
       // One without messages gets its name from the first one.
       const known = messages.length > 0 ? { ...header, messages, branchOf: title } : {};
       const created = add(project, { ...known, worktree, setup: { ...setup } });
-      if (asked) drafts.restore(created.id, asked);
       open(created.id);
       await save(created.id);
     } catch (reason) {
@@ -354,6 +364,7 @@ export const useChatsStore = defineStore("chats", () => {
     chat.messages = [];
     chat.queue = [];
     chat.isLoaded = false;
+    chat.tasks = [];
     if (activeIds.get(chat.project) === id) create(chat.project);
   }
 
@@ -439,6 +450,7 @@ export const useChatsStore = defineStore("chats", () => {
         agent: agent.id,
         connection: agent.connect(
           chat.project,
+          listenerOf(chat, agent),
           chat.worktree,
           chat.session?.agent === agent.id ? chat.session.id : undefined,
         ),
@@ -449,23 +461,91 @@ export const useChatsStore = defineStore("chats", () => {
     return current.connection;
   }
 
+  function listenerOf(chat: Chat, agent: Agent): Listener {
+    return {
+      tasks: (source, tasks) => {
+        // An archived chat has no list any more.
+        if (chat.isLoaded) chat.tasks = [...chat.tasks.filter((task) => task.source !== source), ...tasks];
+      },
+      // A reply that still ends looks for it by itself.
+      woke: () => {
+        if (!running.has(chat.id)) void goOn(chat, agent);
+      },
+    };
+  }
+
   function disconnect(id: string): void {
     connections.get(id)?.connection.close();
     connections.delete(id);
   }
 
-  /** A chat whose agent was closed goes on with a new one, which gets the messages. */
+  /** A chat whose agent was closed goes on with a new one, which gets the messages. Its background tasks would end. */
   function closeOldest(): void {
-    const waiting = [...connections.keys()].filter((id) => !running.has(id));
+    const isIdle = (id: string) => {
+      const chat = all.get(id);
+      return !running.has(id) && (!chat || runningTasks(chat).length === 0);
+    };
+    const waiting = [...connections.keys()].filter(isIdle);
     waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
+  }
+
+  /** An agent can work without it, so a failure only takes the undo away. */
+  async function remember(place: string): Promise<ChangedFiles | undefined> {
+    try {
+      const before = await gitOf(place).snapshot();
+      return before ? { place, before, paths: [] } : undefined;
+    } catch (reason) {
+      console.error("Could not remember the files before the reply.", reason);
+    }
+  }
+
+  /** Nothing for a reply that changed no files. */
+  async function compare({ place, before }: ChangedFiles): Promise<ChangedFiles | undefined> {
+    try {
+      const after = (await gitOf(place).snapshot()) ?? undefined;
+      const touched = await gitOf(place).touched([{ before, after }]);
+      return touched.length > 0 ? { place, before, after, paths: touched.map(({ path }) => path) } : undefined;
+    } catch (reason) {
+      console.error("Could not tell which files the reply changed.", reason);
+    }
   }
 
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
-    const { id: agentId, name: agent } = agents.agentOf(chat.setup);
+    const agent = agents.agentOf(chat.setup);
     const { id: model = null, effort = null } = chat.setup.model ?? {};
     const { mode } = chat.setup;
     const history = [...chat.messages];
+    await follow(chat, agent, async (signal) => {
+      if (chat.worktreeFrom && !chat.worktree) {
+        chat.worktree = await worktrees.make(chat.project, chat.title, chat.worktreeFrom);
+        chat.worktreeFrom = undefined;
+      }
+      // Stopped before the agent began.
+      if (signal.aborted) return [];
+      return connect(chat).answer(history, {
+        model,
+        effort,
+        mode,
+        isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
+        others: agents.kept.map(({ id }) => id).filter((id) => id !== agent.id),
+        signal,
+      });
+    });
+  }
+
+  /** The agent works by itself, because a background task ended. */
+  async function goOn(chat: Chat, agent: Agent): Promise<void> {
+    await follow(chat, agent, async (signal) => connections.get(chat.id)?.connection.goOn(signal) ?? []);
+  }
+
+  /** Writes a reply into the chat until it ends. */
+  async function follow(
+    chat: Chat,
+    agentInCharge: Agent,
+    begin: (signal: AbortSignal) => Promise<AsyncIterable<AgentEvent> | AgentEvent[]>,
+  ): Promise<void> {
+    const { id: agentId, name: agent } = agentInCharge;
     chat.messages.push({
       id: crypto.randomUUID(),
       role: "agent",
@@ -473,6 +553,7 @@ export const useChatsStore = defineStore("chats", () => {
       parts: [],
       approvals: [],
       status: "working",
+      startedAt: Date.now(),
     });
     // Read back, because only the reactive copy updates the view.
     const message = chat.messages[chat.messages.length - 1] as AgentMessage;
@@ -482,22 +563,10 @@ export const useChatsStore = defineStore("chats", () => {
     chat.isWorking = true;
     void save(chat.id);
     try {
-      if (chat.worktreeFrom && !chat.worktree) {
-        chat.worktree = await worktrees.make(chat.project, chat.title, chat.worktreeFrom);
-        chat.worktreeFrom = undefined;
-      }
-      // Stopped before the agent began.
-      const events = abort.signal.aborted
-        ? []
-        : connect(chat).answer(history, {
-            model,
-            effort,
-            mode,
-            isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
-            others: agents.kept.map(({ id }) => id).filter((id) => id !== agentId),
-            signal: abort.signal,
-          });
-      for await (const event of events) {
+      const events = await begin(abort.signal);
+      // The agent begins with the first event, so this is how the files were before.
+      message.files = await remember(chat.worktree ?? chat.project);
+      for await (const event of abort.signal.aborted ? [] : events) {
         if (abort.signal.aborted) break;
         if (event.type === "context") {
           chat.context = { agent: agentId, used: event.used, size: event.size };
@@ -521,15 +590,21 @@ export const useChatsStore = defineStore("chats", () => {
       if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
     } finally {
       if (abort.signal.aborted) message.status = "stopped";
-      closeReply(message, Date.now());
+      message.endedAt = Date.now();
+      closeReply(message, message.endedAt);
+      if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
       chat.updatedAt = Date.now();
       void save(chat.id);
       closeOldest();
     }
+    // Subagents of other agents live as long as the reply, and so do their tasks.
+    const subagents = new Set(chatSubagents([message]).flatMap(({ id, provider }) => (provider ? [id] : [])));
+    chat.tasks = chat.tasks.filter(({ subagent }) => !subagent || !subagents.has(subagent));
     const goesOn = hurried.delete(chat.id) || message.status === "done";
     if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
+    else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
     else if (message.status === "done") void notify(`${agent} is done`, chat.title);
     else if (message.status === "failed") void notify(`${agent} could not finish`, chat.title);
   }
@@ -537,7 +612,7 @@ export const useChatsStore = defineStore("chats", () => {
   function sendNext(chat: Chat): void {
     const next = chat.queue.shift();
     if (!next) return;
-    chat.messages.push(next);
+    chat.messages.push({ ...next, sentAt: Date.now() });
     chat.updatedAt = Date.now();
     void reply(chat);
   }
@@ -545,7 +620,7 @@ export const useChatsStore = defineStore("chats", () => {
   function send(id: string, draft: Draft): void {
     const chat = all.get(id);
     if (!chat?.isLoaded) return;
-    const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft };
+    const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft, sentAt: Date.now() };
     if (chat.isWorking) {
       chat.queue.push(message);
       void save(id);
@@ -555,6 +630,25 @@ export const useChatsStore = defineStore("chats", () => {
     chat.title ||= chatTitle(chat.messages);
     chat.updatedAt = Date.now();
     void reply(chat);
+  }
+
+  /** Sends a message in place of an earlier one. What came after that goes, and `files` become as they were. */
+  async function sendInstead(id: string, earlier: string, draft: Draft, files: Earlier[]): Promise<void> {
+    const chat = all.get(id);
+    const index = chat?.messages.findIndex((message) => message.id === earlier) ?? -1;
+    if (!chat || chat.isWorking || index < 0) return;
+    if (files.length > 0) await gitOf(chat.worktree ?? chat.project).putBack(files);
+    chat.editing = undefined;
+    const removed = chat.messages.splice(index);
+    for (const message of removed) {
+      if (message.role !== "user") continue;
+      message.attachments.filter(({ id }) => !draft.attachments.some((kept) => kept.id === id)).forEach(releasePreview);
+    }
+    // The agent still knows what went. A new session gets only the messages that stay.
+    disconnect(id);
+    chat.session = undefined;
+    chat.context = undefined;
+    send(id, draft);
   }
 
   /** Sends a waiting message at once. A reply that is not done stops there. */
@@ -628,6 +722,7 @@ export const useChatsStore = defineStore("chats", () => {
     archivedChats,
     setArchived,
     subagentsOf,
+    runningTasks,
     shownSubagent,
     showSubagent,
     isResuming,
@@ -644,6 +739,7 @@ export const useChatsStore = defineStore("chats", () => {
     remove,
     closeAll,
     send,
+    sendInstead,
     sendNow,
     replaceWaiting,
     ownWorktree,

@@ -4,13 +4,13 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::{
-    bridge,
+    bridge::{self, Bridge},
     driver::Driver,
     protocol::{Approval, Choice, Event, Listing, Prompt, ToolKind},
     session::{Report, Session},
@@ -74,7 +74,12 @@ pub struct Team {
     /// Someone ended, or the reply did.
     changed: Condvar,
     listings: Mutex<HashMap<String, Arc<Listing>>>,
+    /// The servers of the user, for its children.
+    servers: OnceLock<Bridges>,
 }
+
+/// The ways of one agent to the servers of the user.
+pub type Bridges = Box<dyn Fn(&Arc<Team>, &Driver) -> Vec<Bridge> + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -118,7 +123,17 @@ impl Team {
             state: Mutex::default(),
             changed: Condvar::new(),
             listings: Mutex::default(),
+            servers: OnceLock::new(),
         })
+    }
+
+    /// Before the first reply. Without it, the children only have the servers of their own settings.
+    pub fn connect(&self, servers: Bridges) {
+        let _ = self.servers.set(servers);
+    }
+
+    pub fn bridges(self: &Arc<Self>, driver: &Driver) -> Vec<Bridge> {
+        self.servers.get().map(|servers| servers(self, driver)).unwrap_or_default()
     }
 
     /// Nothing panics while it holds the lock, and a chat must always end.
@@ -145,6 +160,8 @@ impl Team {
             }
             Event::ToolStart { id, .. } | Event::ToolEnd { id, .. } if state.hidden_tools.contains(id) => return,
             Event::Done | Event::Failed { .. } | Event::Exited { .. } => self.end_children(&mut state),
+            // It works by itself, in the way that the last message allowed.
+            Event::Woke => state.is_replying = true,
             _ => {}
         }
         // Still with the lock, so that nothing of a child comes after the end.
@@ -187,6 +204,10 @@ impl Team {
         };
         // Without the lock, because the child reports while it holds its own.
         session.map_or(Ok(()), |session| session.answer(question, choice.clone())).map(|()| true)
+    }
+
+    pub fn session_of(&self, child: &str) -> Option<Arc<Session>> {
+        self.state().children.get(child)?.session.clone()
     }
 
     pub fn members(&self) -> &[Driver] {
@@ -286,7 +307,7 @@ impl Team {
                 team.hear(&child, event);
             }
         };
-        let session = Session::open(member, &self.root, self.credits, None, None, Box::new(report))?;
+        let session = Session::open(member, &self.root, self.credits, None, &self.bridges(member), Box::new(report))?;
         match self.state().children.get_mut(id) {
             Some(child) if child.outcome == Outcome::Working => child.session = Some(session.clone()),
             _ => return Ok(()), // Stopped while it started.
@@ -337,8 +358,11 @@ impl Team {
             Event::Failed { message } | Event::Exited { message } => {
                 return self.end(&mut state, id, Outcome::Failed(message));
             }
+            // They end with it, so they need no other word when it does.
+            Event::Tasks { tasks, .. } => return (self.report)(Event::Tasks { of: Some(id.to_owned()), tasks }),
             // Its limits, its context and its session are not those of the chat, and the view has one level.
-            Event::Context { .. }
+            Event::Woke
+            | Event::Context { .. }
             | Event::Limits { .. }
             | Event::Session { .. }
             | Event::SubagentStart { .. }

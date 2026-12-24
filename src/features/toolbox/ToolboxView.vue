@@ -4,6 +4,8 @@ import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ServersTab from "./servers/ServersTab.vue";
 import SkillsTab from "./skills/SkillsTab.vue";
 
+const emit = defineEmits<{ open: [path: string] }>();
+
 /** What the user gives to every agent. The tabs share nothing, also not a search. */
 const TABS = [
   { value: "skills", label: "Skills" },
@@ -22,7 +24,7 @@ watch(tab, (tab) => localStorage.setItem(TAB_KEY, tab));
       <h1 class="heading">Toolbox</h1>
       <ChoiceGroup v-model="tab" :options="TABS" label="Skills or servers" />
     </header>
-    <SkillsTab v-if="tab === 'skills'" class="tab" />
+    <SkillsTab v-if="tab === 'skills'" class="tab" @open="emit('open', $event)" />
     <ServersTab v-else class="tab" />
   </div>
 </template>

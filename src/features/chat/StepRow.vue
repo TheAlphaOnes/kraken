@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shallowRef } from "vue";
 import { ChevronRight, type IconComponent } from "reicon-vue";
 
 const {
@@ -12,16 +13,19 @@ const {
   hasFailed?: boolean;
   hasDetails?: boolean;
 }>();
+
+/** A long chat has thousands of these, so what is inside is made when it is first opened. */
+const wasOpened = shallowRef(false);
 </script>
 
 <template>
   <component :is="hasDetails ? 'details' : 'div'" class="step" :class="{ running: isRunning, failed: hasFailed }">
-    <component :is="hasDetails ? 'summary' : 'div'" class="summary">
+    <component :is="hasDetails ? 'summary' : 'div'" class="summary" @click="wasOpened = true">
       <component :is="icon" class="icon" :size="16" aria-hidden="true" />
       <span class="label" data-progress><slot name="label" /></span>
       <ChevronRight v-if="hasDetails" class="chevron" :size="14" aria-hidden="true" />
     </component>
-    <div v-if="hasDetails" class="details"><slot /></div>
+    <div v-if="hasDetails && wasOpened" class="details"><slot /></div>
   </component>
 </template>
 
