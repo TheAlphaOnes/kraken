@@ -47,9 +47,13 @@ KrakenCode runs the agent programs you already have installed, with your own log
 
 You need Node.js, pnpm, Rust and the Tauri prerequisites for your system.
 
+The terminal engine is built once per machine, before the first Rust build:
+
+- **Apple silicon Mac:** run `scripts/build-ghostty-vt.sh`. It brings its own Zig.
+- **Windows, Linux and Intel Macs:** install [Zig 0.15.2](https://ziglang.org/download/) and put it in your `PATH`. Cargo then builds the engine by itself. The script does not run there.
+
 ```bash
 pnpm install
-scripts/build-ghostty-vt.sh   # once per machine, before the first Rust build
 pnpm tauri dev                # Vite on port 1420
 ```
 
