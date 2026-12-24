@@ -95,6 +95,12 @@ pub struct Worktree {
     branch: String,
 }
 
+impl Worktree {
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+}
+
 /// What is open. `None` outside of a repository.
 pub fn head(root: &Path) -> Result<Option<Head>, String> {
     if !has_git(root) {

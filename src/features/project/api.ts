@@ -12,6 +12,14 @@ export interface ProjectInfo {
   isMissing: boolean;
 }
 
+/** Mirrors `src-tauri/src/project/trust.rs`: something that starts together with an agent. */
+export interface Starts {
+  /** The file that asks for it. */
+  file: string;
+  /** A command, an address or a name. */
+  what: string;
+}
+
 export interface Entry {
   name: string;
   path: string;
@@ -72,6 +80,9 @@ export const projectApi = {
   open: (project: string) => invoke<void>("project_open", { project }),
   /** Watches the worktree of the chat in front too, or none. */
   enter: (worktree: string | null) => invoke<void>("project_enter", { worktree }),
+  /** Null when the user trusts the folder. Else what is known to start in it. */
+  doubts: (project: string) => invoke<Starts[] | null>("project_doubts", { project }),
+  trust: (project: string) => invoke<void>("project_trust", { project }),
   /** Takes it out of the list. The files stay. */
   remove: (project: string) => invoke<void>("project_remove", { project }),
   /** Takes a full path. */
