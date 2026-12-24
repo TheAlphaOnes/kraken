@@ -2,6 +2,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    fs::File,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::Command as Program,
     time::Duration,
@@ -69,7 +71,9 @@ pub fn driver() -> Driver {
         install_command: Some("curl -fsSL https://claude.ai/install.sh | bash"),
         credit: Credit::ClaudeSettings,
         tool_time: team::LONG_TOOL_TIME,
-        protocol: |_, root| Box::new(Claude::new(root)),
+        protocol: |driver, root| {
+            Box::new(Claude { folder: past::claude_folder(driver, root).ok(), ..Claude::new(root) })
+        },
         listing: |driver, root| {
             let modes = Mode::list(&MODES, "bypassPermissions");
             Ok(Listing::Ready { models: models(driver, root)?, modes })
@@ -272,6 +276,10 @@ struct Claude {
     questions: HashMap<String, Question>,
     /// Subagents that already sent their report with `SubagentHandback`.
     reports: HashSet<String>,
+    /// Where Claude keeps the chats of this project.
+    folder: Option<PathBuf>,
+    /// The file of each subagent whose model and effort are not known yet.
+    logs: HashMap<String, PathBuf>,
 }
 
 impl Claude {
@@ -295,6 +303,8 @@ impl Claude {
             inner_tools: HashMap::new(),
             questions: HashMap::new(),
             reports: HashSet::new(),
+            folder: None,
+            logs: HashMap::new(),
         }
     }
 
@@ -383,6 +393,11 @@ impl Claude {
                 task: text(input, "/description").to_owned(),
                 provider: None,
             });
+            let chosen = |name: &str| input[name].as_str().map(str::to_owned);
+            let (model, effort) = (chosen("model"), chosen("effort"));
+            if model.is_some() || effort.is_some() {
+                out.emit(Event::SubagentSetup { id: id.clone(), model, effort });
+            }
             self.tools.insert(id, Tool::Subagent);
             return;
         }
@@ -396,6 +411,8 @@ impl Claude {
         let failed = result["is_error"].as_bool().unwrap_or(false);
         match self.tools.remove(&id) {
             Some(Tool::Subagent) => {
+                self.tell_setup(&id, out);
+                self.logs.remove(&id);
                 // What the subagent reports back is the end of its work. A report
                 // sent with `SubagentHandback` already arrived as its own message.
                 let report = result_text(result);
@@ -418,11 +435,24 @@ impl Claude {
         }
     }
 
+    /// Claude only tells what was asked for. What really works is in the file.
+    fn tell_setup(&mut self, subagent: &str, out: &mut Output) {
+        let Some(Ok(log)) = self.logs.get(subagent).map(File::open) else { return };
+        let answers = BufReader::new(log).lines().map_while(Result::ok).filter(|line| line.contains(r#""assistant""#));
+        let mut answers = answers.filter_map(|line| serde_json::from_str::<Value>(&line).ok());
+        let Some(answer) = answers.find(|line| text(line, "/type") == "assistant") else { return };
+        let known = |place: &str| Some(text(&answer, place).to_owned()).filter(|value| !value.is_empty());
+        let (model, effort) = (known("/message/model"), known("/effort"));
+        out.emit(Event::SubagentSetup { id: subagent.to_owned(), model, effort });
+        self.logs.remove(subagent);
+    }
+
     /// A message of a subagent, which is not part of the reply itself.
     fn inner(&mut self, subagent: &str, message: &Value, out: &mut Output) {
         if !matches!(self.tools.get(subagent), Some(Tool::Subagent)) {
             return; // A subagent of a subagent, or one that has ended.
         }
+        self.tell_setup(subagent, out);
         let mut work = |event| out.emit(Event::SubagentWork { id: subagent.to_owned(), work: Box::new(event) });
         for block in list(message, "/message/content") {
             match (text(message, "/type"), text(block, "/type")) {
@@ -674,6 +704,16 @@ impl Protocol for Claude {
             "system" if !is_inner && text(message, "/subtype") == "init" => {
                 out.emit(Event::Session { id: text(message, "/session_id").to_owned() });
             }
+            "system" if !is_inner && text(message, "/subtype") == "task_started" => {
+                let (session, task) = (text(message, "/session_id"), text(message, "/task_id"));
+                if let Some(folder) = &self.folder
+                    && past::check_id(session).is_ok()
+                    && past::check_id(task).is_ok()
+                {
+                    let log = folder.join(session).join("subagents").join(format!("agent-{task}.jsonl"));
+                    self.logs.insert(text(message, "/tool_use_id").to_owned(), log);
+                }
+            }
             "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
                 self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);
             }
@@ -793,6 +833,13 @@ fn result_text(result: &Value) -> String {
 /// itself is indented under a frame, with a usage trailer after it.
 fn clean_report(text: &str) -> String {
     let mut report = text.to_owned();
+    if let Some(start) = report.find("<tools-used-before-summary>")
+        && let Some(end) = report[start..].find("</tools-used-before-summary>")
+    {
+        let end = start + end + "</tools-used-before-summary>".len();
+        report.replace_range(start..end, "");
+    }
+    report = report.trim_start().to_owned();
     if report.starts_with("[Subagent hand-back]") {
         if let Some((_, body)) = report.split_once("The report follows:\n") {
             let body = body.to_owned();
@@ -810,12 +857,6 @@ fn clean_report(text: &str) -> String {
         report.truncate(index);
     } else if report.starts_with("agentId: ") {
         report.clear();
-    }
-    if let Some(start) = report.find("<tools-used-before-summary>")
-        && let Some(end) = report[start..].find("</tools-used-before-summary>")
-    {
-        let end = start + end + "</tools-used-before-summary>".len();
-        report.replace_range(start..end, "");
     }
     report.trim().to_owned()
 }
@@ -1040,6 +1081,26 @@ mod tests {
             { "type": "tool_result", "tool_use_id": "a", "content": "Done mapping" }] } });
         let events = receive(&mut claude, report).events;
         assert_eq!(events, [work(Event::Text { text: "Done mapping".into() }), Event::SubagentEnd { id: "a".into(), failed: false }]);
+    }
+
+    #[test]
+    fn tells_the_model_and_effort_of_a_subagent() {
+        let folder = std::env::temp_dir().join(format!("kraken-claude-log-{}", std::process::id()));
+        let logs = folder.join("S/subagents");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("agent-T.jsonl"), concat!(
+            r#"{"type":"user","message":{"content":"say \"assistant\""}}"#, "\n",
+            r#"{"type":"assistant","effort":"medium","message":{"model":"claude-sonnet-5-6"}}"#, "\n")).unwrap();
+        let mut claude = Claude { folder: Some(folder.clone()), is_running: true, ..Claude::new(Path::new("/app")) };
+        let start = json!({ "type": "assistant", "message": { "id": "m", "content": [{ "type": "tool_use", "id": "a", "name": "Agent",
+            "input": { "description": "Map it", "model": "sonnet" } }] } });
+        let setup = |model: &str, effort: Option<&str>| Event::SubagentSetup { id: "a".into(), model: Some(model.into()), effort: effort.map(Into::into) };
+        assert_eq!(receive(&mut claude, start).events.last(), Some(&setup("sonnet", None)), "what was asked for");
+        receive(&mut claude, json!({ "type": "system", "subtype": "task_started", "session_id": "S", "task_id": "T", "tool_use_id": "a" }));
+        let end = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "a", "content": "" }] } });
+        let ended = Event::SubagentEnd { id: "a".into(), failed: false };
+        assert_eq!(receive(&mut claude, end).events, [setup("claude-sonnet-5-6", Some("medium")), ended]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

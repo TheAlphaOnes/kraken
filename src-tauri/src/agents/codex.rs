@@ -633,6 +633,14 @@ impl Codex {
         out.emit(Event::SubagentWork { id: thread.to_owned(), work: Box::new(text) });
     }
 
+    fn set_up_subagent(&self, id: &str, about: &Value, out: &mut Output) {
+        let known = |name: &str| about[name].as_str().filter(|value| !value.is_empty()).map(str::to_owned);
+        let (model, effort) = (known("model"), known("reasoningEffort"));
+        if self.subagents.contains_key(id) && (model.is_some() || effort.is_some()) {
+            out.emit(Event::SubagentSetup { id: id.to_owned(), model, effort });
+        }
+    }
+
     fn ensure_subagent(&mut self, id: &str, task: &str, out: &mut Output) {
         if self.subagents.contains_key(id) || self.ended.contains(id) {
             return;
@@ -673,6 +681,7 @@ impl Codex {
                 let path = text(item, "/agentPath");
                 let task = path.trim_start_matches("/root/").trim_start_matches('/');
                 self.ensure_subagent(id, task, out);
+                self.set_up_subagent(id, item, out);
             }
             "completed" | "interrupted" => self.end_subagent(id, false, out),
             _ => {}
@@ -685,6 +694,7 @@ impl Codex {
             for id in list(item, "/receiverThreadIds") {
                 if let Some(id) = id.as_str() {
                     self.ensure_subagent(id, prompt, out);
+                    self.set_up_subagent(id, item, out);
                 }
             }
         }

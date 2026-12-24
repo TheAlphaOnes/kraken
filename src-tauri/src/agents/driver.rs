@@ -23,6 +23,7 @@ pub fn built_in() -> [Driver; 7] {
     [claude::driver(), codex::driver(), opencode::driver(), antigravity::driver(), cursor::driver(), grok::driver(), sarvam::driver()]
 }
 
+#[derive(Clone)]
 pub struct Driver {
     pub id: String,
     pub name: String,
@@ -54,6 +55,7 @@ pub struct Driver {
     pub one_shot: Option<OneShot>,
 }
 
+#[derive(Clone)]
 pub struct Login {
     /// Succeeds when the user is signed in.
     pub check: &'static [&'static str],

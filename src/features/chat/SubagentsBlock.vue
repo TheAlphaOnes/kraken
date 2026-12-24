@@ -3,6 +3,8 @@ import { computed } from "vue";
 import { ChevronDown } from "reicon-vue";
 import { useClock } from "../../lib/clock";
 import AgentLogo from "./AgentLogo.vue";
+import { useAgentsStore } from "./agents/agents-store";
+import BrailleLoader from "./BrailleLoader.vue";
 import { formatDuration, secondsOf, type Subagent } from "./conversation";
 
 const { agents, provider } = defineProps<{
@@ -10,14 +12,13 @@ const { agents, provider } = defineProps<{
   /** The id of the agent that started them, such as "claude". */
   provider: string;
 }>();
+const store = useAgentsStore();
 const emit = defineEmits<{ open: [id: string] }>();
 
 const MOST_FACES = 3;
-const STATUS: Record<Subagent["status"], string> = {
-  running: "Working",
-  done: "Done",
-  failed: "Failed",
-};
+/** The logo already tells the agent, so its name stands in only for an unknown model. */
+const setupOf = (agent: Subagent) =>
+  store.setupText(agent.provider ?? provider, agent.model, agent.effort) || agent.agent;
 
 const count = (status: Subagent["status"]) => agents.filter((agent) => agent.status === status).length;
 
@@ -38,7 +39,7 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
       </span>
       <span class="heading">
         <span class="title">{{ agents.length }} subagent{{ agents.length === 1 ? "" : "s" }}</span>
-        <span v-if="working > 0" class="state running">{{ working }} working</span>
+        <span v-if="working > 0" class="state">{{ working }} working</span>
         <span v-else-if="failed > 0" class="state failed">{{ failed }} failed</span>
         <span v-else class="state">All done</span>
       </span>
@@ -50,8 +51,11 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
         <button type="button" class="agent" :title="`Open the work of “${agent.task}”`" @click="emit('open', agent.id)">
           <AgentLogo class="logo" :agent="agent.provider ?? provider" :size="13" />
           <span class="task">{{ agent.task }}</span>
-          <span class="name">{{ agent.agent }}</span>
-          <span class="state" :class="agent.status">{{ STATUS[agent.status] }}</span>
+          <span class="name">{{ setupOf(agent) }}</span>
+          <span v-if="agent.status === 'running'" class="state" role="img" aria-label="Working">
+            <BrailleLoader rhythm="swim" />
+          </span>
+          <span v-else class="state" :class="agent.status">{{ agent.status === "failed" ? "Failed" : "Done" }}</span>
           <span class="time">{{ formatDuration(secondsOf([agent], now)) }}</span>
         </button>
       </li>
@@ -106,10 +110,6 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
 .state {
   color: var(--text-secondary);
   font-size: 12px;
-}
-
-.state.running {
-  color: var(--text-running);
 }
 
 .state.failed {

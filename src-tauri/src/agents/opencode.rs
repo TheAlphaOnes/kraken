@@ -1,14 +1,14 @@
 //! OpenCode, through the Agent Client Protocol and its own service.
 
-use std::{path::Path, thread, time::Duration};
+use std::{path::{Path, PathBuf}, thread, time::Duration};
 
 use serde_json::{Value, json};
 
 use super::{
-    acp::{self, TOOL_TIME, Acp, Dialect, auto_mode},
+    acp::{self, TOOL_TIME, Acp, Dialect, SetupQuestion, auto_mode},
     credit::Credit,
     driver::Driver,
-    history,
+    history, past,
     protocol::{Command, Listing, Mode, Model, Offer, Skill, list, text},
 };
 
@@ -27,7 +27,10 @@ pub fn driver() -> Driver {
         install_command: Some("curl -fsSL https://opencode.ai/install | bash"),
         credit: Credit::Note,
         tool_time: TOOL_TIME,
-        protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(OpenCode))),
+        protocol: |driver, root| {
+            let asks = Some((Driver::clone(driver), root.to_owned()));
+            Box::new(Acp::new(root, &driver.name, Box::new(OpenCode { asks })))
+        },
         listing,
         offer,
         limits: None,
@@ -50,13 +53,19 @@ const BUILD: &str = "build";
 /// Older versions do not know the rules above and would not ask.
 const OLDEST_VERSION: u32 = 2;
 const MOST_TRIES: u32 = 15;
+/// The model is known once the subagent begins to answer.
+const MOST_SETUP_TRIES: u32 = 8;
+const SETUP_PAUSE: Duration = Duration::from_secs(1);
 const PAUSE: Duration = Duration::from_millis(250);
 
 /// What a working session says about an empty image. A session without work says
 /// before that, that there is no turn to steer.
 const BUSY: &str = "image content has no data or uri";
 
-struct OpenCode;
+struct OpenCode {
+    /// To ask its service about a subagent, which needs the program and the folder.
+    asks: Option<(Driver, PathBuf)>,
+}
 
 impl Dialect for OpenCode {
     /// Subagents come in updates of its own, and only when asked for.
@@ -97,6 +106,25 @@ impl Dialect for OpenCode {
             updates.push((child.to_owned(), update.clone()));
         }
         updates
+    }
+
+    fn setup_question(&self, child: &str) -> Option<SetupQuestion> {
+        let (driver, root) = self.asks.clone()?;
+        past::check_id(child).ok()?;
+        let path = format!("/api/session/{child}/message");
+        // Only a detail of the row, so a failure leaves it out.
+        Some(Box::new(move || {
+            for _ in 0..MOST_SETUP_TRIES {
+                let answer: Value = serde_json::from_slice(&run(&driver, &root, &["api", "GET", &path]).ok()?).ok()?;
+                if let Some(message) = list(&answer, "/data").iter().find(|message| message["model"].is_object()) {
+                    let model = |name: &str| text(message, &format!("/model/{name}"));
+                    let effort = Some(model("variant")).filter(|variant| *variant != "default").unwrap_or_default();
+                    return Some((format!("{}/{}", model("providerID"), model("id")), effort.to_owned()));
+                }
+                thread::sleep(SETUP_PAUSE);
+            }
+            None
+        }))
     }
 
     fn is_launch(&self, update: &Value) -> bool {
@@ -226,7 +254,7 @@ mod tests {
     };
 
     fn new() -> Acp {
-        Acp::new(Path::new("/app"), "OpenCode", Box::new(OpenCode))
+        Acp::new(Path::new("/app"), "OpenCode", Box::new(OpenCode { asks: None }))
     }
 
     fn receive(opencode: &mut Acp, message: Value) -> Output {

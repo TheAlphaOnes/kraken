@@ -244,14 +244,21 @@ impl Team {
             );
             (self.report)(Event::SubagentStart {
                 id: id.clone(),
-                agent: task.model.as_ref().map_or_else(|| member.name.clone(), |model| format!("{}, {model}", member.name)),
+                agent: member.name.clone(),
                 task: task.title.clone(),
                 provider: Some(member.id.clone()),
             });
             let (team, child) = (self.clone(), id.clone());
             thread::spawn(move || {
-                if let Err(message) = team.start(&child, &team.members[index], task) {
+                let (member, chosen) = (&team.members[index], (task.model.clone(), task.effort.clone()));
+                if let Err(message) = team.start(&child, member, task) {
                     team.end(&mut team.state(), &child, Outcome::Failed(message));
+                    return;
+                }
+                // Afterwards, because it can start the agent once more to ask it.
+                if let Ok(listing) = team.listing(member) {
+                    let (model, effort) = setup_of(&listing, chosen);
+                    (team.report)(Event::SubagentSetup { id: child, model, effort });
                 }
             });
             ids.push(id);
@@ -335,6 +342,7 @@ impl Team {
             | Event::Limits { .. }
             | Event::Session { .. }
             | Event::SubagentStart { .. }
+            | Event::SubagentSetup { .. }
             | Event::SubagentWork { .. }
             | Event::SubagentEnd { .. } => return,
         };
@@ -379,12 +387,37 @@ impl Team {
     }
 }
 
+/// The model and the effort that work, with the defaults for what was not chosen.
+fn setup_of(listing: &Listing, (model, effort): (Option<String>, Option<String>)) -> (Option<String>, Option<String>) {
+    let Listing::Ready { models, .. } = listing else { return (model, effort) };
+    let used = models.iter().find(|known| model.as_ref().map_or(known.is_default, |model| *model == known.id));
+    let effort = effort.or_else(|| used?.default_effort.clone());
+    (model.or_else(|| Some(used?.id.clone())), effort)
+}
+
 /// What the agents with such a mode call it.
 const PLAN: &str = "plan";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_the_defaults_for_what_was_not_chosen() {
+        let model = |id: &str, is_default| super::super::protocol::Model {
+            id: id.into(),
+            name: id.into(),
+            detail: None,
+            is_default,
+            efforts: Vec::new(),
+            default_effort: Some(format!("{id}-effort")),
+        };
+        let listing = Listing::Ready { models: vec![model("a", false), model("b", true)], modes: Vec::new() };
+        let both = |model: &str, effort: &str| (Some(model.to_owned()), Some(effort.to_owned()));
+        assert_eq!(setup_of(&listing, (None, None)), both("b", "b-effort"));
+        assert_eq!(setup_of(&listing, (Some("a".into()), None)), both("a", "a-effort"));
+        assert_eq!(setup_of(&listing, both("new", "high")), both("new", "high"));
+    }
 
     #[test]
     fn knows_its_own_tools_by_every_name() {
