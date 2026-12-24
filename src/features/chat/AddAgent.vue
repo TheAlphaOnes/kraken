@@ -45,6 +45,7 @@ async function loadList() {
 /** The list also works without the logos. */
 async function loadIcons() {
   try {
+    icons.value = await agentApi.keptIcons();
     icons.value = await agentApi.registryIcons();
   } catch (reason) {
     console.error("Could not load the logos of the agents.", reason);

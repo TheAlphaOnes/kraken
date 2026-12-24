@@ -105,6 +105,8 @@ export const agentApi = {
   registry: () => invoke<RegistryAgent[]>("agent_registry"),
   /** The logos, by the id of the agent. */
   registryIcons: () => invoke<Record<string, string>>("agent_registry_icons"),
+  /** Those from before, at once and without the network. */
+  keptIcons: () => invoke<Record<string, string>>("agent_registry_kept_icons"),
   /** Rust asks the user first. False when they changed their mind. */
   add: (agent: CustomAgent) => invoke<boolean>("agent_add", { ...agent }),
   addListed: (agent: string) => invoke<boolean>("agent_add_listed", { agent }),

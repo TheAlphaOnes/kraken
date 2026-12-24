@@ -159,6 +159,7 @@ pub fn run() {
             agents::added::agent_remove,
             agents::registry::agent_registry,
             agents::registry::agent_registry_icons,
+            agents::registry::agent_registry_kept_icons,
             agents::registry::agent_add_listed,
             agents::agent_listing,
             agents::agent_sign_in,

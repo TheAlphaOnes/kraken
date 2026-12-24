@@ -2,11 +2,16 @@
 //! checked once here, and an agent only runs after the user agreed to its command.
 //! <https://agentclientprotocol.com/get-started/registry>
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, async_runtime::spawn_blocking};
+use tauri::{AppHandle, Manager, async_runtime::spawn_blocking};
 
 use super::{
     added::{self, Added},
@@ -20,10 +25,15 @@ const LONGEST_FILE: usize = 1024 * 1024;
 const LONGEST_ICON: usize = 64 * 1024;
 /// Curl writes it after each logo, so that one request can bring them all.
 const ICON_END: &str = "--kraken-icon-end--";
+/// After this, all logos are loaded again.
+const ICONS_STAY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const LONGEST_TEXT: usize = 300;
 /// KrakenCode has these itself.
 const BUILT_IN: [&str; 7] =
     ["claude-acp", "codex-acp", "opencode", "opencode-v2", "antigravity-acp", "cursor", "grok-build"];
+
+/// SVG texts by the id of the agent.
+type Icons = HashMap<String, String>;
 
 /// Where its program comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +81,7 @@ fn download() -> Result<Value, String> {
 }
 
 /// The logos by the id of the agent. One that is missing is no problem.
-fn download_icons(ids: &[String]) -> Result<HashMap<String, String>, String> {
+fn download_icons(ids: &[String]) -> Result<Icons, String> {
     let output = curl(LONGEST_FILE)
         .args(["--write-out", ICON_END])
         .args(ids.iter().map(|id| format!("{FOLDER}/{id}.svg")))
@@ -167,16 +177,52 @@ pub async fn agent_registry(app: AppHandle) -> Result<Vec<RegistryAgent>, String
         .collect())
 }
 
+/// The logos that are kept on this computer, so that the list has them at once.
+#[tauri::command]
+pub async fn agent_registry_kept_icons(app: AppHandle) -> Result<Icons, String> {
+    kept_icons(&icon_file(&app)?)
+}
+
 /// The logos of the whole list. They come after it, because they take longer.
 #[tauri::command]
-pub async fn agent_registry_icons() -> Result<HashMap<String, String>, String> {
-    static ICONS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-    if let Some(icons) = ICONS.lock().map_err(|error| error.to_string())?.clone() {
+pub async fn agent_registry_icons(app: AppHandle) -> Result<Icons, String> {
+    let file = icon_file(&app)?;
+    let ids: Vec<String> = load().await?.into_iter().map(|entry| entry.agent.id).collect();
+    spawn_blocking(move || icons_of(&file, &ids, download_icons)).await.map_err(|error| error.to_string())?
+}
+
+fn icon_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(|error| error.to_string())?.join("agent-logos.json"))
+}
+
+fn kept_icons(file: &Path) -> Result<Icons, String> {
+    match fs::read(file) {
+        // A damaged one is only a reason to load them again.
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Icons::new()),
+        Err(error) => Err(format!("The logos of the agents cannot be read: {error}")),
+    }
+}
+
+/// Downloads those that are not kept yet, and all of them when they are old.
+fn icons_of(file: &Path, ids: &[String], download: impl Fn(&[String]) -> Result<Icons, String>) -> Result<Icons, String> {
+    let mut icons = kept_icons(file)?;
+    let age = fs::metadata(file).and_then(|about| about.modified()).ok().and_then(|time| time.elapsed().ok());
+    let is_old = age.is_none_or(|age| age > ICONS_STAY);
+    let wanted: Vec<_> = ids.iter().filter(|id| is_old || !icons.contains_key(*id)).cloned().collect();
+    if wanted.is_empty() {
         return Ok(icons);
     }
-    let ids: Vec<String> = load().await?.into_iter().map(|entry| entry.agent.id).collect();
-    let icons = spawn_blocking(move || download_icons(&ids)).await.map_err(|error| error.to_string())??;
-    *ICONS.lock().map_err(|error| error.to_string())? = Some(icons.clone());
+    let found = download(&wanted)?;
+    // Without a connection there are none, and the kept ones stay.
+    if !found.is_empty() {
+        icons.extend(found);
+        let text = serde_json::to_string(&icons).map_err(|error| error.to_string())?;
+        file.parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(file, text))
+            .map_err(|error| format!("Could not keep the logos of the agents: {error}"))?;
+    }
     Ok(icons)
 }
 
@@ -206,6 +252,25 @@ mod tests {
         let entry = json!({ "id": "a", "name": "A", "description": "It helps",
             "website": "https://a.example", "distribution": distribution });
         read(&json!({ "agents": [entry] })).pop()
+    }
+
+    #[test]
+    fn logos_are_downloaded_once() {
+        let file = std::env::temp_dir().join(format!("kraken-logos-{}/logos.json", std::process::id()));
+        let ids = ["a".to_owned(), "b".to_owned()];
+        let give = |ids: &[String]| Ok(ids.iter().map(|id| (id.clone(), format!("<svg {id}>"))).collect::<Icons>());
+        assert_eq!(icons_of(&file, &ids[..1], give).unwrap().len(), 1);
+        // Only the new one.
+        let only_new = |wanted: &[String]| { assert_eq!(wanted, &ids[1..]); give(wanted) };
+        assert_eq!(icons_of(&file, &ids, only_new).unwrap().len(), 2);
+        icons_of(&file, &ids, |_| panic!("all are kept")).unwrap();
+        // Old ones are loaded again, and stay when that brings nothing.
+        fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() - 2 * ICONS_STAY).unwrap();
+        let nothing = |wanted: &[String]| { assert_eq!(wanted.len(), 2); Ok(Icons::new()) };
+        assert_eq!(icons_of(&file, &ids, nothing).unwrap().len(), 2);
+        fs::write(&file, "{").unwrap();
+        assert_eq!(icons_of(&file, &ids, give).unwrap().len(), 2);
+        fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[test]
