@@ -8,6 +8,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
+    credit::Credit,
     driver::Driver,
     preview::{changes, short_path},
     process,
@@ -54,6 +55,7 @@ pub const CLAUDE: Driver = Driver {
     login_check: Some(&["auth", "status"]),
     login_command: "claude auth login",
     install_url: "https://code.claude.com/docs/en/setup",
+    credit: Credit::ClaudeSettings,
     protocol: |root| Box::new(Claude::new(root)),
     models,
     modes,

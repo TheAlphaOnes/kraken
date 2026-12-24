@@ -19,6 +19,11 @@ const ROWS = {
     title: "Animations",
     description: "Turn off to make the app snappy. Movement happens at once.",
   },
+  credits: {
+    title: "Credit KrakenCode in commits",
+    description:
+      "Agents add KrakenCode as co-author of the commits and pull requests they write. Off leaves it to each agent. Applies to new chats.",
+  },
   send: {
     title: "Send messages with",
     description: "The other keys start a new line.",
@@ -50,6 +55,7 @@ const shown = computed(() => ({
   theme: matches("Appearance", "Theme", "Colors"),
   motion: matches("Motion", "Animations", "Snappy"),
   agents: matches("Agents", "Claude", "Codex", "OpenCode"),
+  credits: showsRow("credits", "Agents"),
   send: showsRow("send", "Chat"),
   editorFontSize: showsRow("editorFontSize", "Editor"),
   wrap: showsRow("wrap", "Editor"),
@@ -116,9 +122,14 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.agents" class="section">
+      <section v-if="shown.agents || shown.credits" class="section">
         <h2 class="section-title">Agents</h2>
-        <AgentSettings class="agents" />
+        <AgentSettings v-if="shown.agents" class="agents" />
+        <div v-if="shown.credits" class="rows">
+          <SettingRow v-bind="ROWS.credits">
+            <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
+          </SettingRow>
+        </div>
       </section>
 
       <section v-if="shown.send" class="section">

@@ -1,3 +1,4 @@
+import { useSettingsStore } from "../../../lib/settings";
 import type { AgentEvent } from "../conversation";
 import type { Agent, Connection } from "./agent";
 import { agentApi, type LocalEvent } from "./api";
@@ -31,7 +32,7 @@ function connect(project: string, agent: string): Connection {
 
   async function open(): Promise<Session> {
     const events = new EventQueue<LocalEvent>();
-    const id = await agentApi.open(project, agent, (event) => events.push(event));
+    const id = await agentApi.open(project, agent, useSettingsStore().creditsKraken, (event) => events.push(event));
     session = { id, events };
     // The chat can be closed while the agent starts.
     if (isClosed) end();

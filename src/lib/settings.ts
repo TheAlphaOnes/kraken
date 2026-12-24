@@ -28,6 +28,8 @@ export interface Settings {
   chatModes: Record<string, string>;
   /** The ids of the models to show first, by the id of the agent. */
   starredModels: Record<string, string[]>;
+  /** Names KrakenCode in the commits and pull requests that the agents write. */
+  creditsKraken: boolean;
   /** The name of a theme. One that does not exist shows the first theme. */
   theme: string;
   /** Off makes every movement happen at once. */
@@ -50,6 +52,7 @@ const DEFAULTS: Settings = {
   chatModels: {},
   chatModes: {},
   starredModels: {},
+  creditsKraken: true,
   theme: "Kraken",
   animations: true,
   splash: true,
@@ -75,6 +78,7 @@ function load(): Settings {
     chatModels: asModels(saved.chatModels),
     chatModes: asIds(saved.chatModes),
     starredModels: asIdLists(saved.starredModels),
+    creditsKraken: asBoolean(saved.creditsKraken, DEFAULTS.creditsKraken),
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     splash: asBoolean(saved.splash, DEFAULTS.splash),
