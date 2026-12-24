@@ -10,6 +10,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
+    credit::Credit,
     driver::Driver,
     preview::{changes, short_path},
     protocol::{
@@ -38,6 +39,7 @@ pub const OPENCODE: Driver = Driver {
     login_check: None,
     login_command: "opencode auth login",
     install_url: "https://opencode.ai/docs/",
+    credit: Credit::Note,
     protocol: |root| Box::new(OpenCode::new(root)),
     models,
     modes,

@@ -8,6 +8,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
+    credit::Credit,
     driver::Driver,
     preview::{marked, short_path},
     process,
@@ -28,6 +29,7 @@ pub const CODEX: Driver = Driver {
     login_check: Some(&["login", "status"]),
     login_command: "codex login",
     install_url: "https://developers.openai.com/codex/cli",
+    credit: Credit::Note,
     protocol: |root| Box::new(Codex::new(root)),
     models,
     modes,

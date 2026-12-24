@@ -3,6 +3,7 @@
 
 mod claude;
 mod codex;
+mod credit;
 mod driver;
 mod environment;
 mod opencode;
@@ -110,13 +111,14 @@ pub async fn agent_offer(projects: State<'_, Projects>, project: String, agent: 
     .await
 }
 
-/// Starts an agent in the project folder.
+/// Starts an agent in the project folder. `credits` names KrakenCode in its commits.
 #[tauri::command]
 pub async fn agent_open(
     agents: State<'_, Agents>,
     projects: State<'_, Projects>,
     project: String,
     agent: String,
+    credits: bool,
     events: Channel<Event>,
 ) -> Result<u32, String> {
     let session = with_agent(projects, project, agent, move |driver, root| {
@@ -125,7 +127,7 @@ pub async fn agent_open(
                 eprintln!("could not report an agent event: {error}");
             }
         };
-        Session::open(driver, &root, Box::new(report))
+        Session::open(driver, &root, credits, Box::new(report))
     })
     .await?;
     let id = agents.last_id.fetch_add(1, Ordering::Relaxed) + 1;

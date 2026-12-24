@@ -30,10 +30,11 @@ export const agentApi = {
   models: (project: string, agent: string) => invoke<Model[]>("agent_models", { project, agent }),
   modes: (project: string, agent: string) => invoke<Mode[]>("agent_modes", { project, agent }),
   offer: (project: string, agent: string) => invoke<Offer>("agent_offer", { project, agent }),
-  open: (project: string, agent: string, onEvent: (event: LocalEvent) => void) =>
+  open: (project: string, agent: string, credits: boolean, onEvent: (event: LocalEvent) => void) =>
     invoke<number>("agent_open", {
       project,
       agent,
+      credits,
       events: new Channel<LocalEvent>(onEvent),
     }),
   prompt: (id: number, prompt: Prompt) => invoke<void>("agent_prompt", { id, prompt }),

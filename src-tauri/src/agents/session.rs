@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{
+    credit::Credit,
     driver::Driver,
     process::{Process, Received},
     protocol::{Choice, Event, Output, Prompt, Protocol},
@@ -19,22 +20,33 @@ pub struct Session {
     process: Process,
     protocol: Mutex<Box<dyn Protocol>>,
     report: Report,
+    /// Until a message has told it to the agent.
+    credit: Mutex<Option<Credit>>,
     name: &'static str,
 }
 
 impl Session {
-    pub fn open(driver: &Driver, root: &Path, report: Report) -> Result<Arc<Self>, String> {
-        let (process, received) = Process::spawn(&mut driver.command(root)?)
+    pub fn open(driver: &Driver, root: &Path, credits: bool, report: Report) -> Result<Arc<Self>, String> {
+        let credit = credits.then_some(driver.credit);
+        let mut command = driver.command(root)?;
+        if let Some(credit) = credit {
+            credit.add_to_command(&mut command);
+        }
+        let (process, received) = Process::spawn(&mut command)
             .map_err(|error| format!("Could not start {}: {error}", driver.name))?;
         let protocol = Mutex::new((driver.protocol)(root));
-        let session = Arc::new(Self { process, protocol, report, name: driver.name });
+        let session = Arc::new(Self { process, protocol, report, credit: Mutex::new(credit), name: driver.name });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));
         Ok(session)
     }
 
-    pub fn prompt(&self, prompt: Prompt) -> Result<(), String> {
+    pub fn prompt(&self, mut prompt: Prompt) -> Result<(), String> {
+        let mut credit = self.credit.lock().map_err(|error| error.to_string())?;
+        if credit.is_some_and(|credit| credit.add_to_prompt(&mut prompt)) {
+            *credit = None;
+        }
         self.with(|protocol, out| protocol.prompt(prompt, out))
     }
 

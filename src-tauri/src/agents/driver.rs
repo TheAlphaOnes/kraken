@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::{
     claude::CLAUDE,
     codex::CODEX,
+    credit::Credit,
     environment,
     opencode::OPENCODE,
     protocol::{Mode, Model, Offer, Protocol},
@@ -29,6 +30,7 @@ pub struct Driver {
     pub login_check: Option<&'static [&'static str]>,
     pub login_command: &'static str,
     pub install_url: &'static str,
+    pub credit: Credit,
     pub protocol: fn(&Path) -> Box<dyn Protocol>,
     pub models: fn(&Driver, &Path) -> Result<Vec<Model>, String>,
     pub modes: fn(&Driver, &Path) -> Result<Vec<Mode>, String>,
