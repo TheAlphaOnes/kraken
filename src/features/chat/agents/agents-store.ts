@@ -267,6 +267,12 @@ export const useAgentsStore = defineStore("agents", () => {
     return offer;
   }
 
+  // What the project itself offers is told only once the user trusts it.
+  watch(
+    () => projects.doubts,
+    (doubts, before) => before && !doubts && offers.clear(),
+  );
+
   /** What was known about an agent that now runs something else. */
   function forget(id: string): void {
     delete listings[id];
