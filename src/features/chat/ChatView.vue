@@ -96,7 +96,12 @@ function startNew() {
       </div>
       <div ref="content" class="messages" role="log">
         <template v-for="(message, i) in chat.messages" :key="message.id">
-          <UserMessage v-if="message.role === 'user'" :message="message" />
+          <UserMessage
+            v-if="message.role === 'user'"
+            :message="message"
+            can-branch
+            @branch="chats.branch(chat.id, message.id)"
+          />
           <AgentMessage
             v-else
             :message="message"
@@ -104,6 +109,8 @@ function startNew() {
             @retry="chats.retry(chat.id)"
             @stop="chats.stop(chat.id)"
             @answer="(approval, choice) => chats.answerApproval(chat.id, approval, choice)"
+            @reply="composer?.reply({ agent: message.agent, text: $event })"
+            @branch="chats.branch(chat.id, message.id)"
             @open-subagent="chats.showSubagent(chat, $event)"
           />
         </template>

@@ -8,7 +8,7 @@ import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Fragment, Slice, type ResolvedPos } from "@tiptap/pm/model";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
-import { Add, ArrowUp } from "reicon-vue";
+import { Add, ArrowUp, X } from "reicon-vue";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
 import IconButton from "../../../ui/IconButton.vue";
@@ -18,7 +18,8 @@ import { useAgentsStore, type Setup } from "../agents/agents-store";
 import AttachmentList from "../AttachmentList.vue";
 import { attachmentFromFile, attachmentFromPath, releasePreview } from "../attachments";
 import type { Context, Draft } from "../chats-store";
-import type { Mention } from "../conversation";
+import type { Mention, Reply } from "../conversation";
+import QuotedReply from "../QuotedReply.vue";
 import type { ChatAction } from "./commands";
 import { readContent } from "./content";
 import ContextRing from "./ContextRing.vue";
@@ -52,7 +53,7 @@ const emit = defineEmits<{
 const settings = useSettingsStore();
 const projects = useProjectStore();
 const agents = useAgentsStore();
-const { document: savedDocument, attachments } = useDraftStore().draftOf(chatId);
+const { document: savedDocument, attachments, replyTo } = useDraftStore().draftOf(chatId);
 
 const menuId = useId();
 const picker = useTemplateRef<HTMLInputElement>("picker");
@@ -166,7 +167,8 @@ function send() {
   if (!canSend.value || !editor.value) return;
   const { command, content } = readContent(editor.value.getJSON());
   if (!command && content.length === 0 && attachments.value.length === 0) return;
-  emit("send", { command, content, attachments: attachments.value });
+  emit("send", { command, content, attachments: attachments.value, replyTo: replyTo.value });
+  replyTo.value = undefined;
   attachments.value = []; // The message owns them now.
   editor.value.commands.clearContent(true);
   focus();
@@ -198,12 +200,25 @@ function pickFiles(event: Event) {
   focus();
 }
 
+/** The agent still knows the whole reply, so the start of a long one is enough. */
+const LONGEST_QUOTE = 2000;
+
+function reply({ agent, text }: Reply) {
+  replyTo.value = { agent, text: text.length > LONGEST_QUOTE ? `${text.slice(0, LONGEST_QUOTE)}…` : text };
+  focus();
+}
+
+function cancelReply() {
+  replyTo.value = undefined;
+  focus();
+}
+
 function focus() {
   editor.value?.commands.focus();
 }
 
 onMounted(() => editor.value?.commands.focus("end"));
-defineExpose({ focus, attachPaths });
+defineExpose({ focus, attachPaths, reply });
 </script>
 
 <template>
@@ -221,6 +236,9 @@ defineExpose({ focus, attachPaths });
         @point="activeIndex = $event"
       />
     </ComposerDrawer>
+    <QuotedReply v-if="replyTo" class="replying" :reply="replyTo">
+      <IconButton small :icon="X" label="Remove the reply" @click="cancelReply" />
+    </QuotedReply>
     <AttachmentList
       v-if="attachments.length > 0"
       class="attached"
@@ -286,6 +304,10 @@ defineExpose({ focus, attachPaths });
 
 .suggestions {
   max-height: 320px;
+}
+
+.replying {
+  padding: 0 0 var(--space-1) var(--space-2);
 }
 
 .attached {
