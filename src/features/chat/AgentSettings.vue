@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef } from "vue";
-import { Trash2 } from "reicon-vue";
-import { useSettingsStore } from "../../lib/settings";
+import { MinusCircle } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import IconButton from "../../ui/IconButton.vue";
@@ -14,20 +13,14 @@ import { useAgentsStore } from "./agents/agents-store";
 const emit = defineEmits<{ add: [] }>();
 
 const agents = useAgentsStore();
-const settings = useSettingsStore();
 agents.loadListings();
 
 const addButton = useTemplateRef("addButton");
 const removing = shallowRef<Agent | null>(null);
 const problem = shallowRef("");
 
-const chosen = computed(() => agents.agentOf({ agent: settings.chatAgent }).id);
-/** Those of the app that are not on this computer are offered on the page to add one. */
-const rows = computed(() =>
-  agents.all
-    .map((agent) => ({ agent, listing: agents.listingOf(agent) }))
-    .filter(({ agent, listing }) => agent.command || agent.id === chosen.value || listing.type !== "missing"),
-);
+const chosen = computed(() => agents.preferred.id);
+const rows = computed(() => agents.kept.map((agent) => ({ agent, listing: agents.listingOf(agent) })));
 
 function readyText(agent: Agent, count: number): string {
   if (count === 0) return "Ready. It chooses its own model.";
@@ -35,10 +28,14 @@ function readyText(agent: Agent, count: number): string {
   return `Ready, with ${count} model${count === 1 ? "" : "s"}. New chats use ${model?.name ?? "its default model"}.`;
 }
 
-async function confirmRemoval() {
-  const agent = removing.value;
+/** Only one that the user added is gone for good. */
+function askToRemove(agent: Agent) {
+  if (agent.command) removing.value = agent;
+  else void remove(agent);
+}
+
+async function remove(agent: Agent) {
   removing.value = null;
-  if (!agent) return;
   try {
     await agents.remove(agent);
     problem.value = "";
@@ -76,11 +73,11 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
           />
         </label>
         <IconButton
-          v-if="agent.command"
-          :icon="Trash2"
+          v-if="rows.length > 1"
+          :icon="MinusCircle"
           :label="`Remove ${agent.name}`"
           small
-          @click="removing = agent"
+          @click="askToRemove(agent)"
         />
       </div>
     </fieldset>
@@ -92,10 +89,10 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
       v-if="removing"
       :title="`Remove ${removing.name}?`"
       confirm-label="Remove"
-      @confirm="confirmRemoval"
+      @confirm="remove(removing)"
       @cancel="removing = null"
     >
-      Its chats stay, and go on with {{ agents.all[0].name }}. Its program stays on this computer.
+      Its chats stay, and go on with the agent for new chats. Its program stays on this computer.
     </ConfirmDialog>
   </div>
 </template>
