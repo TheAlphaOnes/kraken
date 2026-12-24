@@ -8,22 +8,20 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::atomic::{AtomicU32, Ordering},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 
-use super::files;
+use super::{files, program};
 
 /// A message waits for this before it goes to the agent.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// Writing all files of a large repository takes longer.
-const LONG_PATIENCE: Duration = Duration::from_secs(120);
+pub(super) const LONG_PATIENCE: Duration = Duration::from_secs(120);
 /// Larger files are never copied into the repository.
 const LARGEST_FILE: u64 = 10 * 1024 * 1024;
 /// More than this is a folder that `.gitignore` forgot.
@@ -43,8 +41,8 @@ pub enum Kind {
 /// A file that is not as in the last commit.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Change {
-    path: String,
-    kind: Kind,
+    pub(super) path: String,
+    pub(super) kind: Kind,
     /// Lines. `None` for a file that is large or not text.
     added: Option<u32>,
     removed: Option<u32>,
@@ -85,7 +83,7 @@ pub struct Branch {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Head {
     /// `None` when a commit without a branch is open.
-    branch: Option<String>,
+    pub(super) branch: Option<String>,
     /// The short name of the commit. `None` before the first one.
     commit: Option<String>,
 }
@@ -179,17 +177,17 @@ pub fn remove_worktree(root: &Path, worktree: &Path) -> Result<(), String> {
 }
 
 /// It comes from the page, and must not be read as an option.
-fn check_branch(root: &Path, name: &str) -> Result<(), String> {
+pub(super) fn check_branch(root: &Path, name: &str) -> Result<(), String> {
     let is_name = !name.starts_with('-') && run(root, None, &["check-ref-format", &format!("refs/heads/{name}")], b"").is_ok();
     is_name.then_some(()).ok_or_else(|| format!("“{name}” cannot be the name of a branch."))
 }
 
-fn has_ref(root: &Path, name: &str) -> bool {
+pub(super) fn has_ref(root: &Path, name: &str) -> bool {
     run(root, None, &["show-ref", "--verify", "--quiet", name], b"").is_ok()
 }
 
 /// Letters and digits with a `-` between the words, for a branch and a folder.
-fn slug(text: &str, or: &str) -> String {
+pub(super) fn slug(text: &str, or: &str) -> String {
     let lower = text.to_lowercase();
     let words = lower.split(|letter: char| !letter.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
     let mut slug = String::new();
@@ -309,9 +307,9 @@ pub fn put_back(root: &Path, wanted: Vec<Earlier>) -> Result<String, String> {
     Ok(now)
 }
 
-const NO_GIT: &str = "This folder is not in Git, so nothing remembers how its files were.";
+pub(super) const NO_GIT: &str = "This folder is not in Git, so nothing remembers how its files were.";
 
-fn has_git(root: &Path) -> bool {
+pub(super) fn has_git(root: &Path) -> bool {
     root.ancestors().any(|folder| folder.join(".git").exists())
 }
 
@@ -322,13 +320,13 @@ fn is_small(root: &Path, path: &str) -> bool {
 }
 
 /// It comes from the page, and must not be read as an option.
-fn check_tree(tree: &str) -> Result<(), String> {
+pub(super) fn check_tree(tree: &str) -> Result<(), String> {
     let is_name = matches!(tree.len(), 40 | 64) && tree.bytes().all(|byte| byte.is_ascii_hexdigit());
     is_name.then_some(()).ok_or_else(|| "This is not a snapshot.".to_owned())
 }
 
 /// Before the first commit, an empty tree takes its place.
-fn last_commit(root: &Path) -> Result<String, String> {
+pub(super) fn last_commit(root: &Path) -> Result<String, String> {
     match run(root, None, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], b"") {
         Ok(name) => Ok(first_line(&name)),
         Err(_) => Ok(first_line(&run(root, None, &["hash-object", "-t", "tree", "--stdin"], b"")?)),
@@ -358,7 +356,7 @@ fn kind_of(status: &str) -> Kind {
 }
 
 /// `:<modes and names> M` and the path, then `<added>\t<removed>\t<path>`.
-fn read_changes(output: &[u8]) -> Vec<Change> {
+pub(super) fn read_changes(output: &[u8]) -> Vec<Change> {
     let mut changes: Vec<Change> = Vec::new();
     let mut words = words(output);
     while let Some(word) = words.next() {
@@ -385,25 +383,25 @@ fn listed(root: &Path, index: &Index, which: &[&str]) -> Result<Vec<String>, Str
     Ok(paths.into_iter().collect())
 }
 
-fn with_diff<'a>(more: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn with_diff<'a>(more: &[&'a str]) -> Vec<&'a str> {
     [&["diff"], &DIFF[..], more].concat()
 }
 
-fn words(output: &[u8]) -> impl Iterator<Item = String> + '_ {
+pub(super) fn words(output: &[u8]) -> impl Iterator<Item = String> + '_ {
     // A name that is not UTF-8 cannot come back from the page, so it is left out.
     output.split(|byte| *byte == 0).filter(|word| !word.is_empty()).filter_map(|word| String::from_utf8(word.to_vec()).ok())
 }
 
-fn lines(paths: &[String]) -> Vec<u8> {
+pub(super) fn lines(paths: &[String]) -> Vec<u8> {
     paths.iter().flat_map(|path| [path.as_bytes(), &[0]].concat()).collect()
 }
 
-fn first_line(output: &[u8]) -> String {
+pub(super) fn first_line(output: &[u8]) -> String {
     String::from_utf8_lossy(output).trim().to_owned()
 }
 
 /// A copy of what the user has staged, which goes away with it.
-struct Index(PathBuf);
+pub(super) struct Index(pub(super) PathBuf);
 
 impl Index {
     fn empty() -> Result<Self, String> {
@@ -413,7 +411,7 @@ impl Index {
     }
 
     /// Knows the unchanged files already, so that Git does not read them all.
-    fn copy(root: &Path) -> Result<Self, String> {
+    pub(super) fn copy(root: &Path) -> Result<Self, String> {
         let index = Self::empty()?;
         let own = root.join(first_line(&run(root, None, &["rev-parse", "--git-path", "index"], b"")?));
         if own.exists() {
@@ -423,7 +421,7 @@ impl Index {
     }
 
     /// Names new files without their content, so that a diff shows them.
-    fn announce(&self, root: &Path, paths: &[String]) -> Result<(), String> {
+    pub(super) fn announce(&self, root: &Path, paths: &[String]) -> Result<(), String> {
         if paths.is_empty() {
             return Ok(());
         }
@@ -439,7 +437,7 @@ impl Drop for Index {
     }
 }
 
-fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
     run_for(PATIENCE, root, index, args, input)
 }
 
@@ -454,60 +452,21 @@ fn run_for(patience: Duration, root: &Path, index: Option<&Index>, args: &[&str]
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         // Nobody could answer.
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("GIT_TERMINAL_PROMPT", "0");
     if let Some(Index(path)) = index {
         command.env("GIT_INDEX_FILE", path);
     }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // No window.
-    let mut child = command.spawn().map_err(|error| format!("Could not start Git: {error}"))?;
-    let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        return Err("Git has no input or output.".to_owned());
-    };
-    let input = input.to_owned();
-    // Fails when Git ends early, which its status tells.
-    thread::spawn(move || drop(stdin.write_all(&input)));
-    let (output, problem) = (read(stdout), read(stderr));
-    let deadline = Instant::now() + patience;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Git took too long.".to_owned());
-        }
-        thread::sleep(Duration::from_millis(2));
-    };
-    let output = output.join().map_err(|_| "Could not read from Git.")?;
-    if status.success() {
-        return Ok(output);
-    }
-    let problem = problem.join().map_err(|_| "Could not read from Git.")?;
-    Err(format!("Git: {}", String::from_utf8_lossy(&problem).trim()))
-}
-
-fn read(mut from: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut all = Vec::new();
-        // What came before a failure is still worth showing.
-        let _ = from.read_to_end(&mut all);
-        all
-    })
+    program::run("Git", &mut command, Some(patience), input)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    struct Repo(PathBuf);
+    pub struct Repo(pub PathBuf);
 
     impl Repo {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let path = std::env::temp_dir().join(format!("kraken-git-{name}-{}", std::process::id()));
             fs::create_dir_all(path.join("app/src")).unwrap();
             let repo = Self(path.canonicalize().unwrap());
@@ -520,26 +479,26 @@ mod tests {
         }
 
         /// The project is a folder of the repository.
-        fn root(&self) -> PathBuf {
+        pub fn root(&self) -> PathBuf {
             self.0.join("app")
         }
 
-        fn write(&self, path: &str, text: &str) {
+        pub fn write(&self, path: &str, text: &str) {
             fs::write(self.0.join(path), text).unwrap();
         }
 
-        fn read(&self, path: &str) -> Option<String> {
+        pub fn read(&self, path: &str) -> Option<String> {
             fs::read_to_string(self.0.join(path)).ok()
         }
 
-        fn git(&self, args: &[&str]) -> String {
+        pub fn git(&self, args: &[&str]) -> String {
             let own = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
             let output = Command::new("git").current_dir(&self.0).args(own).args(args).output().unwrap();
             assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8(output.stdout).unwrap()
         }
 
-        fn commit(&self) {
+        pub fn commit(&self) {
             self.git(&["add", "-A"]);
             self.git(&["commit", "-qm", "x"]);
         }

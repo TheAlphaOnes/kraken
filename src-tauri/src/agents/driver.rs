@@ -15,6 +15,7 @@ use super::{
     opencode,
     past::{PastSession, Said},
     protocol::{Limits, Listing, Offer, Protocol},
+    writer::OneShot,
 };
 
 /// Those that come with the app. The user can add others, see `added.rs`.
@@ -49,6 +50,8 @@ pub struct Driver {
     pub past: fn(&Driver, &Path) -> Result<Vec<PastSession>, String>,
     /// What was said in one of them.
     pub recall: fn(&Driver, &Path, &str) -> Result<Vec<Said>, String>,
+    /// `None` when the agent only knows sessions, see `writer.rs`.
+    pub one_shot: Option<OneShot>,
 }
 
 pub struct Login {

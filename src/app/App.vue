@@ -147,7 +147,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         @removed="handleRemoval"
       />
       <Scratchpad v-if="activeView === 'agent' && openPath" :key="openPath" :project="openPath" />
-      <ChangedFiles v-else-if="activeView === 'changes'" />
+      <ChangedFiles v-else-if="activeView === 'changes'" :agent="chat?.setup.agent" />
       <TerminalSessions v-else-if="activeView === 'terminal'" />
       <DrawingSessions v-else-if="activeView === 'graph'" />
     </template>

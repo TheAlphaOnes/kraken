@@ -3,6 +3,8 @@
 mod files;
 mod git;
 mod kraken;
+mod program;
+pub mod publish;
 
 use std::{
     fs,
@@ -15,6 +17,7 @@ use std::{
 use files::{Entry, TextFile, Written};
 use git::{Branch, Change, Earlier, Head, Span, Touched, Worktree};
 use kraken::{Item, KrakenSkill, Shelf};
+pub use program::run as run_program;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};

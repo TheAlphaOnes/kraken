@@ -1,27 +1,60 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, shallowRef } from "vue";
-import { Magnifier, MessageText } from "reicon-vue";
+import { Magnifier, MessageText, Undo } from "reicon-vue";
+import CheckBox from "../../ui/CheckBox.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import FileIcon from "../../ui/file-icons/FileIcon.vue";
+import CommitBox from "../git/CommitBox.vue";
+import { usePublishStore } from "../git/publish-store";
+import type { Change } from "../project/git-api";
 import { baseName, parentFolder } from "../project/project-store";
 import { useChangesStore } from "./changes-store";
 import LineCount from "./LineCount.vue";
 
-/** The right sidebar of the changes. */
+/** The right sidebar of the changes: the files of the next commit, and its message. */
+const { agent } = defineProps<{ agent?: string }>();
+
 const changes = useChangesStore();
-const { files, active, chosen, comments } = storeToRefs(changes);
+const publish = usePublishStore();
+const { files, active, chosen, comments, picked } = storeToRefs(changes);
 const query = shallowRef("");
 const shown = computed(() =>
   (files.value ?? []).filter(({ path }) => path.toLowerCase().includes(query.value.trim().toLowerCase())),
 );
 const isCommented = (path: string) => comments.value.some((comment) => comment.path === path);
+
+const discarding = shallowRef<Change | null>(null);
+async function discard() {
+  const file = discarding.value;
+  discarding.value = null;
+  if (file) await publish.discard([file.path], () => file.kind === "added");
+}
+
+function handleKey(event: KeyboardEvent, file: Change) {
+  if (event.key === " ") changes.pick(file.path);
+  else if (event.key === "Backspace" || event.key === "Delete") discarding.value = file;
+  else return;
+  event.preventDefault();
+}
 </script>
 
 <template>
   <section class="files" aria-label="Changed files">
     <header class="header" data-tauri-drag-region>
+      <CheckBox
+        v-if="files?.length"
+        class="all"
+        :on="picked.length === files.length"
+        :some="picked.length > 0"
+        aria-label="Commit all files"
+        title="All files of the next commit"
+        @toggle="changes.pick()"
+      />
       <h2 class="title">Changed files</h2>
-      <span v-if="files?.length" class="count">{{ files.length }}</span>
+      <span v-if="files?.length" class="count">{{
+        picked.length === files.length ? files.length : `${picked.length} of ${files.length}`
+      }}</span>
     </header>
     <label v-if="files && files.length > 1" class="search">
       <Magnifier :size="14" aria-hidden="true" />
@@ -37,7 +70,14 @@ const isCommented = (path: string) => comments.value.some((comment) => comment.p
       />
     </label>
     <ul v-if="shown.length > 0" class="list">
-      <li v-for="file in shown" :key="file.path">
+      <li v-for="file in shown" :key="file.path" class="row">
+        <CheckBox
+          class="pick"
+          :on="changes.isPicked(file.path)"
+          tabindex="-1"
+          :aria-label="`Commit ${file.path}`"
+          @toggle="changes.pick(file.path)"
+        />
         <button
           type="button"
           class="file"
@@ -45,16 +85,38 @@ const isCommented = (path: string) => comments.value.some((comment) => comment.p
           :aria-current="file === active ? 'true' : undefined"
           :title="file.path"
           @click="chosen = file.path"
+          @keydown="handleKey($event, file)"
         >
           <FileIcon class="icon" :name="baseName(file.path)" />
           <span class="name">{{ baseName(file.path) }}</span>
           <span class="folder">{{ parentFolder(file.path) }}</span>
           <MessageText v-if="isCommented(file.path)" class="commented" :size="14" aria-label="Has a comment" />
-          <LineCount :change="file" />
+          <LineCount class="lines" :change="file" />
+        </button>
+        <button
+          type="button"
+          class="discard"
+          tabindex="-1"
+          :aria-label="`Discard the changes of ${file.path}`"
+          title="Discard the changes (Delete)"
+          @click="discarding = file"
+        >
+          <Undo :size="14" aria-hidden="true" />
         </button>
       </li>
     </ul>
     <p v-else-if="files?.length" class="empty">Nothing matches your search.</p>
+    <CommitBox class="bottom" :paths="picked" :agent="agent" />
+    <ConfirmDialog
+      v-if="discarding"
+      title="Discard the changes?"
+      :confirm-label="discarding.kind === 'added' ? 'Move to the Trash' : 'Discard'"
+      @confirm="discard"
+      @cancel="discarding = null"
+    >
+      “{{ baseName(discarding.path) }}”
+      {{ discarding.kind === "added" ? "is new, so it moves to the Trash." : "becomes as in the last commit." }}
+    </ConfirmDialog>
   </section>
 </template>
 
@@ -77,8 +139,58 @@ const isCommented = (path: string) => comments.value.some((comment) => comment.p
   font-size: var(--text-small);
 }
 
-.header > * {
+.header > :not(.all) {
   pointer-events: none;
+}
+
+.row {
+  position: relative;
+}
+
+.pick {
+  position: absolute;
+  top: 6px;
+  left: var(--space-2);
+  z-index: 1;
+}
+
+.row .file {
+  padding-left: 32px;
+}
+
+/* In the place of the line count. */
+.discard {
+  position: absolute;
+  top: 2px;
+  right: var(--space-1);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--text-secondary);
+  opacity: 0;
+}
+
+.discard:hover {
+  color: var(--text-primary);
+}
+
+.row:hover .discard,
+.file:focus-visible + .discard {
+  opacity: 1;
+}
+
+.row:hover .lines,
+.file:focus-visible .lines {
+  visibility: hidden;
+}
+
+.bottom {
+  margin-top: auto;
 }
 
 .title {
