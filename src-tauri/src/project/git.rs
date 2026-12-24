@@ -17,6 +17,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{files, program, remote};
+use crate::agents::environment;
 
 /// A message waits for this before it goes to the agent.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -331,7 +332,9 @@ pub fn changes(root: &Path) -> Result<Option<Vec<Change>>, String> {
 
 fn changes_since(root: &Path, base: &str) -> Result<Vec<Change>, String> {
     let index = Index::copy(root)?;
-    let untracked = listed(root, &index, &["--others"])?;
+    let mut untracked = listed(root, &index, &["--others"])?;
+    // Another repository inside this one. A commit would only keep its address, and a discard take all of it.
+    untracked.retain(|path| !path.ends_with('/'));
     let (small, large): (Vec<_>, Vec<_>) = untracked.into_iter().partition(|path| is_small(root, path));
     index.announce(root, &small)?;
     let output = run(root, Some(&index), &with_diff(&["--raw", "--numstat", "-z", base]), b"")?;
@@ -364,13 +367,19 @@ fn readable(patch: Vec<u8>) -> String {
 
 /// Remembers every file that Git does not ignore. `None` outside of a repository.
 pub fn snapshot(root: &Path) -> Result<Option<String>, String> {
+    snapshot_with(root, &HashSet::new())
+}
+
+/// With these files too when they are large, because they are about to change.
+pub(super) fn snapshot_with(root: &Path, wanted: &HashSet<&String>) -> Result<Option<String>, String> {
     if !has_git(root) {
         return Ok(None);
     }
     let index = Index::copy(root)?;
     let mut changed = listed(root, &index, &["--others", "--modified", "--deleted"])?;
-    changed.retain(|path| is_small(root, path));
-    run(root, Some(&index), &["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], &lines(&changed))?;
+    changed.retain(|path| is_small(root, path) || wanted.contains(path) && !path.ends_with('/'));
+    let patience = if wanted.is_empty() { PATIENCE } else { LONG_PATIENCE };
+    run_for(patience, root, Some(&index), &["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], &lines(&changed))?;
     Ok(Some(first_line(&run(root, Some(&index), &["write-tree"], b"")?)))
 }
 
@@ -410,7 +419,7 @@ pub fn put_back(root: &Path, wanted: Vec<Earlier>) -> Result<String, String> {
         files::join(root, path)?;
         check_tree(tree)?;
     }
-    let now = snapshot(root)?.ok_or(NO_GIT)?;
+    let now = snapshot_with(root, &wanted.iter().map(|file| &file.path).collect())?.ok_or(NO_GIT)?;
     let mut trees: HashMap<String, Vec<String>> = HashMap::new();
     for Earlier { path, tree } in wanted {
         trees.entry(tree).or_default().push(path);
@@ -563,8 +572,10 @@ pub(super) fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8
 }
 
 fn run_for(patience: Duration, root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(environment::find("git").unwrap_or_else(|| "git".into()));
     command
+        // An app that Finder starts would miss the filters of the user, such as Git LFS.
+        .env("PATH", environment::variables().get("PATH").map_or("", String::as_str))
         .current_dir(root)
         // Nothing of the repository may run here.
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "--literal-pathspecs"])
@@ -749,6 +760,8 @@ pub(super) mod tests {
         repo.commit();
         let before = snapshot(&repo.root()).unwrap();
         fs::File::create(repo.root().join("video")).unwrap().set_len(LARGEST_FILE + 1).unwrap();
+        fs::create_dir_all(repo.root().join("inner")).unwrap();
+        repo.git(&["init", "-q", "app/inner"]);
         assert_eq!(snapshot(&repo.root()).unwrap(), before);
         let listed = changes(&repo.root()).unwrap().unwrap();
         assert_eq!(listed, [Change { path: "video".into(), kind: Kind::Added, added: None, removed: None }]);
