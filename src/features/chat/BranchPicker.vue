@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Add, Check, Cloud, Github, Hierarchy, Magnifier } from "reicon-vue";
+import { Add, Check, Cloud, FolderConnection, Github, Hierarchy, Magnifier } from "reicon-vue";
 import { githubOf, type Listed } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
 import { baseName } from "../project/project-store";
 import { gitOf, type Branch } from "../project/git-api";
 import { usePopup } from "../../ui/use-popup";
 import { useChatsStore } from "./chats-store";
+import { useWorktreesStore } from "./worktrees-store";
 
 /** The branch that is open, or the one where a new worktree begins. */
 const { project, folder, branch, isBase, isBusy } = defineProps<{
@@ -21,6 +22,7 @@ const { project, folder, branch, isBase, isBusy } = defineProps<{
 const emit = defineEmits<{ choose: [branch: string]; close: [] }>();
 
 const chats = useChatsStore();
+const worktrees = useWorktreesStore();
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
 const field = useTemplateRef<HTMLInputElement>("field");
@@ -33,7 +35,7 @@ const problem = shallowRef("");
 const isWorking = shallowRef(false);
 const activeIndex = shallowRef(0);
 
-type Option = Branch & { isNew?: boolean; note?: string; pull?: Listed; isPullSearch?: boolean };
+type Option = Branch & { isNew?: boolean; note?: string; pull?: Listed; isPullSearch?: boolean; isWorktrees?: boolean };
 
 const github = useGithubStore();
 /** Those of the repository, asked for when the search begins with a `#`. */
@@ -73,6 +75,7 @@ const options = computed<Option[]>(() => {
   const more: Option[] = canCreate ? [{ name: wanted, isRemote: false, folder: null, isNew: true }] : [];
   const search = { name: "Work on a pull request", isRemote: false, folder: null, isPullSearch: true };
   if (!wanted && github.hub?.type === "ready") more.push(search);
+  if (!wanted) more.push({ name: "Worktrees of this project", isRemote: false, folder: null, isWorktrees: true });
   return [...found, ...more];
 });
 watch(query, () => (activeIndex.value = 0));
@@ -102,9 +105,9 @@ async function openPull({ number }: Listed) {
   isWorking.value = true;
   problem.value = "";
   try {
-    const { path } = await githubOf(folder).checkOut(number);
+    const made = await githubOf(folder).checkOut(number);
     leave();
-    chats.createIn(project, path);
+    chats.createIn(project, worktrees.settle(made));
   } catch (reason) {
     problem.value = textOf(reason);
   } finally {
@@ -115,6 +118,11 @@ async function openPull({ number }: Listed) {
 async function choose(option: Option) {
   if (isWorking.value || option.note) return;
   if (option.isPullSearch) return void (query.value = "#");
+  if (option.isWorktrees) {
+    leave();
+    worktrees.isOpen = true;
+    return;
+  }
   if (option.pull) return openPull(option.pull);
   if (!isBase && option.name !== branch) {
     if (isBusy) {
@@ -199,7 +207,15 @@ function handleKey(event: KeyboardEvent) {
           >
             <component
               :is="
-                option.pull || option.isPullSearch ? Github : option.isNew ? Add : option.isRemote ? Cloud : Hierarchy
+                option.isWorktrees
+                  ? FolderConnection
+                  : option.pull || option.isPullSearch
+                    ? Github
+                    : option.isNew
+                      ? Add
+                      : option.isRemote
+                        ? Cloud
+                        : Hierarchy
               "
               class="icon"
               :size="14"

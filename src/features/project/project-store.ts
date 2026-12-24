@@ -74,9 +74,15 @@ export const useProjectStore = defineStore("project", () => {
   }
 
   watch([openPath, worktree], ([, worktree]) => {
-    // Changes that nobody reports show with the next look, so the work goes on.
-    projectApi.enter(worktree).catch((reason) => (error.value = String(reason)));
+    // It fails when the folder is gone, which the chat tells with a way out.
+    projectApi.enter(worktree).catch((reason) => console.warn("Could not watch the worktree.", reason));
   });
+
+  /** After the folder of the worktree was made again. */
+  async function enterAgain(): Promise<void> {
+    await projectApi.enter(worktree.value);
+    revision.value++;
+  }
 
   let files: { project: string; revision: number; list: Promise<string[]> } | null = null;
 
@@ -116,6 +122,7 @@ export const useProjectStore = defineStore("project", () => {
     clone,
     remove,
     listFiles,
+    enterAgain,
   };
 });
 

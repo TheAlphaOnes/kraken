@@ -116,10 +116,11 @@ impl Session {
         size: Size,
         theme: Theme,
         folder: Option<PathBuf>,
+        places: Vec<(&'static str, PathBuf)>,
         events: EventSink,
     ) -> std::result::Result<Self, String> {
         let size = size.clamped();
-        let (shell, output) = Shell::spawn(pty_size(size), folder)?;
+        let (shell, output) = Shell::spawn(pty_size(size), folder, places)?;
         let (messages, inbox) = sync_channel(QUEUED_READS);
         let title = Arc::new(Mutex::new(String::new()));
 

@@ -66,12 +66,14 @@ pub async fn terminal_open(
 ) -> Result<u32, String> {
     let id = terminals.last_id.fetch_add(1, Ordering::Relaxed) + 1;
     let folder = project.as_deref().map(|project| projects.root(project)).transpose()?;
+    let places = folder.as_deref().map(|folder| projects.places(folder)).transpose()?.unwrap_or_default();
     let session = blocking(move || {
         Session::open(
             id,
             size,
             theme,
             folder,
+            places,
             Arc::new(move |event| {
                 if let Err(error) = app.emit(EVENT, event) {
                     eprintln!("could not report a terminal event: {error}");

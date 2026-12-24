@@ -10,14 +10,16 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use super::{
     Projects,
-    git::{self, Worktree, first_line},
+    config_folder,
+    git::{self, first_line},
     program,
     publish::{expect_branch, plain_command},
     remote, with_root,
+    worktrees::{self, Worktree},
 };
 use crate::agents::environment;
 
@@ -490,11 +492,11 @@ pub fn check_out(root: &Path, home: &Path, number: u64) -> Result<Worktree, Stri
     let gh = Gh::find(root)?;
     let found = gh.json(&["pr", "view", &number.to_string(), "--json", "headRefName,isCrossRepository"])?;
     if found["isCrossRepository"] == false
-        && let Some(open) = git::worktree_of(root, home, words_of(&found, "headRefName"))?
+        && let Some(open) = worktrees::find(root, home, words_of(&found, "headRefName"))?
     {
         return Ok(open);
     }
-    git::add_empty_worktree(root, home, &format!("pull-request-{number}"), |folder| {
+    worktrees::add_empty(root, home, &format!("pull-request-{number}"), |folder| {
         Gh { program: gh.program, root: folder.to_owned() }.check_out(number)
     })
 }
@@ -651,9 +653,19 @@ pub async fn github_issues(projects: State<'_, Projects>, project: String) -> Re
 }
 
 #[tauri::command]
-pub async fn github_check_out(projects: State<'_, Projects>, project: String, number: u64) -> Result<Worktree, String> {
-    let home = projects.worktrees()?;
-    with_root(projects, project, move |root| check_out(root, &home, number)).await
+pub async fn github_check_out(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    number: u64,
+) -> Result<Worktree, String> {
+    let (home, config) = (projects.worktrees()?, config_folder(&app)?);
+    with_root(projects, project, move |root| {
+        let mut made = check_out(root, &home, number)?;
+        worktrees::prepare(root, &mut made, worktrees::setup_of(&config, root));
+        Ok(made)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -823,9 +835,9 @@ mod tests {
         let root = pair.repo.root();
         let home = pair.server.join("worktrees");
         let out = |folder: &Path| Command::new("git").current_dir(folder).args(["switch", "-qc", "theirs"]).status().map(drop).map_err(|e| e.to_string());
-        let made = git::add_empty_worktree(&root, &home, "pull-request-12", out).unwrap();
+        let made = worktrees::add_empty(&root, &home, "pull-request-12", out).unwrap();
         assert_eq!(serde_json::to_value(&made).unwrap()["branch"], "theirs");
-        let error = git::add_empty_worktree(&root, &home, "pull-request-13", |_| Err("no".into())).unwrap_err();
+        let error = worktrees::add_empty(&root, &home, "pull-request-13", |_| Err("no".into())).unwrap_err();
         assert_eq!(error, "no");
         assert_eq!(pair.repo.git(&["worktree", "list"]).lines().count(), 2);
     }

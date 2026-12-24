@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** Mirrors `src-tauri/src/project/git.rs`. */
+/** Mirrors `git.rs` and `worktrees.rs` in `src-tauri/src/project`. */
 
 export interface Head {
   /** Null when a commit without a branch is open. */
@@ -62,6 +62,32 @@ export interface Touched extends Earlier {
   kind: ChangeKind;
 }
 
+/** One that was just made, or that already had the branch open. */
+export interface Worktree {
+  path: string;
+  branch: string;
+  /** What did not go as expected, for the user. */
+  notes: string[];
+  /** The user wants it to run in the new folder. Empty for none. */
+  command: string;
+}
+
+/** What a new worktree gets, because Git only brings what is committed. */
+export interface WorktreeSetup {
+  /** Files that Git ignores, such as `.env`. */
+  files: string[];
+  command: string;
+}
+
+export interface KeptWorktree {
+  path: string;
+  /** Null when a commit without a branch is open. */
+  branch: string | null;
+  isMissing: boolean;
+  /** How many files are not committed. */
+  changes: number;
+}
+
 /** Takes the path of a project or of a worktree. */
 export function gitOf(project: string) {
   return {
@@ -71,11 +97,22 @@ export function gitOf(project: string) {
     branches: () => invoke<Branch[]>("git_branches", { project }),
     /** Opens a branch, or makes it from what is open. */
     switch: (branch: string, isNew: boolean) => invoke<void>("git_switch", { project, branch, isNew }),
+    /** Fails when it has commits that no other branch has. */
+    deleteBranch: (branch: string) => invoke<void>("git_delete_branch", { project, branch }),
     /** Makes a folder for a chat, on a new branch that begins at `base`. */
-    addWorktree: (title: string, base: string) =>
-      invoke<{ path: string; branch: string }>("git_add_worktree", { project, title, base }),
-    /** The branch stays. Fails when there are changes that are not committed. */
-    removeWorktree: (worktree: string) => invoke<void>("git_remove_worktree", { project, worktree }),
+    addWorktree: (title: string, base: string) => invoke<Worktree>("git_add_worktree", { project, title, base }),
+    /** Null while the folder is there. The branch is null when it is gone too. */
+    goneWorktree: (worktree: string) =>
+      invoke<{ branch: string | null } | null>("git_gone_worktree", { project, worktree }),
+    /** Makes the folder again, from its branch. */
+    restoreWorktree: (worktree: string) => invoke<Worktree>("git_restore_worktree", { project, worktree }),
+    /** The branch stays. Without `force`, it fails when there are changes that are not committed. */
+    removeWorktree: (worktree: string, force = false) =>
+      invoke<void>("git_remove_worktree", { project, worktree, force }),
+    /** Those of the app, and its branches that are merged and open nowhere. */
+    worktrees: () => invoke<{ worktrees: KeptWorktree[]; merged: string[] }>("git_worktrees", { project }),
+    worktreeSetup: () => invoke<WorktreeSetup & { suggestions: string[] }>("git_worktree_setup", { project }),
+    changeWorktreeSetup: (setup: WorktreeSetup) => invoke<void>("git_change_worktree_setup", { project, setup }),
     /** Null when the project is not in Git. */
     changes: (scope: Scope = null) => invoke<Change[] | null>("git_changes", { project, scope }),
     /** The last ones, the newest first. */

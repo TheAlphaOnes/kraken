@@ -12,6 +12,7 @@ import { releasePreview } from "./attachments";
 import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession } from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
 import { recalledMessages } from "./recall";
+import { useWorktreesStore } from "./worktrees-store";
 import {
   applyEvent,
   chatSubagents,
@@ -81,6 +82,7 @@ export const useChatsStore = defineStore("chats", () => {
   const agents = useAgentsStore();
   const drafts = useDraftStore();
   const limits = useLimitsStore();
+  const worktrees = useWorktreesStore();
   const { openPath, worktree } = storeToRefs(useProjectStore());
 
   const all: Map<string, Chat> = reactive(new Map<string, Chat>());
@@ -371,6 +373,19 @@ export const useChatsStore = defineStore("chats", () => {
     return [...all.values()].some((other) => other.id !== id && other.worktree === worktree) ? undefined : worktree;
   }
 
+  /** Goes on in the folder of the project, when the worktree is gone. */
+  function leaveWorktree(id: string): void {
+    const chat = all.get(id);
+    if (!chat || chat.isWorking) return;
+    disconnect(id);
+    // The agent keeps its session with the old folder. A new one gets the messages.
+    Object.assign(chat, { worktree: undefined, session: undefined });
+    if (chat.isSaved) void save(id);
+  }
+
+  /** The chats that work in a folder, also those that were put away. */
+  const chatsIn = (worktree: string): Chat[] => [...all.values()].filter((chat) => chat.worktree === worktree);
+
   /** Whether an agent works in a folder now. */
   const isBusy = (folder: string): boolean =>
     [...all.values()].some((chat) => chat.isWorking && (chat.worktree ?? chat.project) === folder);
@@ -390,7 +405,9 @@ export const useChatsStore = defineStore("chats", () => {
       await gitOf(project)
         .removeWorktree(worktree)
         .catch((reason) => {
-          throw new Error(`The worktree of “${title}” is still at ${worktree}. ${reason}`);
+          throw new Error(
+            `The worktree of “${title}” is still there. Open “Worktrees” in the menu of the project to look at it. ${reason}`,
+          );
         });
     });
   }
@@ -466,7 +483,7 @@ export const useChatsStore = defineStore("chats", () => {
     void save(chat.id);
     try {
       if (chat.worktreeFrom && !chat.worktree) {
-        chat.worktree = (await gitOf(chat.project).addWorktree(chat.title, chat.worktreeFrom)).path;
+        chat.worktree = await worktrees.make(chat.project, chat.title, chat.worktreeFrom);
         chat.worktreeFrom = undefined;
       }
       // Stopped before the agent began.
@@ -630,6 +647,8 @@ export const useChatsStore = defineStore("chats", () => {
     sendNow,
     replaceWaiting,
     ownWorktree,
+    leaveWorktree,
+    chatsIn,
     isBusy,
     retry,
     stop,

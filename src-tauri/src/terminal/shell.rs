@@ -23,7 +23,7 @@ pub struct ShellOutput {
 }
 
 impl Shell {
-    pub fn spawn(size: PtySize, folder: Option<PathBuf>) -> Result<(Self, ShellOutput), String> {
+    pub fn spawn(size: PtySize, folder: Option<PathBuf>, places: Vec<(&'static str, PathBuf)>) -> Result<(Self, ShellOutput), String> {
         let pair = native_pty_system()
             .openpty(size)
             .map_err(|error| format!("Could not create a terminal: {error}"))?;
@@ -37,6 +37,9 @@ impl Shell {
         // An app opened from Finder has no locale, which breaks non-English text.
         if std::env::var_os("LANG").is_none() {
             command.env("LANG", "en_US.UTF-8");
+        }
+        for (name, place) in places {
+            command.env(name, place);
         }
         if let Some(folder) = folder.or_else(std::env::home_dir) {
             command.cwd(folder);

@@ -13,6 +13,8 @@ import {
 import ChangedFiles from "../features/changes/ChangedFiles.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore } from "../features/chat/chats-store";
+import WorktreesPage from "../features/chat/WorktreesPage.vue";
+import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { useDraftStore } from "../features/chat/composer/draft-store";
 import type { UserMessage } from "../features/chat/conversation";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
@@ -59,6 +61,7 @@ const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();
 const openFiles = useOpenFilesStore();
 const { activePath } = storeToRefs(openFiles);
+const { isOpen: showsWorktrees } = storeToRefs(useWorktreesStore());
 const { open, handleRename, handleRemoval } = openFiles;
 
 function openFile(path: string, place?: Match) {
@@ -91,6 +94,7 @@ function addToMessage(content: UserMessage["content"]) {
 function showChat() {
   activeView.value = "agent";
   isCloning.value = false;
+  showsWorktrees.value = false;
 }
 
 /** Some views belong to no project. The other views show the one that is open. */
@@ -100,8 +104,9 @@ function showProject() {
 
 // These can be asked for from any view.
 const { isAdding } = storeToRefs(useAgentsStore());
-const { requested } = storeToRefs(useTerminalsStore());
+const { requested, shows } = storeToRefs(useTerminalsStore());
 watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
+watch(shows, () => (activeView.value = "terminal"));
 watch(requested, (command) => command !== null && (activeView.value = "terminal"));
 
 async function findFile() {
@@ -141,6 +146,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
     <ViewStage :view="activeView">
       <template v-if="activeView === 'agent'">
         <CloneRepository v-if="isCloning" @close="isCloning = false" />
+        <WorktreesPage
+          v-else-if="showsWorktrees && openPath"
+          :key="openPath"
+          :project="openPath"
+          @close="showsWorktrees = false"
+        />
         <ChatView
           v-else-if="chat"
           :key="chat.id"

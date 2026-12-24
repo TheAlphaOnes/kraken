@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Worktree } from "../project/git-api";
 
 /** Mirrors `src-tauri/src/project/github.rs`. */
 
@@ -75,7 +76,7 @@ export function githubOf(project: string) {
     /** Empty when the repository is not on GitHub. */
     issues: () => invoke<Listed[]>("github_issues", { project }),
     /** Makes a worktree with the branch of the pull request. */
-    checkOut: (number: number) => invoke<{ path: string; branch: string }>("github_check_out", { project, number }),
+    checkOut: (number: number) => invoke<Worktree>("github_check_out", { project, number }),
     /** Makes a repository on GitHub and pushes the open branch to it. */
     publish: (name: string, isPrivate: boolean) => invoke<void>("github_publish", { project, name, isPrivate }),
   };

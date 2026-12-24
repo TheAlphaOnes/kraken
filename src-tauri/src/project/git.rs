@@ -75,10 +75,10 @@ pub struct Touched {
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
     /// With the name of its remote when it is only there, such as `origin/main`.
-    name: String,
-    is_remote: bool,
+    pub(super) name: String,
+    pub(super) is_remote: bool,
     /// The folder that has it open. Git allows one for each branch.
-    folder: Option<String>,
+    pub(super) folder: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -87,12 +87,6 @@ pub struct Head {
     pub(super) branch: Option<String>,
     /// The short name of the commit. `None` before the first one.
     pub(super) commit: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Worktree {
-    path: String,
-    branch: String,
 }
 
 /// What is open. `None` outside of a repository.
@@ -142,79 +136,9 @@ pub fn switch(root: &Path, name: &str, is_new: bool) -> Result<(), String> {
     run_for(LONG_PATIENCE, root, None, &["switch", how, name], b"").map(drop)
 }
 
-/// Makes a folder of its own for a chat, on a new branch that begins at `base`.
-pub fn add_worktree(root: &Path, home: &Path, title: &str, base: &str) -> Result<Worktree, String> {
-    check_branch(root, base)?;
-    if head(root)?.is_none_or(|head| head.commit.is_none()) {
-        return Err("Make a first commit. A worktree begins at one.".to_owned());
-    }
-    let (branch, folder) = free_place(root, home, &slug(title, "work"))?;
-    let place = folder.to_string_lossy();
-    run_for(LONG_PATIENCE, root, None, &["worktree", "add", "--no-track", "-b", &branch, &place, base], b"")?;
-    Ok(Worktree { path: project_in(root, &folder, &branch)?, branch })
-}
-
-/// The same, but `fill` opens the branch. When it fails, the folder goes away again.
-pub fn add_empty_worktree(
-    root: &Path,
-    home: &Path,
-    name: &str,
-    fill: impl FnOnce(&Path) -> Result<(), String>,
-) -> Result<Worktree, String> {
-    let (_, folder) = free_place(root, home, name)?;
-    let place = folder.to_string_lossy();
-    run_for(LONG_PATIENCE, root, None, &["worktree", "add", "--detach", &place], b"")?;
-    let made = fill(&folder).and_then(|()| {
-        let branch = head(&folder)?.and_then(|head| head.branch).ok_or("No branch was opened.")?;
-        Ok(Worktree { path: project_in(root, &folder, &branch)?, branch })
-    });
-    made.map_err(|error| match run_for(LONG_PATIENCE, root, None, &["worktree", "remove", "--force", &place], b"") {
-        Ok(_) => error,
-        Err(left) => format!("{error}\nThe folder “{place}” is left over. {left}"),
-    })
-}
-
-/// The worktree of the app that has a branch open.
-pub fn worktree_of(root: &Path, home: &Path, branch: &str) -> Result<Option<Worktree>, String> {
-    let open = branches(root)?.into_iter().find(|open| !open.is_remote && open.name == branch).and_then(|open| open.folder);
-    let Some(folder) = open.map(PathBuf::from).filter(|folder| folder.starts_with(home) && folder.is_dir()) else { return Ok(None) };
-    Ok(Some(Worktree { path: project_in(root, &folder, branch)?, branch: branch.to_owned() }))
-}
-
-/// A new branch and a new folder of that name.
-fn free_place(root: &Path, home: &Path, name: &str) -> Result<(String, PathBuf), String> {
-    let project = slug(&root.file_name().unwrap_or_default().to_string_lossy(), "project");
-    // Two projects can have the same name.
-    let home = home.join(format!("{project}-{:08x}", hash(root) as u32));
-    fs::create_dir_all(&home).map_err(|error| format!("Could not make the folder of the worktrees: {error}"))?;
-    (1..)
-        .map(|count| if count == 1 { name.to_owned() } else { format!("{name}-{count}") })
-        .map(|name| (format!("kraken/{name}"), home.join(name)))
-        .find(|(branch, folder)| !folder.exists() && !has_ref(root, &format!("refs/heads/{branch}")))
-        .ok_or_else(|| "There is no free name for the worktree.".to_owned())
-}
-
 /// The folder of the whole repository, or of the worktree.
 pub(super) fn top(root: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(first_line(&run(root, None, &["rev-parse", "--show-toplevel"], b"")?)))
-}
-
-/// The project can be a folder inside of the repository.
-fn project_in(root: &Path, folder: &Path, branch: &str) -> Result<String, String> {
-    let prefix = first_line(&run(root, None, &["rev-parse", "--show-prefix"], b"")?);
-    let path = folder.join(prefix.trim_end_matches('/'));
-    if !path.is_dir() {
-        return Err(format!("The branch “{branch}” does not have the folder of this project."));
-    }
-    Ok(path.to_string_lossy().trim_end_matches('/').to_owned())
-}
-
-/// Removes the folder of a worktree. Its branch stays. Git refuses when it has changes that are not committed.
-pub fn remove_worktree(root: &Path, worktree: &Path) -> Result<(), String> {
-    let top = first_line(&run(worktree, None, &["rev-parse", "--show-toplevel"], b"")?);
-    // The user can hide new files from the status, and Git would not see them here either.
-    let args = ["-c", "status.showUntrackedFiles=all", "worktree", "remove", &top];
-    run_for(LONG_PATIENCE, root, None, &args, b"").map(drop)
 }
 
 /// It comes from the page, and must not be read as an option.
@@ -242,11 +166,6 @@ pub(super) fn slug(text: &str, or: &str) -> String {
         slug.push_str(word);
     }
     if slug.is_empty() { or.to_owned() } else { slug }
-}
-
-/// The same for the same folder, also in later versions of the app.
-fn hash(path: &Path) -> u64 {
-    path.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// What the files are compared with, when it is not the last commit.
@@ -576,7 +495,7 @@ pub(super) fn run(root: &Path, index: Option<&Index>, args: &[&str], input: &[u8
     run_for(PATIENCE, root, index, args, input)
 }
 
-fn run_for(patience: Duration, root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn run_for(patience: Duration, root: &Path, index: Option<&Index>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
     let mut command = Command::new(environment::find("git").unwrap_or_else(|| "git".into()));
     command
         // An app that Finder starts would miss the filters of the user, such as Git LFS.
@@ -774,11 +693,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn branches_and_worktrees() {
+    fn lists_and_opens_branches() {
         let repo = Repo::new("branches");
         let root = repo.root();
-        let home = repo.0.with_extension("worktrees");
-        assert!(add_worktree(&root, &home, "x", "main").is_err(), "there is no commit yet");
         repo.commit();
         repo.git(&["branch", "-M", "main"]);
         repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -796,28 +713,6 @@ pub(super) mod tests {
         repo.write("app/a.txt", "not committed\n");
         assert!(switch(&root, "main", false).unwrap_err().contains("a.txt"), "nothing is lost");
         assert_eq!(repo.read("app/a.txt").unwrap(), "not committed\n");
-
-        let first = add_worktree(&root, &home, "Fix the login: page!", "main").unwrap();
-        let second = add_worktree(&root, &home, "Fix the login page", "main").unwrap();
-        assert_eq!((first.branch.as_str(), second.branch.as_str()), ("kraken/fix-the-login-page", "kraken/fix-the-login-page-2"));
-        let path = Path::new(&first.path);
-        assert!(path.ends_with("fix-the-login-page/app"));
-        assert_eq!(fs::read_to_string(path.join("a.txt")).unwrap(), "one\ntwo\n");
-        assert_eq!(changes(path).unwrap(), Some(vec![]));
-        fs::write(path.join("a.txt"), "work").unwrap();
-        assert_eq!(changes(path).unwrap().unwrap().len(), 1);
-        assert!(snapshot(path).unwrap().is_some());
-
-        assert!(remove_worktree(&root, path).is_err(), "it has changes");
-        repo.git(&["config", "status.showUntrackedFiles", "no"]);
-        fs::write(Path::new(&second.path).join("new.txt"), "work").unwrap();
-        assert!(remove_worktree(&root, Path::new(&second.path)).is_err(), "it has a new file");
-        fs::remove_file(Path::new(&second.path).join("new.txt")).unwrap();
-        assert!(path.exists());
-        remove_worktree(&root, Path::new(&second.path)).unwrap();
-        assert!(!Path::new(&second.path).exists());
-        assert!(names().contains("kraken/fix-the-login-page-2"), "the branch stays");
-        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
