@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { Add } from "reicon-vue";
+import { Add, Globe } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
@@ -16,6 +16,7 @@ import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
+import BrowserPage from "./BrowserPage.vue";
 import EditingNote from "./EditingNote.vue";
 import FindInChat from "./FindInChat.vue";
 import LimitNotice from "./LimitNotice.vue";
@@ -158,6 +159,13 @@ function startNew() {
     :provider="chat.setup.agent"
     @close="chats.shownSubagent = null"
   />
+  <BrowserPage
+    v-else-if="chat.browser && chats.isBrowserShown"
+    :port="chat.browser"
+    :chat-title="chat.title"
+    @close="chats.isBrowserShown = false"
+    @gone="chat.browser = undefined"
+  />
   <EarlierSessions
     v-else-if="chats.isResuming && chat.messages.length === 0"
     :project="chat.project"
@@ -218,6 +226,10 @@ function startNew() {
           @open-changes="emit('openChanges')"
           @add="composer?.append([$event])"
         />
+        <button v-if="chat.browser" type="button" class="browser" @click="chats.isBrowserShown = true">
+          <Globe :size="14" aria-hidden="true" />
+          Browser
+        </button>
         <BackgroundTasks v-if="chat.tasks.length > 0" :chat="chat" @close="composer?.focus()" />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
@@ -380,6 +392,33 @@ function startNew() {
   display: flex;
   align-items: center;
   padding: 0 var(--space-2) var(--space-1);
+}
+
+/* Like the buttons of the other facts. */
+.browser {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  height: 24px;
+  margin-left: auto;
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.browser:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Only the first one goes to the end of the line. */
+.browser + :deep(*) {
+  margin-left: 0;
 }
 
 .facts:empty {

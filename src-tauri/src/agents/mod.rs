@@ -262,7 +262,12 @@ pub async fn agent_open(
     // One that was removed meanwhile is left out.
     let others: Vec<_> = accounts::others_of(&agent, &others).filter_map(|other| added::find(&app, other).ok()).collect();
     let tools = agents.tools.clone();
-    let offered = servers.offered(&app, projects.owner(&projects.root(&project)?)?)?;
+    let screen = events.clone();
+    let offered = servers.offered(&app, projects.owner(&projects.root(&project)?)?, move |port| {
+        if let Err(error) = screen.send(Event::Browser { port }) {
+            eprintln!("could not report the browser of a chat: {error}");
+        }
+    })?;
     let running = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {
             if let Err(error) = events.send(event) {

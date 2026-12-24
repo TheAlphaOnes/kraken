@@ -282,7 +282,7 @@ fn an_agent_only_reaches_the_server_of_its_token() {
     change(&folder.0, |servers| Ok(servers.extend([one.clone(), off.clone()]))).unwrap();
     let seen = AllSeen::default();
     let serve = |id: &str| {
-        let relay = Relay { home: folder.0.clone(), id: id.into(), root: env::temp_dir(), seen: seen.clone(), running: Default::default() };
+        let relay = Relay { home: folder.0.clone(), id: id.into(), root: env::temp_dir(), seen: seen.clone(), running: Default::default(), browser: None };
         let (questions, messages) = channel();
         let (sender, answers) = channel();
         thread::spawn(move || relay.serve(messages.into_iter(), move |answer| drop(sender.send(Some(answer))), || ()));
@@ -303,7 +303,7 @@ fn the_end_of_the_app_ends_the_programs() {
     let (sender, heard) = channel();
     let sender = Mutex::new(sender);
     let deliver: Deliver = Arc::new(move |next| drop(sender.lock().unwrap().send(next)));
-    let upstream = Arc::new(Upstream::open(&server, &env::temp_dir(), &seen, deliver).unwrap());
+    let upstream = Arc::new(Upstream::open(&server, &env::temp_dir(), &seen, None, deliver).unwrap());
     let running = relay::Running::default();
     running.lock().unwrap().push(Arc::downgrade(&upstream));
     relay::quit(&running, Duration::ZERO);
@@ -373,7 +373,8 @@ fn installed_agents_take_the_servers() {
         let server = with_value(server("kr-test-say", command("sh", &["-c", PROGRAM])), "KEY", SECRET);
         change(&folder.0, |servers| Ok(*servers = vec![server.clone()])).unwrap();
         let seen = AllSeen::default();
-        let offered = Offered { home: folder.0.clone(), project: folder.0.clone(), seen: seen.clone(), running: Default::default() };
+        let browser = std::sync::Arc::new(super::browser::Browser::new(Box::new(|_| ())).unwrap());
+        let offered = Offered { home: folder.0.clone(), project: folder.0.clone(), seen: seen.clone(), running: Default::default(), browser };
         let team = Team::new(folder.0.clone(), false, Vec::new(), Duration::from_secs(1), Box::new(drop));
         let (tools, running) = (ToolServer::default(), offered.running.clone());
         let mut bridges: Vec<_> = offered

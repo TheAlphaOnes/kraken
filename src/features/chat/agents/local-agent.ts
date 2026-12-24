@@ -8,8 +8,8 @@ import { toPrompt } from "./prompt";
 /** An agent that does not stop by itself is ended after this time. */
 const STOP_TIME = 5000;
 
-/** `tasks` go to the listener at once. */
-type ReplyEvent = Exclude<LocalEvent, { type: "tasks" }>;
+/** The others go to the listener at once. */
+type ReplyEvent = Exclude<LocalEvent, { type: "tasks" | "browser" }>;
 
 interface Session {
   id: number;
@@ -50,6 +50,7 @@ function connect(
     let id = 0;
     /** Whatever comes from the session, also after it was closed. */
     const hear = (event: LocalEvent) => {
+      if (event.type === "browser") return listener.browser(event.port);
       if (event.type !== "tasks") {
         events.push(event);
         if (event.type === "woke" && !isReading) listener.woke();
