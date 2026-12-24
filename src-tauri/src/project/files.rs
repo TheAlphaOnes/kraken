@@ -154,6 +154,19 @@ pub fn move_to_trash(root: &Path, path: &str) -> Result<(), String> {
     trash::delete(place).map_err(|error| format!("Could not move “{path}” to the Trash: {error}"))
 }
 
+/// Removes a file for good, and the folders that are empty without it.
+pub(super) fn remove(root: &Path, path: &str) -> Result<(), String> {
+    if join(root, path)?.symlink_metadata().is_err() {
+        return Ok(()); // Already gone.
+    }
+    let place = target(root, path)?;
+    fs::remove_file(&place).map_err(|error| describe("remove", path, &error))?;
+    let folders = place.ancestors().skip(1).take_while(|folder| *folder != root);
+    // Stops at the first one that still has something in it.
+    folders.map(fs::remove_dir).take_while(Result::is_ok).for_each(drop);
+    Ok(())
+}
+
 /// The path from the project folder, with `/` between the parts.
 pub fn relative(root: &Path, path: &Path) -> Option<String> {
     let parts: Option<Vec<&str>> =
@@ -188,7 +201,7 @@ fn target(root: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(place)
 }
 
-fn join(root: &Path, path: &str) -> Result<PathBuf, String> {
+pub(super) fn join(root: &Path, path: &str) -> Result<PathBuf, String> {
     let plain = Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
     if plain { Ok(root.join(path)) } else { Err(outside(path)) }
 }

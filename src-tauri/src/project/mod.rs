@@ -1,6 +1,7 @@
 //! The folders the user works in.
 
 mod files;
+mod git;
 mod kraken;
 
 use std::{
@@ -12,6 +13,7 @@ use std::{
 };
 
 use files::{Entry, TextFile, Written};
+use git::{Change, Earlier, Span, Touched};
 use kraken::{Item, KrakenSkill, Shelf};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -127,8 +129,10 @@ fn watch(app: AppHandle, root: &Path) -> notify::Result<RecommendedWatcher> {
         let Ok(event) = event else { return };
         let matters = event.paths.iter().any(|path| {
             files::relative(&base, path).is_some_and(|path| {
-                !kraken::PRIVATE.iter().any(|private| path.starts_with(private))
-                    && !path.split('/').any(|part| NOISY.contains(&part))
+                // Git writes it with each commit.
+                path == ".git/logs/HEAD"
+                    || !kraken::PRIVATE.iter().any(|private| path.starts_with(private))
+                        && !path.split('/').any(|part| NOISY.contains(&part))
             })
         });
         if matters && !event.kind.is_access() {
@@ -286,6 +290,31 @@ pub async fn project_duplicate(projects: State<'_, Projects>, project: String, p
 #[tauri::command]
 pub async fn project_trash(projects: State<'_, Projects>, project: String, path: String) -> Result<(), String> {
     with_root(projects, project, move |root| files::move_to_trash(root, &path)).await
+}
+
+#[tauri::command]
+pub async fn git_changes(projects: State<'_, Projects>, project: String) -> Result<Option<Vec<Change>>, String> {
+    with_root(projects, project, git::changes).await
+}
+
+#[tauri::command]
+pub async fn git_patch(projects: State<'_, Projects>, project: String, path: String) -> Result<String, String> {
+    with_root(projects, project, move |root| git::patch(root, &path)).await
+}
+
+#[tauri::command]
+pub async fn git_snapshot(projects: State<'_, Projects>, project: String) -> Result<Option<String>, String> {
+    with_root(projects, project, git::snapshot).await
+}
+
+#[tauri::command]
+pub async fn git_touched(projects: State<'_, Projects>, project: String, spans: Vec<Span>) -> Result<Vec<Touched>, String> {
+    with_root(projects, project, move |root| git::touched(root, &spans)).await
+}
+
+#[tauri::command]
+pub async fn git_put_back(projects: State<'_, Projects>, project: String, files: Vec<Earlier>) -> Result<String, String> {
+    with_root(projects, project, move |root| git::put_back(root, files)).await
 }
 
 #[tauri::command]

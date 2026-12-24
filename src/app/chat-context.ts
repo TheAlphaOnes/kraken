@@ -1,4 +1,5 @@
 import type { Ref } from "vue";
+import type { Comment } from "../features/changes/changes-store";
 import type { ChatAction } from "../features/chat/composer/commands";
 import type { Mention } from "../features/chat/conversation";
 import { baseName, useProjectStore } from "../features/project/project-store";
@@ -39,6 +40,16 @@ export async function findMentions(): Promise<Mention[]> {
     })),
     ...files.map((path) => ({ kind: "file" as const, id: path, label: baseName(path) })),
   ];
+}
+
+/** One line per comment: the file, the line and its code, and what the user says. */
+export function commentsAsContent(comments: Comment[]): (string | Mention)[] {
+  return comments.flatMap(({ path, line, text }, i) => {
+    const place = `${line.kind === "removed" ? "removed line" : "line"} ${line.number}`;
+    const code = line.text.trim() && ` (\`${line.text.trim()}\`)`;
+    const file: Mention = { kind: "file", id: path, label: baseName(path) };
+    return [i > 0 ? "\n" : "", file, ` ${place}${code}: ${text}`].filter(Boolean);
+  });
 }
 
 /** An agent can open a file, but it cannot see a terminal. */

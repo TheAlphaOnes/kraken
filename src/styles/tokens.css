@@ -33,6 +33,9 @@
   --text-danger: #ff95a5;
   --text-success: #8fdcae;
   --text-running: #7aa5f5;
+  /* Behind the changed lines of a file, in every theme. */
+  --bg-added: color-mix(in srgb, var(--text-success) 11%, transparent);
+  --bg-removed: color-mix(in srgb, var(--text-danger) 11%, transparent);
 
   /* Names that the syntax highlighter (Shiki) expects. */
   --code-foreground: var(--text-primary);

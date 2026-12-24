@@ -31,10 +31,17 @@ export const useDraftStore = defineStore("draft", () => {
     draft.replyTo.value = message.replyTo;
   }
 
+  /** Adds to what is already written. */
+  function append(chatId: string, content: UserMessage["content"]): void {
+    const { document } = draftOf(chatId);
+    const written = document.value?.content?.filter((line) => line.content?.length) ?? [];
+    document.value = { type: "doc", content: [...written, ...(toDocument({ content }).content ?? [])] };
+  }
+
   function remove(chatId: string): void {
     drafts.get(chatId)?.attachments.value.forEach(releasePreview);
     drafts.delete(chatId);
   }
 
-  return { draftOf, restore, remove };
+  return { draftOf, restore, append, remove };
 });
