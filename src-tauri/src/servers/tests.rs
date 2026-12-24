@@ -375,7 +375,7 @@ fn installed_agents_take_the_servers() {
         let seen = AllSeen::default();
         let offered = Offered { home: folder.0.clone(), project: folder.0.clone(), seen: seen.clone(), running: Default::default() };
         let team = Team::new(folder.0.clone(), false, Vec::new(), Duration::from_secs(1), Box::new(drop));
-        let tools = ToolServer::default();
+        let (tools, running) = (ToolServer::default(), offered.running.clone());
         let mut bridges: Vec<_> = offered
             .relays(&driver, &folder.0)
             .into_iter()
@@ -389,6 +389,7 @@ fn installed_agents_take_the_servers() {
         while seen_of(&seen, &server).tools.is_none() && begun.elapsed() < Duration::from_secs(40) {
             thread::sleep(Duration::from_millis(100));
         }
+        println!("  {} started, problem {:?}", running.lock().unwrap().len(), seen_of(&seen, &server).problem);
         println!("{}: {:?} after {:?}", driver.name, seen_of(&seen, &server).tools.map(|tools| tools.len()), begun.elapsed());
         drop(session);
     }

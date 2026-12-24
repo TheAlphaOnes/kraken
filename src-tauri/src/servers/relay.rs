@@ -39,12 +39,8 @@ impl Relay {
         let ended = close.clone();
         let deliver: Deliver = Arc::new(move |heard| match heard {
             Heard::Message(message) => send(message),
-            Heard::Gone(reason) => {
-                if !reason.is_empty() {
-                    eprintln!("a tool server ended: {reason}");
-                }
-                ended();
-            }
+            // The reason is in `seen`, for the page.
+            Heard::Gone(_) => ended(),
         });
         // It is read again, because the user can turn it off or change it meanwhile.
         let servers = list(&self.home).unwrap_or_else(|error| {
