@@ -7,12 +7,13 @@ import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
-import { resetText, useLimitsStore } from "./agents/limits-store";
+import { useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
+import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
@@ -39,17 +40,7 @@ const limits = useLimitsStore();
 
 const agent = computed(() => agents.agentOf(chat.setup));
 watch(agent, limits.load, { immediate: true });
-
-/** Said before the agent stops in the middle of the work. */
-const limitNotice = computed(() => {
-  const window = limits.tightest(agent.value);
-  if (!window) return null;
-  const { name } = agent.value;
-  const state = window.isReached
-    ? `${name}: the limit for ${window.name} is reached.`
-    : `${name}: ${Math.floor(window.used)}% of the limit for ${window.name} is used.`;
-  return `${state} ${resetText(window)}`;
-});
+const limit = computed(() => limits.tightest(agent.value));
 
 const view = useTemplateRef<HTMLElement>("view");
 const scroller = useTemplateRef<HTMLElement>("scroller");
@@ -149,7 +140,7 @@ function startNew() {
       <p v-if="chats.error" class="notice problem" role="alert">
         {{ chats.error }}
       </p>
-      <p v-if="limitNotice" class="notice" role="status">{{ limitNotice }}</p>
+      <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       <WorkspaceRow v-if="chat.isLoaded" :chat="chat" @close="composer?.focus()" />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
