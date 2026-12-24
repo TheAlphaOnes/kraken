@@ -17,10 +17,11 @@ import {
 } from "reicon-vue";
 import { shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
+import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useSidebarStore } from "./sidebar-store";
-import type { Subagent } from "../features/chat/conversation";
+import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
 import { projectApi, type ProjectInfo } from "../features/project/api";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
@@ -238,6 +239,12 @@ function chatMenu(event: MouseEvent, chat: Chat) {
     { label: "Delete", icon: Trash2, isDanger: true, run: () => (removing.value = { type: "chat", chat }) },
   ]);
 }
+
+/** The same movement as in the chat itself. */
+function rhythmOf({ messages }: Chat): Rhythm {
+  const last = messages[messages.length - 1];
+  return last?.role === "agent" ? currentWork(last).rhythm : "think";
+}
 </script>
 
 <template>
@@ -325,7 +332,9 @@ function chatMenu(event: MouseEvent, chat: Chat) {
                 <span class="title">{{ chat.title }}</span>
                 <span class="state">
                   <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
-                  <span v-else-if="chat.isWorking" class="working" data-progress role="img" aria-label="Working" />
+                  <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working">
+                    <BrailleLoader :rhythm="rhythmOf(chat)" />
+                  </span>
                   <span v-else class="age">{{ shortAge(chat.updatedAt, now) }}</span>
                 </span>
               </span>
@@ -754,24 +763,8 @@ button .project-name:hover {
 }
 
 .working {
-  display: block;
-  width: 6px;
-  height: 6px;
-  margin-right: 2px;
-  border-radius: 50%;
-  background: var(--text-running);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .working {
-    animation: breathe 1.6s ease-in-out infinite alternate;
-  }
-}
-
-@keyframes breathe {
-  to {
-    opacity: 0.35;
-  }
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
 /* The buttons take the place of the age, and the name gets shorter for them. */
