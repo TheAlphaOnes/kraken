@@ -3,12 +3,13 @@ import {
   Code,
   Gear,
   Hierarchy,
+  PlusMinus,
   RecordCircle3,
   TerminalSquare,
   type IconComponent,
 } from "reicon-vue";
 
-export type ViewId = "agent" | "editor" | "graph" | "terminal" | "usage" | "settings";
+export type ViewId = "agent" | "editor" | "changes" | "graph" | "terminal" | "usage" | "settings";
 
 interface View {
   id: ViewId;
@@ -20,6 +21,7 @@ interface View {
 export const VIEWS: readonly View[] = [
   { id: "agent", label: "Agent", icon: RecordCircle3 },
   { id: "editor", label: "Editor", icon: Code },
+  { id: "changes", label: "Changes", icon: PlusMinus },
   { id: "graph", label: "Graph", icon: Hierarchy },
   { id: "terminal", label: "Terminal", icon: TerminalSquare },
 ];
