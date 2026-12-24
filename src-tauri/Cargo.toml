@@ -40,6 +40,12 @@ tauri-plugin-notification = "2"
 notify = "8"
 ignore = "0.4"
 trash = "5"
+# The values of the user's tool servers, in the keychain of the system and not in a file.
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+# The settings of Codex and others, to import their servers. Tauri has both already.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# Proves in a sign-in that the answer goes to the one who asked (PKCE).
+sha2 = "0.11"
 # Finds the few lines with token counts in histories of more than a gigabyte.
 memchr = "2"
 # Text search in the files of a project. The crate `ignore` has it already.

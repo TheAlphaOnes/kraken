@@ -92,6 +92,13 @@ impl Projects {
         root.cloned().ok_or_else(|| "This project is not in the list. Open its folder again.".to_owned())
     }
 
+    /// The project that a folder from `root` belongs to. For a worktree, it is another one.
+    pub fn owner(&self, folder: &Path) -> Result<PathBuf, String> {
+        let state = self.lock()?;
+        let owner = state.known.iter().find(|known| folder.starts_with(git::home_of_worktrees(known, &state.worktrees)));
+        Ok(owner.map_or_else(|| folder.to_owned(), PathBuf::clone))
+    }
+
     /// Where the app keeps the worktrees that it made.
     fn worktrees(&self) -> Result<PathBuf, String> {
         Ok(self.lock()?.worktrees.clone())

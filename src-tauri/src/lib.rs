@@ -5,6 +5,7 @@ mod key_repeat;
 mod leaving;
 mod notify;
 mod project;
+mod servers;
 mod terminal;
 mod themes;
 mod window_controls;
@@ -28,6 +29,7 @@ pub fn run() {
         .manage(themes::ThemeWatcher::default())
         .manage(terminal::Terminals::default())
         .manage(agents::Agents::default())
+        .manage(servers::Servers::default())
         .manage(dropped_files::DroppedFiles::default())
         .manage(leaving::Leaving::default())
         .on_window_event(leaving::on_window_event)
@@ -136,7 +138,18 @@ pub fn run() {
             agents::agent_prompt,
             agents::agent_answer,
             agents::agent_stop,
-            agents::agent_close
+            agents::agent_close,
+            servers::server_list,
+            servers::server_save,
+            servers::server_switch,
+            servers::server_remove,
+            servers::server_check,
+            servers::server_clashes,
+            servers::server_found,
+            servers::server_import,
+            servers::server_sign_in,
+            servers::server_cancel_sign_in,
+            servers::server_sign_out
         ])
         .setup(|app| {
             if let Err(error) = app.state::<project::Projects>().restore(app.handle()) {
@@ -160,6 +173,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, RunEvent::Exit) {
                 app.state::<agents::Agents>().quit();
+                app.state::<servers::Servers>().quit();
             }
         });
 }
