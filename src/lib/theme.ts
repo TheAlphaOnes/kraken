@@ -11,7 +11,7 @@ let painted: string[] = [];
 export function paintTheme(base: string, colors: Readonly<Record<string, string>>): void {
   const { dataset, style } = document.documentElement;
   painted.forEach((token) => style.removeProperty(token));
-  dataset.theme = base;
+  dataset.base = base;
   painted = Object.entries(colors).map(([token, color]) => {
     style.setProperty(`--${token}`, color);
     return `--${token}`;

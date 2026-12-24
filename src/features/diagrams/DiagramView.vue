@@ -190,6 +190,34 @@ function matchAppBackground(editor: OpenDrawEditor) {
   }
 }
 
+/* The tools wrap and slide under the menu when they ask the window for its width, not the center. */
+@container center (max-width: 700px) {
+  .diagram-view :deep(.tool-dock-stack) {
+    right: var(--od-gutter);
+    left: calc(var(--od-gutter) + var(--od-bar) + var(--space-2));
+    width: auto;
+    max-width: none;
+  }
+
+  .diagram-view :deep(.tool-dock) {
+    flex-wrap: nowrap;
+    max-width: 100%;
+  }
+
+  .diagram-view :deep(.tool-dock .ui-icon-button--lg) {
+    flex: 0 1 var(--od-button-lg);
+    min-width: 0;
+  }
+
+  .diagram-view :deep(.tool-dock .ui-dropdown) {
+    min-width: 0;
+  }
+
+  .diagram-view :deep(.tool-dock .ui-icon-button__key) {
+    display: none;
+  }
+}
+
 /* "Saved in your browser" is wrong for a desktop app. */
 .diagram-view :deep(.welcome__heading) {
   display: none;
