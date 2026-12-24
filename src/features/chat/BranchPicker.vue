@@ -105,9 +105,11 @@ async function openPull({ number }: Listed) {
   isWorking.value = true;
   problem.value = "";
   try {
-    const made = await githubOf(folder).checkOut(number);
+    const made = await githubOf(project).checkOut(number);
     leave();
-    chats.createIn(project, worktrees.settle(made));
+    // The branch can be open in the project itself, and Git allows no second place.
+    if (made.path === project) chats.create(project);
+    else chats.createIn(project, worktrees.settle(made));
   } catch (reason) {
     problem.value = textOf(reason);
   } finally {

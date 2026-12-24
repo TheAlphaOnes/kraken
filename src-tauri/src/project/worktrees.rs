@@ -124,9 +124,13 @@ fn made(root: &Path, folder: &Path, branch: String) -> Result<Worktree, String> 
     Ok(Worktree { path, branch, notes: Vec::new(), command: String::new(), is_new: true })
 }
 
-/// The worktree of the app that has a branch open.
+/// The folder that already has a branch open: a worktree of the app, or the project itself.
+/// Git allows no second one, so a chat has to work there.
 pub fn find(root: &Path, home: &Path, branch: &str) -> Result<Option<Worktree>, String> {
-    let Some(folder) = open_in(root, branch)?.filter(|folder| folder.starts_with(home)) else { return Ok(None) };
+    let Some(folder) = open_in(root, branch)? else { return Ok(None) };
+    if !folder.starts_with(home) && folder != git::top(root)? {
+        return Err(format!("“{branch}” is already open in {}. Open that folder as a project to work on it.", folder.display()));
+    }
     Ok(Some(Worktree { is_new: false, ..made(root, &folder, branch.to_owned())? }))
 }
 
