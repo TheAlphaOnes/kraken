@@ -44,6 +44,13 @@ export interface Listed {
   url: string;
 }
 
+/** Something that waits for the user: a review, a problem with their own pull request, or their issue. */
+export interface Waiting extends Listed {
+  why: "review" | "failed" | "conflicts" | "changes" | "issue";
+  /** As GitHub writes it. */
+  updatedAt: string;
+}
+
 /** `wait` takes back that GitHub merges it by itself. */
 export type PullRequestStep = "ready" | "draft" | "close" | "reopen" | "wait";
 
@@ -81,6 +88,8 @@ export function githubOf(project: string) {
     pullRequests: () => invoke<Listed[]>("github_pull_requests", { project }),
     /** Empty when the repository is not on GitHub. */
     issues: () => invoke<Listed[]>("github_issues", { project }),
+    /** Empty when the repository is not on GitHub. */
+    waiting: () => invoke<Waiting[]>("github_waiting", { project }),
     /** Makes a worktree with the branch of the pull request. */
     checkOut: (number: number) => invoke<Worktree>("github_check_out", { project, number }),
     /** Makes a repository on GitHub and pushes the open branch to it. */

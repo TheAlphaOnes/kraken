@@ -2,7 +2,7 @@ import { defineStore, storeToRefs } from "pinia";
 import { computed, shallowRef, watch } from "vue";
 import { useAgentsStore } from "../../chat/agents/agents-store";
 import { useProjectStore } from "../../project/project-store";
-import { serversApi, type Clash, type Server, type ServerDraft } from "./api";
+import { BROWSER, serversApi, type Clash, type Server, type ServerDraft } from "./api";
 
 /** The servers that every agent gets, for the open project. */
 export const useServersStore = defineStore("servers", () => {
@@ -20,7 +20,11 @@ export const useServersStore = defineStore("servers", () => {
 
   const sorted = computed(() =>
     [...(servers.value ?? [])].sort(
-      (a, b) => Number(!!b.project) - Number(!!a.project) || a.name.localeCompare(b.name),
+      (a, b) =>
+        // What the app has by itself comes last.
+        Number(a.id === BROWSER) - Number(b.id === BROWSER) ||
+        Number(!!b.project) - Number(!!a.project) ||
+        a.name.localeCompare(b.name),
     ),
   );
 

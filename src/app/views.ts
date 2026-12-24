@@ -3,6 +3,7 @@ import {
   Code,
   Gear,
   Hierarchy,
+  Inbox,
   PlusMinus,
   RecordCircle3,
   TerminalSquare,
@@ -10,7 +11,7 @@ import {
   type IconComponent,
 } from "reicon-vue";
 
-export type ViewId = "agent" | "editor" | "changes" | "graph" | "terminal" | "usage" | "toolbox" | "settings";
+export type ViewId = "agent" | "editor" | "changes" | "graph" | "terminal" | "inbox" | "usage" | "toolbox" | "settings";
 
 interface View {
   id: ViewId;
@@ -28,13 +29,14 @@ export const VIEWS: readonly View[] = [
 ];
 
 /** These open from the left sidebar, so the bottom bar has no button for them. */
+export const INBOX_VIEW: View = { id: "inbox", label: "Needs you", icon: Inbox };
 export const USAGE_VIEW: View = { id: "usage", label: "Usage", icon: ChartBar };
 export const TOOLBOX_VIEW: View = { id: "toolbox", label: "Toolbox", icon: Puzzle };
 export const SETTINGS_VIEW: View = { id: "settings", label: "Settings", icon: Gear };
 
 /** The views that belong to no project. */
-export const isOwnView = (view: ViewId) => view === "settings" || view === "usage" || view === "toolbox";
+export const isOwnView = (view: ViewId) => ["inbox", "settings", "usage", "toolbox"].includes(view);
 
 export function viewLabel(id: ViewId): string {
-  return [...VIEWS, TOOLBOX_VIEW, USAGE_VIEW, SETTINGS_VIEW].find((view) => view.id === id)?.label ?? "";
+  return [...VIEWS, INBOX_VIEW, TOOLBOX_VIEW, USAGE_VIEW, SETTINGS_VIEW].find((view) => view.id === id)?.label ?? "";
 }

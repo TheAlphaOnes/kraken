@@ -9,6 +9,7 @@ import {
   shallowRef,
   useTemplateRef,
   watch,
+  watchEffect,
 } from "vue";
 import ChangedFiles from "../features/changes/ChangedFiles.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
@@ -46,6 +47,7 @@ const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vu
 const ChangesView = defineAsyncComponent(() => import("../features/changes/ChangesView.vue"));
 const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
 
+const InboxView = defineAsyncComponent(() => import("../features/inbox/InboxView.vue"));
 const Scratchpad = defineAsyncComponent(() => import("../features/scratchpad/Scratchpad.vue"));
 const DrawingSessions = defineAsyncComponent(() => import("../features/diagrams/DrawingSessions.vue"));
 const TerminalSessions = defineAsyncComponent(() => import("../features/terminal/TerminalSessions.vue"));
@@ -104,6 +106,15 @@ function showChat() {
   isCloning.value = false;
   showsWorktrees.value = false;
 }
+
+/** A reply that ends meanwhile gets no mark, because the user sees it. */
+const isInFront = shallowRef(document.hasFocus());
+const lookAgain = () => (isInFront.value = document.hasFocus());
+onMounted(() => ["focus", "blur"].forEach((name) => window.addEventListener(name, lookAgain)));
+onBeforeUnmount(() => ["focus", "blur"].forEach((name) => window.removeEventListener(name, lookAgain)));
+watchEffect(() => {
+  chats.seenId = isInFront.value && activeView.value === "agent" ? (chat.value?.id ?? null) : null;
+});
 
 /** Some views belong to no project. The other views show the one that is open. */
 function showProject() {
@@ -185,6 +196,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
+      <InboxView v-else-if="activeView === 'inbox'" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" @open="openFile" />
       <SettingsView v-else />

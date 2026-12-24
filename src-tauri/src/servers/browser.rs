@@ -2,6 +2,7 @@
 //! server like the others, but the app knows what it runs, and each chat has a browser of its own.
 
 use std::{
+    fs, io,
     net::{Ipv4Addr, SocketAddr, TcpStream},
     path::Path,
     process::{Command, Stdio},
@@ -10,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Runs, Server};
@@ -19,6 +21,9 @@ use crate::agents::environment;
 pub const ID: &str = "browser";
 const PROGRAM: &str = "agent-browser";
 const INSTALL: &str = "npm install -g agent-browser && agent-browser install";
+/// `agent-browser` keeps the logins under this name, in its own folder.
+const LOGINS: &str = "kraken";
+const FILE: &str = "browser.json";
 const LOOK_TIME: Duration = Duration::from_millis(200);
 
 pub fn server(is_on: bool) -> Server {
@@ -38,10 +43,53 @@ pub fn install_command() -> Option<&'static str> {
     environment::find(PROGRAM).is_none().then_some(INSTALL)
 }
 
+/// What the user chose for the browsers of all chats.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    shows_window: bool,
+    keeps_logins: bool,
+}
+
+impl Settings {
+    pub fn read(home: &Path) -> Result<Self, String> {
+        match fs::read(home.join(FILE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("The settings of the browser cannot be read: {error}")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("The settings of the browser cannot be read: {error}")),
+        }
+    }
+
+    /// Without the choice to keep logins, those that were kept go too.
+    pub fn save(self, home: &Path) -> Result<(), String> {
+        if !self.keeps_logins && Self::read(home).unwrap_or_default().keeps_logins {
+            let output = command(&["state", "clear", LOGINS])?.output().map_err(|error| error.to_string())?;
+            if !output.status.success() {
+                let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(format!("The logins could not be removed. {reason}"));
+            }
+        }
+        let text = serde_json::to_string_pretty(&self).map_err(|error| error.to_string())?;
+        fs::create_dir_all(home)
+            .and_then(|()| fs::write(home.join(FILE), text))
+            .map_err(|error| format!("Could not save the settings of the browser: {error}"))
+    }
+}
+
+/// The program, in the environment of the user.
+fn command(args: &[&str]) -> Result<Command, String> {
+    let mut command = Command::new(environment::find(PROGRAM).ok_or("agent-browser is not installed.")?);
+    command.args(args).env_clear().envs(environment::variables()).stdin(Stdio::null());
+    // It must not depend on a folder that can go away.
+    command.current_dir(Path::new("/"));
+    Ok(command)
+}
+
 /// The browser of one chat, and of the agents that work for it. It closes with the chat.
 pub struct Browser {
     /// Keeps its pages and logins apart from those of every other chat.
     session: String,
+    settings: Settings,
     /// Where its picture comes from. `None` until an agent used it.
     port: Mutex<Option<u16>>,
     opened: Box<dyn Fn(u16) + Send + Sync>,
@@ -49,13 +97,20 @@ pub struct Browser {
 
 impl Browser {
     /// `opened` gets the port of the picture, each time that it is another one.
-    pub fn new(opened: Box<dyn Fn(u16) + Send + Sync>) -> Result<Self, String> {
-        Ok(Self { session: format!("kraken-{}", super::new_id()?), port: Mutex::default(), opened })
+    pub fn new(settings: Settings, opened: Box<dyn Fn(u16) + Send + Sync>) -> Result<Self, String> {
+        Ok(Self { session: format!("kraken-{}", super::new_id()?), settings, port: Mutex::default(), opened })
     }
 
     /// For all that the program starts.
-    pub fn variables(&self) -> [(&'static str, &str); 1] {
-        [("AGENT_BROWSER_SESSION", &self.session)]
+    pub fn variables(&self) -> Vec<(&'static str, &str)> {
+        let mut variables = vec![("AGENT_BROWSER_SESSION", self.session.as_str())];
+        if self.settings.shows_window {
+            variables.push(("AGENT_BROWSER_HEADED", "true"));
+        }
+        if self.settings.keeps_logins {
+            variables.push(("AGENT_BROWSER_RESTORE", LOGINS));
+        }
+        variables
     }
 
     /// An agent did something with it, so it runs. It can have ended meanwhile, and then has another port.
@@ -85,10 +140,8 @@ impl Browser {
     }
 
     fn command(&self, args: &[&str]) -> Result<Command, String> {
-        let mut command = Command::new(environment::find(PROGRAM).ok_or("agent-browser is not installed.")?);
-        command.args(args).env_clear().envs(environment::variables()).envs(self.variables()).stdin(Stdio::null());
-        // It must not depend on a folder that can go away.
-        command.current_dir(Path::new("/"));
+        let mut command = command(args)?;
+        command.envs(self.variables());
         Ok(command)
     }
 
@@ -137,12 +190,25 @@ mod tests {
         assert_eq!((port_in(&status(true)), port_in(&status(false)), port_in(&json!({}))), (Some(58829), None, None));
     }
 
+    #[test]
+    fn the_settings_become_variables_and_stay() {
+        let home = std::env::temp_dir().join(format!("kraken-browser-{}", std::process::id()));
+        assert_eq!(Settings::read(&home), Ok(Settings::default()));
+        let chosen = Settings { shows_window: true, keeps_logins: true };
+        chosen.save(&home).unwrap();
+        assert_eq!(Settings::read(&home), Ok(chosen));
+        fs::remove_dir_all(&home).unwrap();
+        let names = |settings| Browser::new(settings, Box::new(|_| ())).unwrap().variables().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        assert_eq!(names(Settings::default()), ["AGENT_BROWSER_SESSION"]);
+        assert_eq!(names(chosen), ["AGENT_BROWSER_SESSION", "AGENT_BROWSER_HEADED", "AGENT_BROWSER_RESTORE"]);
+    }
+
     /// Opens an empty page in a real browser, without the internet.
     #[test]
     #[ignore = "needs agent-browser"]
     fn a_chat_has_a_browser_until_it_ends() {
         let (sender, ports) = channel();
-        let browser = Arc::new(Browser::new(Box::new(move |port| sender.send(port).unwrap())).unwrap());
+        let browser = Arc::new(Browser::new(Settings::default(), Box::new(move |port| sender.send(port).unwrap())).unwrap());
         assert!(browser.command(&["open", "about:blank"]).unwrap().output().unwrap().status.success());
         browser.used();
         let port = ports.recv_timeout(Duration::from_secs(20)).unwrap();

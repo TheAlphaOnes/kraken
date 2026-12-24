@@ -156,11 +156,12 @@ pub struct Offered {
 impl Servers {
     /// `opened` gets the port with the picture of the browser, when an agent opens it.
     pub fn offered(&self, app: &AppHandle, project: PathBuf, opened: impl Fn(u16) + Send + Sync + 'static) -> Result<Offered, String> {
-        let browser = Arc::new(Browser::new(Box::new(opened))?);
+        let home = home(app)?;
+        let browser = Arc::new(Browser::new(browser::Settings::read(&home)?, Box::new(opened))?);
         let mut browsers = self.browsers.lock().unwrap_or_else(PoisonError::into_inner);
         browsers.retain(|known| known.strong_count() > 0);
         browsers.push(Arc::downgrade(&browser));
-        Ok(Offered { home: home(app)?, project, seen: self.seen.clone(), running: self.running.clone(), browser })
+        Ok(Offered { home, project, seen: self.seen.clone(), running: self.running.clone(), browser })
     }
 
     /// For the end of the app. A server is a program of its own, and would stay.
@@ -509,6 +510,18 @@ pub async fn server_save(
 #[tauri::command]
 pub async fn server_switch(app: AppHandle, id: String, is_on: bool) -> Result<(), String> {
     change_one(&home(&app)?, &id, |server| server.is_on = is_on)
+}
+
+#[tauri::command]
+pub async fn browser_settings(app: AppHandle) -> Result<browser::Settings, String> {
+    browser::Settings::read(&home(&app)?)
+}
+
+/// For the browsers of new chats.
+#[tauri::command]
+pub async fn browser_change(app: AppHandle, settings: browser::Settings) -> Result<(), String> {
+    let home = home(&app)?;
+    slowly(move || settings.save(&home)).await
 }
 
 /// Also removes its values and its sign-in.

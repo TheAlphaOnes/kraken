@@ -41,8 +41,7 @@ const shown = computed(() => {
     `${server.name} ${server.line} ${tools(server)}`.toLowerCase().includes(wanted),
   );
 });
-const hasGroups = computed(() => store.servers.some(({ project }) => project));
-const groupOf = (server: Server) => (server.project ? "This project" : "All projects");
+const groupOf = ({ id, project }: Server) => (id === BROWSER ? "Built in" : project ? "This project" : "All projects");
 
 const activeId = shallowRef("");
 const activeIndex = computed(() =>
@@ -80,7 +79,7 @@ watch(activeIndex, () => list.value?.querySelector("[aria-selected=true]")?.scro
 
 async function focusList() {
   await nextTick();
-  field.value?.focus({ preventScroll: true });
+  (field.value ?? list.value)?.focus({ preventScroll: true });
 }
 
 function goBack() {
@@ -102,6 +101,7 @@ function clashText({ agent, names, isManaged }: Clash): string {
 const isLate = computed(() => store.isChanged && chats.allChats().some(({ session }) => session));
 
 const load = () => void store.load();
+watch(() => store.isLoaded, focusList);
 onMounted(() => {
   load();
   void focusList();
@@ -129,7 +129,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
   />
 
   <section v-else class="page" aria-label="Servers">
-    <div class="top">
+    <div v-if="hasOwn" class="top">
       <label class="search">
         <Magnifier :size="16" aria-hidden="true" />
         <input
@@ -148,18 +148,38 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
           @keydown="handleKey"
         />
       </label>
-      <template v-if="hasOwn">
-        <button type="button" class="back import" @click="step = { type: 'import' }">Import</button>
-        <Button @click="step = { type: 'add' }">Add a server</Button>
-      </template>
+      <button type="button" class="back import" @click="step = { type: 'import' }">Import</button>
+      <Button @click="step = { type: 'add' }">Add a server</Button>
+    </div>
+
+    <div v-else-if="store.isLoaded" class="empty">
+      <h2 class="empty-title">Set up a server once, for all agents</h2>
+      <p class="empty-text">
+        Servers give tools to an agent, such as your issues, a database or the documentation of a library. Every agent
+        in KrakenCode gets the ones that you add here.
+      </p>
+      <div class="empty-actions">
+        <Button variant="primary" @click="step = { type: 'add' }">Add a server</Button>
+        <Button @click="step = { type: 'import' }">Import from your agents</Button>
+      </div>
     </div>
 
     <p v-if="store.problem" class="note problem" role="alert">{{ store.problem }}</p>
 
-    <!-- Pressing the mouse here must not take the focus out of the search. -->
-    <div :id="id" ref="list" class="list" role="listbox" aria-label="Servers" @mousedown.prevent>
+    <!-- Pressing the mouse here must not take the focus out of the search. Without a search, the list has it. -->
+    <div
+      :id="id"
+      ref="list"
+      class="list"
+      role="listbox"
+      aria-label="Servers"
+      :tabindex="hasOwn ? undefined : 0"
+      :aria-activedescendant="hasOwn ? undefined : `${id}-${activeIndex}`"
+      @mousedown.prevent
+      @keydown="hasOwn || handleKey($event)"
+    >
       <template v-for="(server, i) in shown" :key="server.id">
-        <p v-if="hasGroups && (i === 0 || groupOf(server) !== groupOf(shown[i - 1]))" class="group" role="presentation">
+        <p v-if="i === 0 || groupOf(server) !== groupOf(shown[i - 1])" class="group" role="presentation">
           {{ groupOf(server) }}
         </p>
         <div
@@ -171,8 +191,14 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
           @mousemove="activeId = server.id"
           @click="step = { type: 'server', id: server.id }"
         >
-          <span class="name">{{ server.name }}</span>
-          <span class="line" :title="server.line">{{ server.line }}</span>
+          <template v-if="server.id === BROWSER">
+            <span class="name">Browser</span>
+            <span class="line">Agents open pages, click and test what they build</span>
+          </template>
+          <template v-else>
+            <span class="name">{{ server.name }}</span>
+            <span class="line" :title="server.line">{{ server.line }}</span>
+          </template>
           <span class="age" :class="{ problem: stateOf(server).isProblem }" :title="server.problem ?? undefined">
             {{ stateOf(server).text }}
           </span>
@@ -187,18 +213,6 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
       </template>
       <p v-if="store.isLoaded && shown.length === 0" class="note">No server matches “{{ query.trim() }}”.</p>
       <p v-for="clash in store.clashes" :key="clash.agent" class="note">{{ clashText(clash) }}</p>
-    </div>
-
-    <div v-if="store.isLoaded && !hasOwn" class="empty">
-      <h2 class="empty-title">Set up a server once, for all agents</h2>
-      <p class="empty-text">
-        Servers give tools to an agent, such as your issues, a database or the documentation of a library. Every agent
-        in KrakenCode gets the ones that you add here.
-      </p>
-      <div class="empty-actions">
-        <Button variant="primary" @click="step = { type: 'add' }">Add a server</Button>
-        <Button @click="step = { type: 'import' }">Import from your agents</Button>
-      </div>
     </div>
 
     <footer class="footer">
@@ -230,6 +244,11 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
 .import {
   color: var(--text-secondary);
+}
+
+/* The active row shows where the keyboard is. */
+.list {
+  outline: none;
 }
 
 .server {
@@ -276,7 +295,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
 .empty {
   max-width: 460px;
-  padding: var(--space-6) var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-4);
 }
 
 .empty-title {
