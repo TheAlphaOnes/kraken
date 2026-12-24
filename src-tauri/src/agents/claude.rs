@@ -19,6 +19,7 @@ use super::{
     history, iso_time,
     preview::{changes, short_path},
     process,
+    tasks::{Status, Told},
     protocol::{
         Approval, Asked, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
@@ -49,9 +50,7 @@ pub fn driver() -> Driver {
         name: "Claude".to_owned(),
         program: "claude".to_owned(),
         args: ARGS.map(str::to_owned).into(),
-        // A background task wakes Claude after the reply has ended, when nobody
-        // listens. Without them, a reply ends only when all of its work has.
-        environment: vec![("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_owned(), "1".to_owned())],
+        environment: Vec::new(),
         // Set when the app itself was started from Claude Code. A new Claude would
         // take them as its own and act as part of that session.
         hidden_environment: vec![
@@ -110,6 +109,7 @@ const INITIALIZE: &str = "initialize";
 const SERVERS_TIME: Duration = Duration::from_millis(1500);
 const INTERRUPT: &str = "interrupt";
 const LIMITS: &str = "limits";
+const STOP_TASK: &str = "stop-task";
 
 fn control(id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
@@ -121,7 +121,8 @@ fn respond(id: &str, answer: Value) -> Value {
 }
 
 fn initialize() -> Value {
-    control(INITIALIZE, json!({ "subtype": "initialize" }))
+    // Without a way to stop each task, a stop of the reply would end all of them.
+    control(INITIALIZE, json!({ "subtype": "initialize", "perTaskStopAffordance": true }))
 }
 
 fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
@@ -250,6 +251,9 @@ enum Tool {
     Subagent,
 }
 
+/// How long Claude may take to go on after the last of its subagents ended.
+const WAKE_TIME: Duration = Duration::from_secs(5);
+
 /// What Claude asked permission for.
 struct Question {
     input: Value,
@@ -269,6 +273,16 @@ struct Claude {
     last_change: u32,
     is_running: bool,
     is_stopping: bool,
+    /// A prompt of the user has no result yet.
+    is_prompted: bool,
+    /// Claude began this reply by itself, and the chat knows it.
+    has_woken: bool,
+    /// How the turn ended, while subagents still work in the background. They wake Claude.
+    outcome: Option<Event>,
+    /// Commands that Claude still waits for, with their tool and their words, by the id of the task.
+    commands: HashMap<String, (String, String)>,
+    /// Those subagents: the id of the task, by the id of the tool.
+    background: HashMap<String, String>,
     /// The model that answers, and how many tokens it has in mind.
     answering: String,
     context: u64,
@@ -301,6 +315,11 @@ impl Claude {
             last_change: 0,
             is_running: false,
             is_stopping: false,
+            is_prompted: false,
+            has_woken: false,
+            outcome: None,
+            commands: HashMap::new(),
+            background: HashMap::new(),
             answering: String::new(),
             context: 0,
             sizes: HashMap::new(),
@@ -317,6 +336,14 @@ impl Claude {
 
     fn finish(&mut self, event: Event, out: &mut Output) {
         self.is_running = false;
+        self.is_prompted = false;
+        self.has_woken = false;
+        self.outcome = None;
+        // A stop or a failure leaves them at work.
+        for (id, task) in self.background.drain() {
+            out.send(control(STOP_TASK, json!({ "subtype": "stop_task", "task_id": task })));
+            out.emit(Event::SubagentEnd { id, failed: true });
+        }
         self.tools.clear();
         self.inner_tools.clear();
         self.questions.clear();
@@ -413,8 +440,106 @@ impl Claude {
         self.tools.insert(id, Tool::Step(preview(name, input)));
     }
 
+    /// A turn is over. The reply is not, as long as something of it goes on.
+    fn end_turn(&mut self, result: &Value, out: &mut Output) {
+        let is_told = text(result, "/origin/kind") == TASK_ENDED;
+        let is_of_task = is_told && list(result, "/user_message_uuids").is_empty();
+        if is_of_task && self.is_prompted {
+            // The message of the user comes next, in a turn of its own.
+            if std::mem::take(&mut self.has_woken) {
+                out.emit(Event::Done);
+            }
+            return;
+        }
+        if is_of_task && result["num_turns"] == 0 && !self.is_stopping {
+            // Only says that a task ended. The turn about it follows.
+            self.outcome = Some(Event::Done);
+            return;
+        }
+        self.is_prompted = false;
+        let event = if self.is_stopping { Event::Done } else { outcome(result) };
+        if event == Event::Done && !self.is_stopping && !self.background.is_empty() {
+            self.outcome = Some(event);
+        } else {
+            self.finish(event, out);
+        }
+    }
+
+    /// Each turn begins with this.
+    fn begin_turn(&mut self, out: &mut Output) {
+        self.outcome = None;
+        if !self.is_running {
+            self.is_running = true;
+            self.is_stopping = false;
+            self.has_woken = true;
+            self.has_text = false;
+            out.emit(Event::Woke);
+        } else if self.is_stopping {
+            out.send(control(INTERRUPT, json!({ "subtype": "interrupt" })));
+        }
+    }
+
+    /// Something runs in the background: a command, or a subagent.
+    fn task_message(&mut self, message: &Value, out: &mut Output) {
+        let (task, tool) = (text(message, "/task_id").to_owned(), text(message, "/tool_use_id").to_owned());
+        let is_subagent = text(message, "/task_type") == "local_agent" || matches!(self.tools.get(&tool), Some(Tool::Subagent));
+        match text(message, "/subtype") {
+            "task_started" if message["ambient"] == true || message["skip_transcript"] == true => {}
+            "task_started" if is_subagent => {
+                if message["is_backgrounded"] == true && matches!(self.tools.get(&tool), Some(Tool::Subagent)) {
+                    self.background.insert(tool.clone(), task.clone());
+                }
+                let session = text(message, "/session_id");
+                if let Some(folder) = &self.folder
+                    && past::check_id(session).is_ok()
+                    && past::check_id(&task).is_ok()
+                {
+                    let log = folder.join(session).join("subagents").join(format!("agent-{task}.jsonl"));
+                    self.logs.insert(tool, log);
+                }
+            }
+            "task_started" => {
+                let title = text(message, "/description").to_owned();
+                if message["is_backgrounded"] == false {
+                    self.commands.insert(task, (tool, title));
+                } else {
+                    out.told.push(Told::Detached { tool, task, title });
+                }
+            }
+            // The user or a time limit sent it to the background.
+            "task_updated" if message["patch"]["is_backgrounded"] == true => {
+                if let Some((tool, title)) = self.commands.remove(&task) {
+                    out.told.push(Told::Detached { tool, task, title });
+                }
+            }
+            "task_notification" => {
+                self.commands.remove(&task);
+                if self.background.remove(&tool).is_some() {
+                    self.tools.remove(&tool);
+                    self.reports.remove(&tool);
+                    self.tell_setup(&tool, out);
+                    self.logs.remove(&tool);
+                    out.emit(Event::SubagentEnd { id: tool, failed: text(message, "/status") != "completed" });
+                    return;
+                }
+                let status = match text(message, "/status") {
+                    "failed" => Status::Failed,
+                    "stopped" => Status::Stopped,
+                    _ => Status::Ended,
+                };
+                let output = Some(text(message, "/output_file")).filter(|path| !path.is_empty()).map(PathBuf::from);
+                out.told.push(Told::Ended { task, status, output });
+            }
+            _ => {}
+        }
+    }
+
     fn end_tool(&mut self, result: &Value, out: &mut Output) {
         let id = text(result, "/tool_use_id").to_owned();
+        // Only says that the subagent began. It tells the end by itself.
+        if self.background.contains_key(&id) {
+            return;
+        }
         let failed = result["is_error"].as_bool().unwrap_or(false);
         match self.tools.remove(&id) {
             Some(Tool::Subagent) => {
@@ -638,7 +763,9 @@ impl Protocol for Claude {
             "type": "user",
             "message": { "role": "user", "content": content },
             "parent_tool_use_id": null,
+            "uuid": new_id(),
         });
+        self.is_prompted = true;
         if prompt.model != self.model {
             self.change(json!({ "subtype": "set_model", "model": prompt.model }), out);
             self.model = prompt.model;
@@ -708,26 +835,18 @@ impl Protocol for Claude {
                 }
             }
             // Comes with each prompt, once the session is there.
-            "system" if !is_inner && text(message, "/subtype") == "init" => {
+            "system" if message["parent_tool_use_id"].is_null() && text(message, "/subtype") == "init" => {
+                self.begin_turn(out);
                 out.emit(Event::Session { id: text(message, "/session_id").to_owned() });
             }
-            "system" if !is_inner && text(message, "/subtype") == "task_started" => {
-                let (session, task) = (text(message, "/session_id"), text(message, "/task_id"));
-                if let Some(folder) = &self.folder
-                    && past::check_id(session).is_ok()
-                    && past::check_id(task).is_ok()
-                {
-                    let log = folder.join(session).join("subagents").join(format!("agent-{task}.jsonl"));
-                    self.logs.insert(text(message, "/tool_use_id").to_owned(), log);
-                }
-            }
+            // These also come between two replies.
+            "system" if text(message, "/subtype").starts_with("task_") => self.task_message(message, out),
             "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
                 self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);
             }
             "result" if self.is_running => {
                 self.learn_sizes(message, out);
-                let event = if self.is_stopping { Event::Done } else { outcome(message) };
-                self.finish(event, out);
+                self.end_turn(message, out);
             }
             _ => {}
         }
@@ -765,9 +884,43 @@ impl Protocol for Claude {
             self.finish(Event::Done, out);
         } else if self.is_running {
             self.is_stopping = true;
-            out.send(control(INTERRUPT, json!({ "subtype": "interrupt" })));
+            if self.outcome.is_some() {
+                self.finish(Event::Done, out);
+            } else {
+                out.send(control(INTERRUPT, json!({ "subtype": "interrupt" })));
+            }
         }
     }
+
+    fn patience(&self) -> Option<Duration> {
+        (self.outcome.is_some() && self.background.is_empty()).then_some(WAKE_TIME)
+    }
+
+    /// Claude had nothing to add.
+    fn look(&mut self, out: &mut Output) {
+        if self.background.is_empty()
+            && let Some(event) = self.outcome.take()
+        {
+            self.finish(event, out);
+        }
+    }
+
+    fn stop_task(&mut self, task: &str, out: &mut Output) -> bool {
+        out.send(control(STOP_TASK, json!({ "subtype": "stop_task", "task_id": task })));
+        true
+    }
+}
+
+/// Where a turn comes from that no prompt began.
+const TASK_ENDED: &str = "task-notification";
+
+/// With it, Claude tells which of the messages a result answers.
+fn new_id() -> Option<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).inspect_err(|error| eprintln!("could not make an id for a message: {error}")).ok()?;
+    (bytes[6], bytes[8]) = (bytes[6] & 0x0f | 0x40, bytes[8] & 0x3f | 0x80);
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Some(format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
 }
 
 fn outcome(result: &Value) -> Event {
@@ -1108,6 +1261,111 @@ mod tests {
         let ended = Event::SubagentEnd { id: "a".into(), failed: false };
         assert_eq!(receive(&mut claude, end).events, [setup("claude-sonnet-5-6", Some("medium")), ended]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The shapes are from Claude Code 2.1.358.
+    fn system(subtype: &str, more: Value) -> Value {
+        let mut message = json!({ "type": "system", "subtype": subtype, "session_id": "S" });
+        message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        message
+    }
+
+    fn result(more: Value) -> Value {
+        let mut message = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1 });
+        message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        message
+    }
+
+    fn of_task() -> Value {
+        result(json!({ "origin": { "kind": "task-notification", "producer": "session-task" } }))
+    }
+
+    #[test]
+    fn tells_about_background_commands() {
+        let mut claude = claude();
+        let started = |more: Value| {
+            let mut message = system("task_started", json!({ "task_id": "b", "tool_use_id": "t", "description": "Serve", "task_type": "local_bash" }));
+            message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            message
+        };
+        let detached = [Told::Detached { tool: "t".into(), task: "b".into(), title: "Serve".into() }];
+        assert_eq!(receive(&mut claude, started(json!({ "is_backgrounded": true }))).told, detached);
+        assert!(receive(&mut claude, started(json!({ "ambient": true }))).told.is_empty());
+        assert!(receive(&mut claude, started(json!({ "is_backgrounded": false }))).told.is_empty(), "Claude waits for it");
+        let moved = system("task_updated", json!({ "task_id": "b", "patch": { "is_backgrounded": true } }));
+        assert_eq!(receive(&mut claude, moved).told, detached);
+        receive(&mut claude, result(json!({})));
+
+        let mut out = Output::default();
+        assert!(claude.stop_task("b", &mut out));
+        assert_eq!(out.messages[0]["request"], json!({ "subtype": "stop_task", "task_id": "b" }));
+        let ended = system("task_notification", json!({ "task_id": "b", "tool_use_id": "t", "status": "stopped", "output_file": "/tmp/b.output" }));
+        let ended = receive(&mut claude, ended);
+        assert_eq!(ended.told, [Told::Ended { task: "b".into(), status: Status::Stopped, output: Some("/tmp/b.output".into()) }]);
+        assert!(ended.events.is_empty());
+    }
+
+    #[test]
+    fn a_task_that_ends_starts_a_reply() {
+        let mut claude = claude();
+        assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Done]);
+        let session = Event::Session { id: "S".into() };
+        assert_eq!(receive(&mut claude, system("init", json!({}))).events, [Event::Woke, session.clone()]);
+        let ask = json!({ "type": "control_request", "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {} } });
+        assert!(matches!(receive(&mut claude, ask).events[..], [Event::Approval(_)]), "somebody is there to answer");
+        assert_eq!(receive(&mut claude, of_task()).events, [Event::Done]);
+
+        // The user wrote before the chat knew that Claude goes on. Each reply has its end.
+        receive(&mut claude, system("init", json!({})));
+        claude.prompt(Prompt::default(), &mut Output::default());
+        assert_eq!(receive(&mut claude, of_task()).events, [Event::Done]);
+        assert_eq!(receive(&mut claude, system("init", json!({}))).events, [session.clone()]);
+        assert_eq!(receive(&mut claude, result(json!({ "user_message_uuids": ["u"] }))).events, [Event::Done]);
+
+        // Claude went on just before the prompt arrived, so both are one reply.
+        claude.prompt(Prompt::default(), &mut Output::default());
+        assert_eq!(receive(&mut claude, system("init", json!({}))).events, [session.clone()]);
+        assert!(receive(&mut claude, of_task()).events.is_empty());
+        claude.stop(&mut Output::default());
+        assert_eq!(receive(&mut claude, system("init", json!({}))).messages[0]["request"]["subtype"], "interrupt");
+        assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Done]);
+    }
+
+    #[test]
+    fn a_subagent_in_the_background_keeps_the_reply_open() {
+        let launched = || {
+            let mut claude = claude();
+            receive(&mut claude, json!({ "type": "assistant", "message": { "id": "m", "content": [{ "type": "tool_use", "id": "a",
+                "name": "Agent", "input": { "description": "Map it" } }] } }));
+            let started = json!({ "task_id": "T", "tool_use_id": "a", "task_type": "local_agent", "is_backgrounded": true });
+            assert!(receive(&mut claude, system("task_started", started)).told.is_empty(), "it has a row of its own");
+            let placeholder = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "a", "content": "Async agent launched" }] } });
+            assert!(receive(&mut claude, placeholder).events.is_empty());
+            assert!(receive(&mut claude, result(json!({}))).events.is_empty(), "the subagent still works");
+            claude
+        };
+        let ended = Event::SubagentEnd { id: "a".into(), failed: false };
+        let notice = || system("task_notification", json!({ "task_id": "T", "tool_use_id": "a", "status": "completed" }));
+        let mut claude = launched();
+        let inner = json!({ "type": "assistant", "parent_tool_use_id": "a", "message": { "id": "n", "content": [{ "type": "text", "text": "Hi" }] } });
+        assert_eq!(receive(&mut claude, inner).events.len(), 1);
+        assert_eq!(claude.patience(), None);
+        assert_eq!(receive(&mut claude, notice()).events, [ended.clone()]);
+        assert!(claude.patience().is_some());
+        receive(&mut claude, system("init", json!({})));
+        assert_eq!(claude.patience(), None);
+        assert_eq!(receive(&mut claude, of_task()).events, [Event::Done]);
+
+        let mut quiet = launched();
+        receive(&mut quiet, notice());
+        let mut out = Output::default();
+        quiet.look(&mut out);
+        assert_eq!(out.events, [Event::Done], "Claude had nothing to add");
+
+        let (mut stopped, mut out) = (launched(), Output::default());
+        stopped.stop(&mut out);
+        assert_eq!(out.messages[0]["request"], json!({ "subtype": "stop_task", "task_id": "T" }));
+        assert_eq!(out.events, [Event::SubagentEnd { id: "a".into(), failed: true }, Event::Done]);
     }
 
     #[test]
