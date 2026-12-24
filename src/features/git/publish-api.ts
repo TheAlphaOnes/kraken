@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** Mirrors `publish.rs`, `unfinished.rs` and `remote.rs` in `src-tauri/src/project`, and `writer.rs` of the agents. */
+/** Mirrors `publish.rs`, `unfinished.rs` `join.rs` and `remote.rs` in `src-tauri/src/project`, and `writer.rs` of the agents. */
 
 /** How the open branch and the one on the server differ. */
 export interface Sync {
@@ -24,6 +24,8 @@ export interface Conflict {
   /** The marks of Git are still in it. One that is not text, or that one side removed, never has them. */
   hasMarks: boolean;
 }
+
+export type Way = "merge" | "rebase";
 
 /** In words, for the user. */
 export const UNFINISHED = { merge: "merge", cherryPick: "cherry-pick", revert: "revert", rebase: "rebase" } as const;
@@ -51,6 +53,10 @@ export function publishOf(project: string) {
     push: (branch: string) => invoke<void>("git_push", { project, branch }),
     /** Only goes forward. Fails when both have new commits. */
     pull: (branch: string) => invoke<void>("git_pull", { project, branch }),
+    /** Why a rebase would do harm. Null when it can be done. */
+    rebaseProblem: (branch: string) => invoke<string | null>("git_rebase_problem", { project, branch }),
+    /** Brings the commits of both sides together. False when it stopped at a conflict. */
+    join: (branch: string, way: Way) => invoke<boolean>("git_join", { project, branch, way }),
     /** An agent writes the message for these files, with a small model. */
     writeCommit: (agent: string, paths: string[], credits: boolean) =>
       invoke<string>("agent_write_commit", { project, agent, paths, credits }),

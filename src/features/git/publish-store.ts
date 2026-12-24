@@ -6,7 +6,7 @@ import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
 import { githubOf, type NewPullRequest } from "./github-api";
 import { useGithubStore } from "./github-store";
-import { publishOf } from "./publish-api";
+import { publishOf, type Way } from "./publish-api";
 import { useSyncStore } from "./sync-store";
 
 export interface Notice {
@@ -127,6 +127,13 @@ export const usePublishStore = defineStore("publish", () => {
     });
   }
 
+  function join(way: Way): Promise<boolean> {
+    return run(way === "merge" ? "Merging…" : "Rebasing…", async (place) => {
+      const isDone = await publishOf(place).join(git.head?.branch ?? "", way);
+      return isDone ? { text: "Both sides are together. Push when you are ready" } : null;
+    });
+  }
+
   function commit(paths: string[]): Promise<boolean> {
     const branch = git.head?.branch ?? "";
     return run("Committing…", async (place, mine) => {
@@ -201,6 +208,7 @@ export const usePublishStore = defineStore("publish", () => {
     commitAndPush,
     push,
     pull,
+    join,
     createPullRequest,
     publishRepository,
     textOf,
