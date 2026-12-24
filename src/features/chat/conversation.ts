@@ -36,6 +36,8 @@ export interface UserMessage {
   /** What it answers, when the user chose a reply of the agent. */
   replyTo?: Reply;
   attachments: Attachment[];
+  /** In milliseconds. Missing in chats from before it was kept. */
+  sentAt?: number;
 }
 
 /** When work began and ended, in milliseconds. */
@@ -129,6 +131,9 @@ export interface AgentMessage {
   approvals: Approval[];
   status: "working" | "done" | "stopped" | "failed";
   error?: string;
+  /** In milliseconds. Missing in chats from before it was kept. */
+  startedAt?: number;
+  endedAt?: number;
 }
 
 export type Message = UserMessage | AgentMessage;

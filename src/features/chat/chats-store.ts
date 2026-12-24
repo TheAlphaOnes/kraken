@@ -73,6 +73,8 @@ export interface Context {
 
 /** While an agent writes, the chat is saved this often. */
 const SAVE_DELAY = 2000;
+/** And rests this many times as long as a save takes. */
+const SAVE_REST = 50;
 /** Agents that wait for a next message. Each one is a running program. */
 const MOST_WAITING = 3;
 
@@ -123,6 +125,8 @@ export const useChatsStore = defineStore("chats", () => {
 
   const filesOf = (project: string) => krakenOf(project, "chats");
   const timers = new Map<string, number>();
+  /** How long the last save took. A chat is written whole each time, so a long one is saved less often. */
+  let saveTime = 0;
 
   // One after the other, so that a deleted chat is not written again.
   let last: Promise<unknown> = Promise.resolve();
@@ -140,10 +144,12 @@ export const useChatsStore = defineStore("chats", () => {
     return inOrder(async () => {
       const chat = all.get(id);
       if (!chat || !chat.isLoaded || chat.messages.length === 0) return;
+      const start = performance.now();
       await filesOf(chat.project).write(
         id,
         await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
       );
+      saveTime = performance.now() - start;
       chat.isSaved = true;
       error.value = null;
     });
@@ -153,7 +159,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (!timers.has(id))
       timers.set(
         id,
-        window.setTimeout(() => void save(id), SAVE_DELAY),
+        window.setTimeout(() => void save(id), Math.max(SAVE_DELAY, saveTime * SAVE_REST)),
       );
   }
   beforeLeaving(() => Promise.all([...timers.keys()].map(save)));
@@ -456,6 +462,7 @@ export const useChatsStore = defineStore("chats", () => {
       parts: [],
       approvals: [],
       status: "working",
+      startedAt: Date.now(),
     });
     // Read back, because only the reactive copy updates the view.
     const message = chat.messages[chat.messages.length - 1] as AgentMessage;
@@ -504,7 +511,8 @@ export const useChatsStore = defineStore("chats", () => {
       if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
     } finally {
       if (abort.signal.aborted) message.status = "stopped";
-      closeReply(message, Date.now());
+      message.endedAt = Date.now();
+      closeReply(message, message.endedAt);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
       chat.updatedAt = Date.now();
@@ -520,7 +528,7 @@ export const useChatsStore = defineStore("chats", () => {
   function sendNext(chat: Chat): void {
     const next = chat.queue.shift();
     if (!next) return;
-    chat.messages.push(next);
+    chat.messages.push({ ...next, sentAt: Date.now() });
     chat.updatedAt = Date.now();
     void reply(chat);
   }
@@ -528,7 +536,7 @@ export const useChatsStore = defineStore("chats", () => {
   function send(id: string, draft: Draft): void {
     const chat = all.get(id);
     if (!chat?.isLoaded) return;
-    const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft };
+    const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft, sentAt: Date.now() };
     if (chat.isWorking) {
       chat.queue.push(message);
       void save(id);

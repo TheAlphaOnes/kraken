@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import {
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
 import ChangedFiles from "../features/changes/ChangedFiles.vue";
 import type { Comment } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
@@ -18,6 +27,7 @@ import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import ProjectList from "./ProjectList.vue";
+import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import ViewStage from "./ViewStage.vue";
@@ -50,7 +60,15 @@ const openFiles = useOpenFilesStore();
 const { activePath } = storeToRefs(openFiles);
 const { open, handleRename, handleRemoval } = openFiles;
 
-function openFile(path: string, place?: Match) {
+/** A file that an agent named in a chat. */
+provide(OPEN_LOCAL, (address) => {
+  const { path, line } = splitAddress(address);
+  // Agents also write the whole path. The editor opens only what is in the project.
+  const inProject = folder.value && path.startsWith(`${folder.value}/`) ? path.slice(folder.value.length + 1) : path;
+  openFile(inProject.replace(/^\.\//, ""), line ? { line, column: 0, length: 0 } : undefined);
+});
+
+function openFile(path: string, place?: Pick<Match, "line" | "column" | "length">) {
   activeView.value = "editor";
   void open(path, place && { line: place.line, column: place.column, length: place.length });
 }
