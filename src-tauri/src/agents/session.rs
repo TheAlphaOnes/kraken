@@ -2,7 +2,7 @@
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex, Weak, mpsc::Receiver},
+    sync::{Arc, Mutex, Weak, mpsc::{Receiver, RecvTimeoutError}},
     thread,
     time::Duration,
 };
@@ -62,6 +62,10 @@ impl Session {
         self.process.end(grace);
     }
 
+    fn patience(&self) -> Option<Duration> {
+        self.protocol.lock().ok()?.patience()
+    }
+
     /// Keeps the lock while it delivers, so nothing changes its order.
     fn with(&self, work: impl FnOnce(&mut dyn Protocol, &mut Output)) -> Result<(), String> {
         let mut protocol = self.protocol.lock().map_err(|error| error.to_string())?;
@@ -75,17 +79,23 @@ impl Session {
 
 /// Ends with the program, or when nobody holds the session any more.
 fn listen(session: &Weak<Session>, received: &Receiver<Received>) {
-    for received in received {
+    loop {
+        // Not kept while it waits, so that the last holder can close it.
+        let Some(patience) = session.upgrade().map(|session| session.patience()) else { return };
+        let next = match patience {
+            Some(patience) => received.recv_timeout(patience),
+            None => received.recv().map_err(RecvTimeoutError::from),
+        };
         let Some(session) = session.upgrade() else { return };
-        let result = match received {
-            Received::Message(message) => {
-                session.with(|protocol, out| protocol.receive(&message, out))
-            }
-            Received::Exit(reason) => {
+        let result = match next {
+            Ok(Received::Message(message)) => session.with(|protocol, out| protocol.receive(&message, out)),
+            Ok(Received::Exit(reason)) => {
                 let message = format!("{} stopped unexpectedly. {reason}", session.name);
                 (session.report)(Event::Exited { message: message.trim().to_owned() });
                 Ok(())
             }
+            Err(RecvTimeoutError::Timeout) => session.with(|protocol, out| protocol.look(out)),
+            Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Err(error) = result {
             (session.report)(Event::Exited { message: error });
