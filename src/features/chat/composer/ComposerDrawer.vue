@@ -15,10 +15,8 @@ defineOptions({ inheritAttrs: false });
 /* Opens out of the message box, as one surface with it. */
 .drawer {
   position: absolute;
-  inset: auto -1px 100%;
+  inset: auto 0 100%;
   z-index: 10;
-  border: 1px solid var(--border-default);
-  border-bottom: 0;
   border-radius: 16px 16px 0 0;
   background: var(--bg-root);
   clip-path: inset(0 round 16px 16px 0 0);

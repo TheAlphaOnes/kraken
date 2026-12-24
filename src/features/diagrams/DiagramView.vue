@@ -5,13 +5,17 @@ import { OpenDraw } from "@opendrawjs/nuxt/vue";
 import { beforeLeaving } from "../../lib/leaving";
 import OpenProject from "../project/OpenProject.vue";
 import { useProjectStore } from "../project/project-store";
-import { drawingText, parseDrawing, type DrawingFile } from "./drawing-file";
+import { useThemesStore } from "../themes/themes-store";
+import { STOCK_BACKGROUND, drawingText, parseDrawing, type DrawingFile } from "./drawing-file";
 import { useDrawingsStore } from "./drawings-store";
 
 const SAVE_DELAY = 500;
 
-/** The backgrounds that nobody chose: OpenDraw's own, and those of our themes. */
-const STOCK_BACKGROUNDS = new Set(["#121212", "#1c1c2a", "#0c0c0e", "#ffffff", "#fff"]);
+/** The backgrounds that nobody chose: those of OpenDraw, and of the themes, which older files hold. */
+const themes = useThemesStore();
+const isStock = (color: string) =>
+  [STOCK_BACKGROUND, "#1c1c2a", "#0c0c0e", "#ffffff", "#fff"].includes(color) ||
+  themes.themes.some(({ colors }) => colors["bg-panel"] === color);
 
 type OpenDrawEditor = InstanceType<typeof OpenDraw>["editor"];
 
@@ -60,7 +64,10 @@ function prepare(editor: OpenDrawEditor) {
   const { id, reloads, file } = shown.value;
   if (file) editor.loadFile(file);
   matchAppBackground(editor);
-  const textOf = () => drawingText(editor.elements, editor.appState.viewBackgroundColor);
+  const textOf = () => {
+    const { viewBackgroundColor: color } = editor.appState;
+    return drawingText(editor.elements, isStock(color) ? STOCK_BACKGROUND : color);
+  };
   let saved = textOf();
   // The subscription ends with the editor. It also reports zooming and selecting.
   editor.subscribe(() => {
@@ -111,11 +118,10 @@ function addPinchZoom(editor: OpenDrawEditor) {
 
 // A drawing with its own background keeps it. Only a stock one is replaced.
 function matchAppBackground(editor: OpenDrawEditor) {
-  if (!view.value || !STOCK_BACKGROUNDS.has(editor.appState.viewBackgroundColor)) return;
+  if (!view.value || !isStock(editor.appState.viewBackgroundColor)) return;
   const background = getComputedStyle(view.value).getPropertyValue("--bg-panel").trim();
   // An empty value would paint the canvas white.
   if (!background) return;
-  STOCK_BACKGROUNDS.add(background);
   editor.doc.setAppState({ viewBackgroundColor: background });
 }
 </script>

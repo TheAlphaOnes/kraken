@@ -458,6 +458,7 @@ defineExpose({ focus, paste });
       <canvas
         ref="canvas"
         class="canvas"
+        :class="{ blank: !header }"
         @webglcontextlost="handleContextLost"
         @webglcontextrestored="handleContextRestored"
       />
@@ -511,6 +512,11 @@ defineExpose({ focus, paste });
 
 .canvas {
   position: absolute;
+}
+
+/* Black until the first frame brings the colors of the theme. */
+.blank {
+  visibility: hidden;
 }
 
 .drop-hint {

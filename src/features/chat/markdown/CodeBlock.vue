@@ -47,7 +47,6 @@ watch(
 .block {
   position: relative;
   margin: 0;
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-medium);
   background: var(--bg-root);
   overflow: hidden;

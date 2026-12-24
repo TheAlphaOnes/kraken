@@ -17,7 +17,7 @@ const { variant = "secondary" } = defineProps<{ variant?: "primary" | "secondary
   gap: var(--space-2);
   height: var(--control-size);
   padding-inline: var(--space-3);
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-medium);
   font-size: var(--text-small);
   font-weight: 500;
@@ -43,12 +43,11 @@ const { variant = "secondary" } = defineProps<{ variant?: "primary" | "secondary
 }
 
 .secondary {
-  border-color: var(--border-default);
-  background: var(--bg-hover);
+  background: var(--bg-selected);
 }
 
 .secondary:hover {
-  background: var(--bg-selected);
+  background: var(--bg-pressed);
 }
 
 /* A tint, so that it warns and does not shout. */

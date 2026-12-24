@@ -153,7 +153,7 @@ const look = EditorView.theme(
       fontSize: "18px",
     },
     ".cm-tooltip": {
-      border: "1px solid var(--border-default)",
+      border: "0",
       borderRadius: "var(--radius-medium)",
       background: "var(--bg-raised)",
       boxShadow: "var(--shadow-overlay)",
