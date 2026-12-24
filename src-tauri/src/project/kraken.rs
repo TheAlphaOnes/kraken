@@ -15,7 +15,9 @@ pub const FOLDER: &str = ".kraken";
 /// Only the app writes these, and it does so all the time.
 pub const PRIVATE: [&str; 2] = [".kraken/chats", ".kraken/notes"];
 const SKILLS: &str = "skills";
-const SKILL_FILE: &str = "SKILL.md";
+/// Where every agent but Claude looks for the skills of a project.
+const SHARED_SKILLS: &str = ".agents/skills";
+pub const SKILL_FILE: &str = "SKILL.md";
 const IGNORED: &str = "# These can hold private things. Remove a line to share what it names.\nchats/\nnotes/\n";
 const LARGEST: u64 = 64 * 1024 * 1024;
 
@@ -101,7 +103,7 @@ pub fn write(
     expected: Option<&str>,
 ) -> Result<Written, String> {
     check(name)?;
-    let folder = created(root, shelf)?;
+    let folder = created(root, shelf.folder())?;
     let path = folder.join(format!("{name}{}", shelf.ending()));
     if let Some(expected) = expected {
         let current = fs::metadata(&path).ok().map(|details| version(&details));
@@ -133,38 +135,63 @@ pub fn move_to_trash(root: &Path, shelf: Shelf, name: &str) -> Result<(), String
         .map_err(|error| format!("Could not move “{name}” to the Trash: {error}"))
 }
 
-/// The skills in `.kraken/skills`, one folder with a `SKILL.md` each.
+/// The skills in `.kraken/skills`, one folder with a `SKILL.md` each, and then those
+/// in `.agents/skills`, for the agents that do not tell which ones they know.
 pub fn skills(root: &Path) -> Result<Vec<KrakenSkill>, String> {
-    let Some(folder) = folder(root, SKILLS)? else { return Ok(Vec::new()) };
-    let entries = fs::read_dir(&folder).map_err(|error| describe("open", FOLDER, &error))?;
+    let mut skills = Vec::new();
+    for place in [format!("{FOLDER}/{SKILLS}"), SHARED_SKILLS.to_owned()] {
+        let folder = root.join(&place);
+        // A link out of the project is not followed.
+        if folder.canonicalize().is_ok_and(|real| real.starts_with(root)) {
+            skills.extend(skills_in(&folder, &place)?);
+        }
+    }
+    Ok(skills)
+}
+
+fn skills_in(folder: &Path, place: &str) -> Result<Vec<KrakenSkill>, String> {
+    let entries = fs::read_dir(folder).map_err(|error| describe("open", place, &error))?;
     let mut skills: Vec<KrakenSkill> = entries
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let id = entry.file_name().into_string().ok()?;
             let text = fs::read_to_string(entry.path().join(SKILL_FILE)).ok()?;
-            let path = format!("{FOLDER}/{SKILLS}/{id}/{SKILL_FILE}");
-            Some(KrakenSkill { description: description(&text), id, path })
+            let path = format!("{place}/{id}/{SKILL_FILE}");
+            Some(KrakenSkill { description: field(&text, "description"), id, path })
         })
         .collect();
     skills.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(skills)
 }
 
-/// The `description` between the `---` lines at the top. It can go on in indented lines.
-fn description(text: &str) -> String {
-    let mut lines = text.lines();
+/// Writes a skill of the user. Its name is also the name of its folder.
+pub fn make_skill(root: &Path, id: &str, description: &str, text: &str) -> Result<String, String> {
+    check(id)?;
+    let folder = created(root, SKILLS)?.join(id);
+    fs::create_dir(&folder).map_err(|error| describe("create", id, &error))?;
+    // Text in the way of JSON is also right in YAML, whatever is in it.
+    let description = serde_json::Value::from(description);
+    let whole = format!("---\nname: {id}\ndescription: {description}\n---\n\n{}\n", text.trim());
+    fs::write(folder.join(SKILL_FILE), whole).map_err(|error| describe("save", id, &error))?;
+    Ok(format!("{FOLDER}/{SKILLS}/{id}"))
+}
+
+/// A field between the `---` lines at the top of a skill, or nothing. It can go on in indented lines.
+pub fn field(text: &str, name: &str) -> String {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
     if lines.next().map(str::trim) != Some("---") {
         return String::new();
     }
     let mut lines = lines.take_while(|line| line.trim() != "---");
-    let Some(first) = lines.find_map(|line| line.strip_prefix("description:")) else {
+    let Some(first) = lines.find_map(|line| line.strip_prefix(name)?.strip_prefix(':')) else {
         return String::new();
     };
     let first = first.trim();
     let first = if first.starts_with(['>', '|']) { "" } else { first };
     let rest = lines.take_while(|line| line.starts_with([' ', '\t'])).map(str::trim);
     let whole = std::iter::once(first).chain(rest).collect::<Vec<_>>().join(" ");
-    whole.trim().trim_matches(['"', '\'']).to_owned()
+    let whole = whole.trim();
+    serde_json::from_str(whole).unwrap_or_else(|_| whole.trim_matches(['"', '\'']).to_owned())
 }
 
 fn first_line(path: &Path) -> Option<String> {
@@ -185,8 +212,8 @@ fn folder(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 }
 
 /// Made when the first thing is saved, so that only opening a project adds nothing to it.
-fn created(root: &Path, shelf: Shelf) -> Result<PathBuf, String> {
-    if let Some(folder) = folder(root, shelf.folder())? {
+fn created(root: &Path, name: &str) -> Result<PathBuf, String> {
+    if let Some(folder) = folder(root, name)? {
         return Ok(folder);
     }
     let home = root.join(FOLDER);
@@ -197,8 +224,8 @@ fn created(root: &Path, shelf: Shelf) -> Result<PathBuf, String> {
     if !ignored.exists() {
         fs::write(&ignored, IGNORED).map_err(|error| describe("create", FOLDER, &error))?;
     }
-    fs::create_dir_all(real.join(shelf.folder())).map_err(|error| describe("create", FOLDER, &error))?;
-    folder(root, shelf.folder())?.ok_or_else(|| format!("Could not create “{FOLDER}”."))
+    fs::create_dir_all(real.join(name)).map_err(|error| describe("create", FOLDER, &error))?;
+    folder(root, name)?.ok_or_else(|| format!("Could not create “{FOLDER}”."))
 }
 
 /// A file that is there and, after links are followed, inside the project.
@@ -300,8 +327,21 @@ mod tests {
             fs::write(place.join(id).join(SKILL_FILE), text).unwrap();
         }
         fs::create_dir_all(place.join("empty")).unwrap();
+        let shared = folder.0.join(SHARED_SKILLS).join("a");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join(SKILL_FILE), "---\ndescription: From others\n---\n").unwrap();
         let found = skills(&folder.0).unwrap();
         let found: Vec<_> = found.iter().map(|skill| (&*skill.id, &*skill.description)).collect();
-        assert_eq!(found, [("a", "Does a well"), ("b", "Does b"), ("c", "")]);
+        assert_eq!(found, [("a", "Does a well"), ("b", "Does b"), ("c", ""), ("a", "From others")]);
+    }
+
+    #[test]
+    fn makes_a_skill_once() {
+        let folder = Folder::new("make-skill");
+        let words = "Says \"hi\": and # more";
+        assert_eq!(make_skill(&folder.0, "greet", words, " Say hi. ").unwrap(), ".kraken/skills/greet");
+        assert_eq!(skills(&folder.0).unwrap()[0].description, words);
+        assert!(make_skill(&folder.0, "greet", "x", "y").is_err());
+        assert!(make_skill(&folder.0, "../greet", "x", "y").is_err());
     }
 }
