@@ -26,6 +26,14 @@ function toggle(view: ViewId) {
 
 <template>
   <nav class="footer" aria-label="App">
+    <IconButton
+      :icon="SETTINGS_VIEW.icon"
+      :label="SETTINGS_VIEW.label"
+      :shortcut="shortcutLabel(',')"
+      :selected="activeView === 'settings'"
+      :aria-current="activeView === 'settings' ? 'page' : undefined"
+      @click="toggle('settings')"
+    />
     <span class="inbox" :class="{ marked: inbox.hasNews && activeView !== 'inbox' }">
       <IconButton
         :icon="INBOX_VIEW.icon"
@@ -35,14 +43,6 @@ function toggle(view: ViewId) {
         @click="toggle('inbox')"
       />
     </span>
-    <IconButton
-      :icon="SETTINGS_VIEW.icon"
-      :label="SETTINGS_VIEW.label"
-      :shortcut="shortcutLabel(',')"
-      :selected="activeView === 'settings'"
-      :aria-current="activeView === 'settings' ? 'page' : undefined"
-      @click="toggle('settings')"
-    />
     <IconButton
       :icon="TOOLBOX_VIEW.icon"
       :label="TOOLBOX_VIEW.label"
