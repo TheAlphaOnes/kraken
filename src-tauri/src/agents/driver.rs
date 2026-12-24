@@ -9,8 +9,10 @@ use std::{
 use super::{
     antigravity, claude, codex,
     credit::Credit,
-    environment, opencode,
-    protocol::{Listing, Offer, Protocol},
+    environment,
+    history::{Day, Spent},
+    opencode,
+    protocol::{Limits, Listing, Offer, Protocol},
 };
 
 /// Those that come with the app. The user can add others, see `added.rs`.
@@ -33,6 +35,10 @@ pub struct Driver {
     /// Only asked when the program is there.
     pub listing: fn(&Driver, &Path) -> Result<Listing, String>,
     pub offer: fn(&Driver, &Path) -> Result<Offer, String>,
+    /// `None` when the agent does not tell them without the user's login.
+    pub limits: Option<fn(&Driver, &Path) -> Result<Limits, String>>,
+    /// `None` when the agent keeps no token counts that can be read.
+    pub history: Option<fn(&Driver, &Path, &[Day]) -> Result<Vec<Spent>, String>>,
 }
 
 pub struct Login {
@@ -42,8 +48,12 @@ pub struct Login {
 }
 
 impl Driver {
+    pub fn is_installed(&self) -> bool {
+        environment::find(&self.program).is_some()
+    }
+
     pub fn list(&self, root: &Path) -> Result<Listing, String> {
-        if environment::find(&self.program).is_none() {
+        if !self.is_installed() {
             return Ok(Listing::Missing { install_url: self.install_url.clone() });
         }
         if let Some(login) = &self.login {

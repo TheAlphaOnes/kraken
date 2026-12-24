@@ -9,6 +9,8 @@ mod codex;
 mod credit;
 mod driver;
 mod environment;
+mod history;
+mod iso_time;
 mod opencode;
 mod preview;
 mod process;
@@ -28,7 +30,8 @@ use std::{
 };
 
 use driver::Driver;
-use protocol::{Choice, Event, Listing, Offer, Prompt};
+use history::{Day, Spent};
+use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
 use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
 
@@ -117,6 +120,40 @@ pub async fn agent_offer(
     with_agent(&app, projects, project, agent, |driver, root| {
         (driver.offer)(driver, &root)
             .map_err(|error| format!("Could not list the skills and commands of {}. {error}", driver.name))
+    })
+    .await
+}
+
+/// How much of the plan is used. Nothing when the agent does not tell.
+#[tauri::command]
+pub async fn agent_limits(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+) -> Result<Option<Limits>, String> {
+    with_agent(&app, projects, project, agent, |driver, root| {
+        // One that is not installed has no limits to show, and that is no problem.
+        let Some(limits) = driver.limits.filter(|_| driver.is_installed()) else { return Ok(None) };
+        limits(driver, &root).map(Some).map_err(|error| format!("Could not read the limits of {}. {error}", driver.name))
+    })
+    .await
+}
+
+/// The tokens used on each day. Nothing when the agent keeps no history.
+#[tauri::command]
+pub async fn agent_history(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+    days: Vec<Day>,
+) -> Result<Option<Vec<Spent>>, String> {
+    with_agent(&app, projects, project, agent, move |driver, root| {
+        let Some(history) = driver.history.filter(|_| driver.is_installed()) else { return Ok(None) };
+        history(driver, &root, &days)
+            .map(Some)
+            .map_err(|error| format!("Could not read the history of {}. {error}", driver.name))
     })
     .await
 }

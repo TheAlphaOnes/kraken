@@ -27,10 +27,38 @@ pub enum Event {
     Approval(Approval),
     /// The agent no longer needs the answer.
     ApprovalEnd { id: String },
+    /// How full the memory of the model is, in tokens. The size can be unknown.
+    Context { used: u64, size: Option<u64> },
+    /// The limits that changed, not always all.
+    Limits { windows: Vec<LimitWindow> },
     Done,
     Failed { message: String },
     /// The program is gone. Nothing more can be sent to it.
     Exited { message: String },
+}
+
+/// How much of the user's plan is used.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Limits {
+    /// Such as "pro".
+    pub plan: Option<String>,
+    /// Empty when the account has none, such as one that pays for each token.
+    pub windows: Vec<LimitWindow>,
+}
+
+/// A limit that starts again after some time.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitWindow {
+    pub id: String,
+    /// Such as "5 hours".
+    pub name: String,
+    /// In percent.
+    pub used: f64,
+    /// Milliseconds since 1970.
+    pub resets_at: Option<i64>,
+    /// The agent does not answer until the reset.
+    pub is_reached: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]

@@ -13,7 +13,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 ## Parts
 
 - **State**: Pinia. Each feature keeps its shared state in `<name>-store.ts`. The settings are in `src/lib/settings.ts`.
-- **Views** fill the center: Agent, Editor, Graph, Terminal, Settings (`src/app/views.ts`).
+- **Views** fill the center: Agent, Editor, Graph, Terminal, Usage, Settings (`src/app/views.ts`).
 - **Left sidebar** (`src/app/ProjectList.vue`): the projects, the chats inside each one, and settings. Put nothing else there.
 - **Projects**: a project is a folder. Chats, drawings, terminals, open files and notes belong to one project. Every command names its project by path, and Rust refuses a path that the user did not choose in the folder dialog. `src/features/project/project-store.ts` has the list and the open one.
 - **`.kraken`** (`src-tauri/src/project/kraken.rs`, `src/features/project/kraken-api.ts`): a folder in the project, made at the first save. `chats/` and `notes/` are private (its `.gitignore`), `drawings/` can be committed, `skills/<name>/SKILL.md` are offered to every agent after `$`.
@@ -27,6 +27,8 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 - **Agents** (`src-tauri/src/agents/`): runs the Claude, Codex, OpenCode and Antigravity programs that the user installed, with the user's own login. KrakenCode never sees or stores a login. They ask before they edit or run something. `protocol.rs` is the contract, each agent is one file, `driver.rs` lists them. A new agent is one file and one entry there, and one entry in `agents/index.ts`.
 - **ACP** (`src-tauri/src/agents/acp.rs`): the Agent Client Protocol, version 1. OpenCode and Antigravity use it, and only say where they differ (`Dialect`). Every agent that the user added uses it as it is. A reply can go on after the prompt is answered, while subagents work.
 - **Added agents** (`added.rs`, `registry.rs`): from the public list of ACP agents, or a command that the user enters. Rust keeps what each one runs in `agents.json` in the config folder, and asks in a dialog of the system before it adds one. The page only sends its id.
+- **Usage** (`src/features/usage/`): the tokens of all agents, per day, agent and model. `src-tauri/src/agents/history.rs` counts them from the history that each agent keeps on the computer, also of work outside the app. It takes only the counts.
+- **Limits and context**: an agent tells the limits of the user's plan without a prompt (`limits` in `driver.rs`), and what changed while it answers (`Event::Limits`, `Event::Context`). `agents/limits-store.ts` keeps the limits, `composer/ContextRing.vue` shows both. Neither uses the user's login.
 - **Saving at the end** (`src/lib/leaving.ts`, `src-tauri/src/leaving.rs`): what saves with a delay registers with `beforeLeaving`. The app waits for it before it quits.
 - **Terminal**: Rust runs the shell and Ghostty's engine (`src-tauri/src/terminal/`) and sends screen frames. `src/features/terminal/render/` draws them with WebGL2.
 - **Graph** (`src/features/diagrams/`): the OpenDraw library. Each drawing is a file in `.kraken/drawings`, and follows changes that an agent makes to it.
@@ -61,7 +63,7 @@ The user's current request comes before these.
 **Design**
 - Minimal and calm. No boxes, headers or lines that do no work. No glow, no purple gradients.
 - Colors, radii, shadows and durations come from `src/styles/tokens.css`. Icons come only from `reicon-vue`, except file types and logos.
-- Movement is smooth and never bounces: `glide()` from `src/ui/motion.ts`, 0.16 to 0.36 s. All of it obeys the animations setting.
+- Movement is smooth and never bounces: `glide()` from `src/ui/motion.ts`, 0.16 to 0.36 s. All of it obeys the animations setting, except what shows that work goes on, which has `data-progress`.
 - Build our own controls on semantic HTML. Everything works by keyboard and shows its focus.
 - Lists have a search and an empty state. What the user can make, they can undo or remove.
 - Copy is short, in sentence case. Buttons say what happens.

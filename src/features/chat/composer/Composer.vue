@@ -17,10 +17,11 @@ import { useProjectStore } from "../../project/project-store";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import AttachmentList from "../AttachmentList.vue";
 import { attachmentFromFile, attachmentFromPath, releasePreview } from "../attachments";
-import type { Draft } from "../chats-store";
+import type { Context, Draft } from "../chats-store";
 import type { Mention } from "../conversation";
 import type { ChatAction } from "./commands";
 import { readContent } from "./content";
+import ContextRing from "./ContextRing.vue";
 import ComposerDrawer from "./ComposerDrawer.vue";
 import { useDraftStore } from "./draft-store";
 import EffortPicker from "./EffortPicker.vue";
@@ -29,10 +30,11 @@ import ModePicker from "./ModePicker.vue";
 import { useSuggestions } from "./use-suggestions";
 
 /** Give it a key per chat. Each chat has its own unsent message. */
-const { chatId, setup, isWorking, isDropTarget, actions, findMentions } = defineProps<{
+const { chatId, setup, context, isWorking, isDropTarget, actions, findMentions } = defineProps<{
   chatId: string;
   /** Who answers the next message, and how. */
   setup: Setup;
+  context?: Context;
   isWorking: boolean;
   isDropTarget: boolean;
   actions: ChatAction[];
@@ -44,6 +46,7 @@ const emit = defineEmits<{
   stop: [];
   clear: [];
   setUp: [setup: Setup];
+  openUsage: [];
 }>();
 
 const settings = useSettingsStore();
@@ -240,6 +243,13 @@ defineExpose({ focus, attachPaths });
       <ModelPicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
       <EffortPicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
       <ModePicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <ContextRing
+        class="context"
+        :agent="agents.agentOf(setup)"
+        :context="context"
+        @close="focus"
+        @open-usage="emit('openUsage')"
+      />
       <button v-if="isWorking" type="button" class="send" aria-label="Stop" title="Stop" @click="emit('stop')">
         <span class="stop-mark" />
       </button>
@@ -331,6 +341,10 @@ defineExpose({ focus, attachPaths });
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 
+.context {
+  margin-left: auto;
+}
+
 .send {
   position: relative;
   display: grid;
@@ -338,7 +352,6 @@ defineExpose({ focus, attachPaths });
   place-items: center;
   width: var(--control-size);
   height: var(--control-size);
-  margin-left: auto;
   padding: 0;
   border: 0;
   border-radius: 50%;

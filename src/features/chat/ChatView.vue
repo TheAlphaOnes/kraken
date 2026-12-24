@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, useTemplateRef } from "vue";
+import { computed, useTemplateRef, watch } from "vue";
 import { Add } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useProjectStore } from "../project/project-store";
+import { useAgentsStore } from "./agents/agents-store";
+import { resetText, useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import type { ChatAction } from "./composer/commands";
@@ -25,8 +27,26 @@ const { chat, actions, findMentions, readMention } = defineProps<{
   readMention: (mention: Mention) => Promise<Mention>;
 }>();
 
+const emit = defineEmits<{ openUsage: [] }>();
+
 const { project } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
+const agents = useAgentsStore();
+const limits = useLimitsStore();
+
+const agent = computed(() => agents.agentOf(chat.setup));
+watch(agent, limits.load, { immediate: true });
+
+/** Said before the agent stops in the middle of the work. */
+const limitNotice = computed(() => {
+  const window = limits.tightest(agent.value);
+  if (!window) return null;
+  const { name } = agent.value;
+  const state = window.isReached
+    ? `${name}: the limit for ${window.name} is reached.`
+    : `${name}: ${Math.floor(window.used)}% of the limit for ${window.name} is used.`;
+  return `${state} ${resetText(window)}`;
+});
 
 const view = useTemplateRef<HTMLElement>("view");
 const scroller = useTemplateRef<HTMLElement>("scroller");
@@ -97,12 +117,14 @@ function startNew() {
       <p v-if="chats.error" class="notice problem" role="alert">
         {{ chats.error }}
       </p>
+      <p v-if="limitNotice" class="notice" role="status">{{ limitNotice }}</p>
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-if="chat.isLoaded"
         ref="composer"
         :chat-id="chat.id"
         :setup="chat.setup"
+        :context="chat.context"
         :is-working="chat.isWorking"
         :is-drop-target="isOver"
         :actions="actions"
@@ -111,6 +133,7 @@ function startNew() {
         @stop="chats.stop(chat.id)"
         @clear="startNew"
         @set-up="chats.setUp(chat.id, $event)"
+        @open-usage="emit('openUsage')"
       />
     </div>
   </section>

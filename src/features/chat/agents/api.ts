@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AgentEvent, Approval, Choice } from "../conversation";
+import type { AgentEvent, Approval, Choice, LimitWindow } from "../conversation";
 import type { AgentListing, Offer } from "./agent";
 
 /** The typed edge to `src-tauri/src/agents`. Keep in step with `protocol.rs`. */
@@ -52,6 +52,36 @@ export interface CustomAgent {
   environment: [name: string, value: string][];
 }
 
+export interface Limits {
+  /** Such as "pro". */
+  plan: string | null;
+  /** Empty when the account has none. */
+  windows: LimitWindow[];
+}
+
+/** A day of the user, in the time zone of this computer. */
+export interface Day {
+  /** Such as "2026-12-24". */
+  date: string;
+  /** Its midnight, in milliseconds. */
+  start: number;
+}
+
+export interface Tokens {
+  /** Read for the first time. */
+  input: number;
+  /** Read again, for a small part of the price. */
+  cached: number;
+  output: number;
+}
+
+/** What one model used on one day. */
+export interface Spent extends Tokens {
+  /** The position in the days that were asked for. */
+  day: number;
+  model: string;
+}
+
 export const agentApi = {
   added: () => invoke<AddedAgent[]>("agent_added"),
   registry: () => invoke<RegistryAgent[]>("agent_registry"),
@@ -62,6 +92,11 @@ export const agentApi = {
   listing: (project: string, agent: string) => invoke<AgentListing>("agent_listing", { project, agent }),
   signIn: (project: string, agent: string, method: string) => invoke<void>("agent_sign_in", { project, agent, method }),
   offer: (project: string, agent: string) => invoke<Offer>("agent_offer", { project, agent }),
+  /** Null when the agent does not tell. */
+  limits: (project: string, agent: string) => invoke<Limits | null>("agent_limits", { project, agent }),
+  /** Null when the agent keeps no counts. The last day is today. */
+  history: (project: string, agent: string, days: Day[]) =>
+    invoke<Spent[] | null>("agent_history", { project, agent, days }),
   open: (project: string, agent: string, credits: boolean, onEvent: (event: LocalEvent) => void) =>
     invoke<number>("agent_open", {
       project,

@@ -104,6 +104,19 @@ export interface AgentMessage {
 
 export type Message = UserMessage | AgentMessage;
 
+/** A limit of the user's plan, which starts again after some time. */
+export interface LimitWindow {
+  id: string;
+  /** Such as "5 hours". */
+  name: string;
+  /** In percent. */
+  used: number;
+  /** In milliseconds. */
+  resetsAt: number | null;
+  /** The agent does not answer until the reset. */
+  isReached: boolean;
+}
+
 /** One step of an agent's reply, in the order it happens. */
 export type AgentEvent =
   | { type: "text"; text: string }
@@ -123,7 +136,11 @@ export type AgentEvent =
   | { type: "subagentWork"; id: string; work: AgentEvent }
   | ({ type: "approval" } & Approval)
   /** The agent no longer needs the answer. */
-  | { type: "approvalEnd"; id: string };
+  | { type: "approvalEnd"; id: string }
+  /** How full the memory of the model is, in tokens. */
+  | { type: "context"; used: number; size: number | null }
+  /** Only the limits that changed. */
+  | { type: "limits"; windows: LimitWindow[] };
 
 /** Adds one event to a reply, in place. */
 export function applyEvent(message: AgentMessage, event: AgentEvent, now: number): void {

@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 use super::{
     credit::Credit,
     driver::{Driver, Login},
+    history,
     preview::{marked, short_path},
     process,
     protocol::{
-        Approval, Choice, Command, Event, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
     rpc::{self, Calls, Incoming},
@@ -35,6 +36,8 @@ pub fn driver() -> Driver {
             Ok(Listing::Ready { models: models(driver, root)?, modes: Mode::list(&MODES, FULL_ACCESS) })
         },
         offer,
+        limits: Some(limits),
+        history: Some(history::codex),
     }
 }
 
@@ -126,15 +129,55 @@ fn skills(driver: &Driver, root: &Path) -> Result<Vec<Skill>, String> {
 
 /// One list, from an app server that is started only for it.
 fn ask(driver: &Driver, root: &Path, method: &str, params: Value) -> Result<Vec<Value>, String> {
+    ask_for(driver, root, method, params, |message| message.pointer("/result/data")?.as_array().cloned())
+}
+
+/// Codex answers this without a prompt, so it costs nothing.
+fn limits(driver: &Driver, root: &Path) -> Result<Limits, String> {
+    let result = ask_for(driver, root, "account/rateLimits/read", Value::Null, |message| {
+        let is_answer = message["result"].get("rateLimits").is_some() || message.get("error").is_some();
+        is_answer.then(|| message.clone())
+    })?;
+    if result.get("error").is_some() {
+        return Err(text(&result, "/error/message").to_owned());
+    }
+    let limits = result.pointer("/result/rateLimitsByLimitId/codex").unwrap_or(&result["result"]["rateLimits"]);
+    let plan = text(limits, "/planType");
+    Ok(Limits { plan: (!plan.is_empty()).then(|| plan.to_owned()), windows: limit_windows(limits) })
+}
+
+fn limit_windows(limits: &Value) -> Vec<LimitWindow> {
+    ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|id| {
+            let window = &limits[id];
+            let used = window["usedPercent"].as_f64()?;
+            let name = match window["windowDurationMins"].as_u64() {
+                Some(minutes) if minutes >= 2880 => format!("{} days", minutes / 1440),
+                Some(1440) => "1 day".to_owned(),
+                Some(minutes) if minutes >= 60 => format!("{} hours", minutes / 60),
+                _ => "Current limit".to_owned(),
+            };
+            let resets_at = window["resetsAt"].as_i64().map(|seconds| seconds * 1000);
+            Some(LimitWindow { id: id.to_owned(), name, used, resets_at, is_reached: used >= 100.0 })
+        })
+        .collect()
+}
+
+fn ask_for<T>(
+    driver: &Driver,
+    root: &Path,
+    method: &str,
+    params: Value,
+    pick: impl Fn(&Value) -> Option<T>,
+) -> Result<T, String> {
     let mut calls = Calls::default();
     let messages = vec![
         calls.call((), "initialize", client_info()),
         rpc::notice("initialized", json!({})),
         calls.call((), method, params),
     ];
-    process::ask(&mut driver.command(root)?, messages, |message| {
-        message.pointer("/result/data")?.as_array().cloned()
-    })
+    process::ask(&mut driver.command(root)?, messages, pick)
 }
 
 /// How long an answer counts, in the words of Codex.
@@ -350,6 +393,15 @@ impl Codex {
             }
             return;
         }
+        // These belong to the account, not to a thread. Other ids are other products.
+        if method == "account/rateLimits/updated" {
+            let limits = &params["rateLimits"];
+            let windows = limit_windows(limits);
+            if matches!(text(limits, "/limitId"), "" | "codex") && !windows.is_empty() {
+                out.emit(Event::Limits { windows });
+            }
+            return;
+        }
         // Subagents have threads of their own.
         let thread = text(params, "/threadId");
         if self.thread.as_deref() != Some(thread) {
@@ -370,6 +422,11 @@ impl Codex {
         let item = &params["item"];
         match method {
             "turn/started" => self.turn_started(text(params, "/turn/id"), out),
+            "thread/tokenUsage/updated" => {
+                if let Some(used) = params.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64) {
+                    out.emit(Event::Context { used, size: params["tokenUsage"]["modelContextWindow"].as_u64() });
+                }
+            }
             "item/agentMessage/delta" => {
                 self.add_text(text(params, "/itemId"), text(params, "/delta"), out);
             }
@@ -851,6 +908,25 @@ mod tests {
         codex.answer(&approval.id, Choice::Always, &mut out);
         assert_eq!(out.messages[0]["result"]["action"], "accept");
         assert_eq!(out.messages[0]["result"]["_meta"]["persist"], "session");
+    }
+
+    #[test]
+    fn tells_the_context_and_the_limits() {
+        let mut codex = running();
+        let usage = |thread: &str| {
+            json!({ "method": "thread/tokenUsage/updated", "params": { "threadId": thread,
+                "tokenUsage": { "last": { "totalTokens": 50 }, "total": { "totalTokens": 900 }, "modelContextWindow": 400 } } })
+        };
+        assert_eq!(receive(&mut codex, usage("T")).events, [Event::Context { used: 50, size: Some(400) }]);
+        assert!(receive(&mut codex, usage("other")).events.is_empty());
+        let limits = |id: &str| {
+            json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": { "limitId": id,
+                "primary": { "usedPercent": 40, "windowDurationMins": 300, "resetsAt": 1 }, "secondary": null } } })
+        };
+        let window =
+            LimitWindow { id: "primary".into(), name: "5 hours".into(), used: 40.0, resets_at: Some(1000), is_reached: false };
+        assert_eq!(receive(&mut codex, limits("codex")).events, [Event::Limits { windows: vec![window] }]);
+        assert!(receive(&mut codex, limits("another")).events.is_empty());
     }
 
     #[test]
