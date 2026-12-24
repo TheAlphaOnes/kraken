@@ -4,6 +4,7 @@ import type { ThemedToken } from "shiki";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { MessagePlus } from "reicon-vue";
 import Button from "../../ui/Button.vue";
+import { publishOf } from "../git/publish-api";
 import { gitOf } from "../project/git-api";
 import { baseName, parentFolder, useProjectStore } from "../project/project-store";
 import { useChangesStore, type Comment } from "./changes-store";
@@ -18,7 +19,7 @@ const emit = defineEmits<{ open: [path: string]; send: [comments: Comment[]] }>(
 
 const { folder } = storeToRefs(useProjectStore());
 const changes = useChangesStore();
-const { files, isReady, error, active, looks, comments } = storeToRefs(changes);
+const { scope, files, isReady, error, active, looks, comments } = storeToRefs(changes);
 
 /** More lines than this are drawn only when the user asks. */
 const MOST_LINES = 1500;
@@ -49,6 +50,7 @@ const byLine = computed(() => {
 });
 /** The line is not there any more, but the words still count. */
 const outdated = computed(() => {
+  if (scope.value) return [];
   const keys = new Set(lines.value.map(keyOf));
   const paths = new Set(files.value?.map(({ path }) => path));
   return comments.value.filter(({ path, line }) =>
@@ -68,7 +70,7 @@ async function read() {
     return;
   }
   try {
-    const next = readPatch(await gitOf(project).patch(path));
+    const next = readPatch(await gitOf(project).patch(path, scope.value));
     if (turn !== asked) return;
     const isOther = path !== shownPath.value;
     lines.value = next;
@@ -157,6 +159,23 @@ onMounted(() => {
 });
 onBeforeUnmount(() => (changes.isShown = false));
 
+const EMPTY = {
+  last: "Nothing changed since the last commit.",
+  base: "The branch adds nothing to it.",
+  commit: "This commit changed no file of the project.",
+};
+
+async function startGit() {
+  if (!folder.value) return;
+  problem.value = "";
+  try {
+    await publishOf(folder.value).init();
+    await changes.look();
+  } catch (reason) {
+    problem.value = String(reason);
+  }
+}
+
 const SIGNS = { same: "", added: "+", removed: "−" };
 </script>
 
@@ -230,8 +249,11 @@ const SIGNS = { same: "", added: "+", removed: "−" };
       </div>
 
       <template v-if="isReady && !error">
-        <p v-if="files === null" class="note">This project is not in Git, so there is nothing to compare it with.</p>
-        <p v-else-if="files.length === 0" class="note">Nothing changed since the last commit.</p>
+        <p v-if="files === null" class="note">
+          This project is not in Git, so there is nothing to compare it with.
+          <button type="button" class="link start" @click="startGit">Start with Git</button>
+        </p>
+        <p v-else-if="files.length === 0" class="note">{{ EMPTY[scope?.type ?? "last"] }}</p>
         <p v-else-if="shownPath && lines.length === 0 && !problem" class="note">
           This file has no lines to show. It is empty, very large or not text.
         </p>
@@ -293,6 +315,11 @@ const SIGNS = { same: "", added: "+", removed: "−" };
   color: var(--text-tertiary);
   font: inherit;
   transition: color var(--duration-fast) var(--ease-out);
+}
+
+.start {
+  padding: 0;
+  color: var(--accent);
 }
 
 .link:hover {
