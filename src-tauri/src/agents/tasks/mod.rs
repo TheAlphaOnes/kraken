@@ -87,6 +87,8 @@ struct Run {
     began: u64,
     ended: Option<u64>,
     output: String,
+    /// The file an agent saves the output of a background command to, when it says so.
+    file: Option<PathBuf>,
 }
 
 /// Processes that began with one call.
@@ -335,10 +337,17 @@ impl State {
                     began: now,
                     ended: None,
                     output: String::new(),
+                    file: None,
                 }),
             },
-            Event::ToolEnd { id, .. } => {
-                self.runs.iter_mut().filter(|run| run.tool == *id).for_each(|run| run.ended = Some(now));
+            Event::ToolEnd { id, output, .. } => {
+                let file = output.as_ref().and_then(|preview| output_file(&preview.output));
+                self.runs.iter_mut().filter(|run| run.tool == *id).for_each(|run| {
+                    run.ended = Some(now);
+                    if file.is_some() {
+                        run.file = file.clone();
+                    }
+                });
             }
             Event::SubagentWork { id, work } => self.watch(work, Some(id), now),
             Event::Done | Event::Failed { .. } | Event::Exited { .. } => {
@@ -355,20 +364,21 @@ impl State {
                     return;
                 }
                 let run = self.runs.iter_mut().find(|run| run.tool == tool);
-                let (title, subagent, output, began) = match run {
+                let (title, subagent, output, began, file) = match run {
                     Some(run) => {
                         run.ended = run.ended.or(Some(now));
                         // Only a command says more than the words of the agent.
                         let is_command = run.command.contains([' ', '/', '.']);
                         let title = if is_command || title.is_empty() { run.command.clone() } else { title };
-                        (title, run.subagent.clone(), std::mem::take(&mut run.output), run.began)
+                        (title, run.subagent.clone(), std::mem::take(&mut run.output), run.began, run.file.clone())
                     }
-                    None => (title, None, String::new(), now),
+                    None => (title, None, String::new(), now, None),
                 };
                 self.show(&title, subagent, began, tool, Some(task));
                 if let Some(shown) = self.shown.last_mut() {
-                    shown.task.has_output = !output.is_empty();
+                    shown.task.has_output = !output.is_empty() || file.is_some();
                     shown.output = output;
+                    shown.file = file;
                 }
             }
             Told::Output { tool, piece } => {
@@ -549,12 +559,22 @@ impl State {
         }
         found.sort_by_key(|(_, _, _, started, _)| *started);
         for (key, title, subagent, started, tool) in found {
+            let file = self.runs.iter().find(|run| run.tool == tool).and_then(|run| run.file.clone());
             self.show(&title, subagent, started, tool, None);
             if let Some(shown) = self.shown.last_mut() {
                 shown.job = Some(key);
+                shown.file = file;
+                shown.task.has_output = shown.file.is_some();
             }
         }
     }
+}
+
+/// The file that an agent saves the output of a background command to, when it says so.
+fn output_file(text: &str) -> Option<PathBuf> {
+    let (_, rest) = text.split_once("saved to ")?;
+    let path = PathBuf::from(rest.lines().next()?.trim());
+    path.is_file().then_some(path)
 }
 
 /// The start of a process is only known to the second.
@@ -802,6 +822,45 @@ mod tests {
         assert!(!says("playwright: open", &words(&["node", "/x/mcp.js"])));
         assert_eq!(short("cd /a/b && npm run dev"), "npm run dev");
         assert_eq!(processes::readable("\x1b[32mready\x1b[0m\r\n10%\r100%\n"), "ready\n100%");
+    }
+
+    #[test]
+    fn reads_the_output_file_that_the_agent_names() {
+        let path = std::env::temp_dir().join(format!("kraken-task-named-{}.txt", std::process::id()));
+        std::fs::write(&path, "ready\n").unwrap();
+        let text = format!(
+            "Chunk ID: aabbbf\nWall time: 2.0016 seconds\nProcess running with session ID 47095 (poll with write_stdin(session_id=47095), kill with kill_exec(session_id=47095)); all of its output, including the exit code when it ends, is being saved to {}\nOriginal token count: 7\nOutput:\n[04:32:09] demo tick 1/30\n",
+            path.display()
+        );
+        assert_eq!(output_file(&text), Some(path.clone()));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_task_keeps_the_output_file_from_its_call() {
+        let path = std::env::temp_dir().join(format!("kraken-task-output-{}.txt", std::process::id()));
+        std::fs::write(&path, "ready\n").unwrap();
+        let mut state = State { agent: AGENT, mark: "m".into(), ..State::default() };
+        state.watch(&start("t", "npm run dev"), None, 10_000);
+        state.watch(
+            &Event::ToolEnd {
+                id: "t".into(),
+                failed: false,
+                output: Some(super::super::protocol::Preview {
+                    output: format!("saved to {}", path.display()),
+                    language: None,
+                }),
+            },
+            None,
+            12_000,
+        );
+        let world = Fake::new(&[CLAUDE, (110, 100, 110, 11, &["/bin/zsh", "-c", "npm run dev"])]);
+        state.look(&world, 14_000);
+        let task = state.tasks().into_iter().next().unwrap();
+        assert!(task.has_output);
+        let file = state.shown[0].file.as_ref().unwrap();
+        assert_eq!(processes::last_lines(file).unwrap(), "ready");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A server that the test starts itself, in the way of an agent.

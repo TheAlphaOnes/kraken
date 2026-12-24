@@ -39,7 +39,7 @@ const { chat, actions, findMentions, readMention } = defineProps<{
   readMention: (mention: Mention) => Promise<Mention>;
 }>();
 
-const emit = defineEmits<{ openUsage: []; openChanges: [] }>();
+const emit = defineEmits<{ openUsage: []; openChanges: []; openTask: [key: string] }>();
 
 const { project, folder, doubts } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
@@ -230,7 +230,12 @@ function startNew() {
           <Globe :size="14" aria-hidden="true" />
           Browser
         </button>
-        <BackgroundTasks v-if="chat.tasks.length > 0" :chat="chat" @close="composer?.focus()" />
+        <BackgroundTasks
+          v-if="chat.tasks.length > 0"
+          :chat="chat"
+          @close="composer?.focus()"
+          @open="emit('openTask', $event)"
+        />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
       <TrustQuestion v-if="doubts" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />

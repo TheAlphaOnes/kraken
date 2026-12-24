@@ -71,7 +71,7 @@ async function confirmStop() {
     </header>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
     <pre class="output" tabindex="0">{{
-      output ?? (task.hasOutput ? "Reading…" : "This task printed nothing.")
+      output || (task.hasOutput ? "Reading…" : "This task printed nothing.")
     }}</pre>
     <ConfirmDialog
       v-if="pendingStop"
