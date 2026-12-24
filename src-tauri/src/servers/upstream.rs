@@ -4,7 +4,11 @@ use std::{
     collections::HashMap,
     path::Path,
     process::Command,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::channel},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::channel,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -73,7 +77,7 @@ pub struct Upstream {
 impl Upstream {
     /// Starts it, and tells the page about a failure.
     pub fn open(server: &Server, root: &Path, seen: &AllSeen, deliver: Deliver) -> Result<Self, String> {
-        let watch = Arc::new(Watch { id: server.id.clone(), seen: seen.clone(), secrets: Mutex::default(), open: Mutex::default() });
+        let watch = Arc::new(Watch { id: server.id.clone(), seen: seen.clone(), secrets: Mutex::default(), open: Mutex::default(), is_over: AtomicBool::new(false) });
         let opened = Self::start(server, root, &watch, deliver);
         opened.map_err(|problem| watch.failed(&problem, false)).map(|kind| Self { kind, watch })
     }
@@ -135,6 +139,7 @@ impl Upstream {
 
     /// For the end of the app, which cannot wait long.
     pub fn end(&self, grace: Duration) {
+        self.watch.is_over.store(true, Ordering::Relaxed);
         match &self.kind {
             Kind::Program(process) => process.end(grace),
             Kind::Address(connection) => connection.end(),
@@ -144,6 +149,7 @@ impl Upstream {
 
 impl Drop for Upstream {
     fn drop(&mut self) {
+        self.watch.is_over.store(true, Ordering::Relaxed);
         // A program ends when its `Process` is dropped.
         if let Kind::Address(connection) = &self.kind {
             connection.end();
@@ -158,6 +164,8 @@ struct Watch {
     /// Never shown, also not when the server repeats them.
     secrets: Mutex<Vec<String>>,
     open: Mutex<Open>,
+    /// Nobody needs it any more, so its end is no problem.
+    is_over: AtomicBool,
 }
 
 #[derive(Default)]
@@ -167,7 +175,7 @@ struct Open {
     tools: Vec<Tool>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 enum Asked {
     Hello,
     FirstTools,
@@ -216,11 +224,11 @@ impl Watch {
         self.open().calls.insert(id.to_string(), asked);
     }
 
-    /// Ended before it said hello, so the agent has no tools of it.
     fn gone(&self, reason: &str) -> String {
-        let is_new = self.open().calls.values().any(|asked| *asked == Asked::Hello);
-        let reason = if reason.is_empty() { "It ended without a reason." } else { reason };
-        if is_new { self.failed(reason, false) } else { self.without_secrets(reason) }
+        if self.is_over.load(Ordering::Relaxed) {
+            return String::new();
+        }
+        self.failed(if reason.is_empty() { "It ended without a reason." } else { reason }, false)
     }
 
     fn heard(&self, mut message: Value) -> Value {
@@ -278,7 +286,7 @@ pub fn check(server: &Server, root: &Path, seen: &AllSeen) -> Result<(), String>
                 .map_err(|_| upstream.watch.failed("It did not answer in time.", false))?;
             let message = match next {
                 Heard::Message(message) => message,
-                Heard::Gone(reason) => return Err(upstream.watch.failed(&reason, false)),
+                Heard::Gone(reason) => return Err(reason),
             };
             match rpc::read(&message) {
                 Some(Incoming::Request { id, method, .. }) => upstream.send(rpc::refuse(id, method)),
