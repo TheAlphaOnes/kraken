@@ -44,6 +44,13 @@ trash = "5"
 memchr = "2"
 # Text search in the files of a project. The crate `ignore` has it already.
 regex = "1"
+# What agents leave running in the background: the processes, and the ports that they listen on.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+listeners = "0.6"
+
+# Process groups, to stop a background task with everything that it started.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
 # Hides the window buttons with the left sidebar. Tauri has no API for it.
 [target.'cfg(target_os = "macos")'.dependencies]
