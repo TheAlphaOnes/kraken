@@ -3,6 +3,7 @@ mod downloads;
 mod dropped_files;
 mod key_repeat;
 mod leaving;
+mod notify;
 mod project;
 mod terminal;
 mod themes;
@@ -21,6 +22,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(project::Projects::default())
         .manage(themes::ThemeWatcher::default())
         .manage(terminal::Terminals::default())
@@ -37,6 +39,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             leaving::restart_app,
             leaving::leave_now,
+            notify::notify,
             window_controls::set_window_controls_visible,
             project::project_list,
             project::project_choose,

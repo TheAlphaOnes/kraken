@@ -35,6 +35,8 @@ getrandom = "0.4"
 arboard = { version = "3", default-features = false }
 # Project files: the folder dialog, changes on disk, .gitignore and the Trash.
 tauri-plugin-dialog = "2"
+# Tells the user that an agent is done, while another app is in front.
+tauri-plugin-notification = "2"
 notify = "8"
 ignore = "0.4"
 trash = "5"

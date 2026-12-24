@@ -73,7 +73,7 @@ export interface SubagentsPart {
 export interface ToolPart extends Timed {
   type: "tool";
   id: string;
-  kind: "read" | "edit" | "search" | "run";
+  kind: "read" | "edit" | "search" | "run" | "ask";
   /** The file, the search or the command. */
   target: string;
   status: "running" | "done" | "failed";
@@ -83,7 +83,19 @@ export interface ToolPart extends Timed {
 }
 
 /** `option` is the id of an answer that the agent itself offered. */
-export type Choice = "once" | "always" | "deny" | { option: string };
+export type Choice = "once" | "always" | "deny" | { option: string } | { answers: Answers };
+
+/** What the user answered, by the id of the question. */
+export type Answers = Record<string, string[]>;
+
+/** The user chooses one of the options, or answers in their own words. */
+export interface Asked {
+  id: string;
+  text: string;
+  options: { name: string; description: string }[];
+  /** More than one option can be right. */
+  takesMany: boolean;
+}
 
 /** Something the agent may only do when the user agrees. It waits until then. */
 export interface Approval {
@@ -99,6 +111,8 @@ export interface Approval {
   always?: string;
   /** The answers of the agent itself, for a question that yes and no do not answer. */
   options?: { id: string; name: string }[];
+  /** Not a wish but questions. */
+  questions?: Asked[];
   answer: (choice: Choice) => void;
 }
 
@@ -340,6 +354,7 @@ export const TOOL_LABELS: Record<ToolPart["kind"], { running: string; done: stri
   edit: { running: "Editing", done: "Edited" },
   search: { running: "Searching for", done: "Searched for" },
   run: { running: "Running", done: "Ran" },
+  ask: { running: "Asking", done: "Asked" },
 };
 
 /** Names a chat after its first message. */
@@ -355,7 +370,7 @@ export function mentionText({ kind, label }: Mention): string {
   return `${kind === "skill" || kind === "projectSkill" ? "$" : "@"}${label}`;
 }
 
-function messageText(message: UserMessage): string {
+export function messageText(message: UserMessage): string {
   const text = message.content.map((piece) => (typeof piece === "string" ? piece : mentionText(piece))).join("");
   return message.command ? `/${message.command} ${text}`.trim() : text;
 }
