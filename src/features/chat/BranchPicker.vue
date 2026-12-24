@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Add, Check, Cloud, FolderConnection, Github, Hierarchy, Magnifier } from "reicon-vue";
+import { Add, Check, Cloud, Edit, FolderConnection, Github, Hierarchy, Magnifier, Trash } from "reicon-vue";
 import { githubOf, type Listed } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
 import { baseName } from "../project/project-store";
 import { gitOf, type Branch } from "../project/git-api";
+import Button from "../../ui/Button.vue";
 import { usePopup } from "../../ui/use-popup";
 import { useChatsStore } from "./chats-store";
 import { useWorktreesStore } from "./worktrees-store";
@@ -85,7 +86,51 @@ watch(activeIndex, () => list.value?.querySelector("[aria-selected=true]")?.scro
 
 const textOf = (reason: unknown) => String(reason).replace(/^(Git: (error|fatal)|GitHub): /, "");
 
+/** The branch that gets another name, or goes. It stands in the place of the list. */
+const step = shallowRef<{ type: "rename" | "delete"; branch: string } | null>(null);
+const newName = shallowRef("");
+const stepForm = useTemplateRef<HTMLFormElement>("stepForm");
+const canChange = (option: Option) =>
+  !isBase && !option.isRemote && !option.isNew && !option.pull && !option.isPullSearch && !option.isWorktrees;
+/** Git deletes no branch that is open. */
+const canDelete = (option: Option) => canChange(option) && !option.folder && option.name !== branch;
+
+async function begin(type: "rename" | "delete", { name }: Option) {
+  step.value = { type, branch: name };
+  newName.value = name;
+  problem.value = "";
+  await nextTick();
+  stepForm.value?.querySelector<HTMLElement>(type === "rename" ? "input" : "[type=submit]")?.focus();
+}
+
+async function back() {
+  step.value = null;
+  problem.value = "";
+  await nextTick();
+  field.value?.focus();
+}
+
+async function finishStep() {
+  const now = step.value;
+  const name = newName.value.trim();
+  if (!now || isWorking.value || (now.type === "rename" && !name)) return;
+  isWorking.value = true;
+  problem.value = "";
+  try {
+    if (now.type === "delete") await gitOf(folder).deleteBranch(now.branch);
+    else if (name !== now.branch) await gitOf(folder).renameBranch(now.branch, name);
+    if (now.type === "rename" && now.branch === branch) emit("choose", name);
+    branches.value = await gitOf(folder).branches();
+    await back();
+  } catch (reason) {
+    problem.value = textOf(reason);
+  } finally {
+    isWorking.value = false;
+  }
+}
+
 async function show() {
+  step.value = null;
   open();
   query.value = "";
   problem.value = "";
@@ -153,6 +198,8 @@ function handleKey(event: KeyboardEvent) {
   const option = options.value[activeIndex.value];
   if (step !== 0 && count > 0) activeIndex.value = (activeIndex.value + step + count) % count;
   else if (event.key === "Enter" && option) void choose(option);
+  else if (event.key === "F2" && option && canChange(option)) void begin("rename", option);
+  else if (event.key === "Delete" && !query.value && option && canDelete(option)) void begin("delete", option);
   else return;
   event.preventDefault();
 }
@@ -174,67 +221,111 @@ function handleKey(event: KeyboardEvent) {
 
     <Transition name="menu">
       <div v-if="isOpen" class="menu">
-        <label class="search">
-          <Magnifier :size="14" aria-hidden="true" />
+        <form v-if="step" ref="stepForm" class="step" @submit.prevent="finishStep" @keydown.esc.stop.prevent="back">
           <input
-            ref="field"
-            v-model="query"
-            class="field"
+            v-if="step.type === 'rename'"
+            v-model="newName"
+            class="field new-name"
             type="text"
-            role="combobox"
-            :placeholder="isBase ? 'Search branches' : 'Search or name a new branch'"
-            :aria-label="isBase ? 'Search branches' : 'Search or name a new branch'"
-            aria-expanded="true"
-            :aria-controls="id"
-            :aria-activedescendant="options.length > 0 ? `${id}-${activeIndex}` : undefined"
+            :aria-label="`New name of ${step.branch}`"
             autocomplete="off"
             spellcheck="false"
-            @keydown="handleKey"
           />
-        </label>
-        <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
-        <div :id="id" ref="list" class="list" role="listbox" aria-label="Branches" @mousedown.prevent>
-          <div
-            v-for="(option, i) in options"
-            :id="`${id}-${i}`"
-            :key="`${option.isNew} ${option.name}`"
-            class="option"
-            :class="{ active: i === activeIndex, off: option.note }"
-            role="option"
-            :aria-selected="i === activeIndex"
-            :aria-disabled="option.note ? 'true' : undefined"
-            :title="option.name"
-            @mousemove="activeIndex = i"
-            @click="choose(option)"
-          >
-            <component
-              :is="
-                option.isWorktrees
-                  ? FolderConnection
-                  : option.pull || option.isPullSearch
-                    ? Github
-                    : option.isNew
-                      ? Add
-                      : option.isRemote
-                        ? Cloud
-                        : Hierarchy
-              "
-              class="icon"
-              :size="14"
-              aria-hidden="true"
-            />
-            <span class="name">{{ option.isNew ? `Create “${option.name}”` : option.name }}</span>
-            <span v-if="option.note || option.pull" class="about">{{ option.note ?? option.pull?.author }}</span>
-            <Check v-else-if="option.name === branch" class="check" :size="14" aria-hidden="true" />
+          <p v-else class="note">Delete “{{ step.branch }}”? Git does it only when its commits are also elsewhere.</p>
+          <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
+          <div class="step-actions">
+            <Button @click="back">Back</Button>
+            <Button type="submit" variant="primary" :disabled="isWorking">
+              {{ step.type === "rename" ? "Rename" : "Delete" }}
+            </Button>
           </div>
-          <p v-if="isWorking" class="note" role="status">
-            {{ wantsPull ? "Getting the branch…" : "Changing the branch…" }}
-          </p>
-          <p v-else-if="wantsPull && pulls === null" class="note">Asking GitHub…</p>
-          <p v-else-if="options.length === 0 && !problem" class="note">
-            {{ nothing }}
-          </p>
-        </div>
+        </form>
+        <template v-else>
+          <label class="search">
+            <Magnifier :size="14" aria-hidden="true" />
+            <input
+              ref="field"
+              v-model="query"
+              class="field"
+              type="text"
+              role="combobox"
+              :placeholder="isBase ? 'Search branches' : 'Search or name a new branch'"
+              :aria-label="isBase ? 'Search branches' : 'Search or name a new branch'"
+              aria-expanded="true"
+              :aria-controls="id"
+              :aria-activedescendant="options.length > 0 ? `${id}-${activeIndex}` : undefined"
+              autocomplete="off"
+              spellcheck="false"
+              @keydown="handleKey"
+            />
+          </label>
+          <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
+          <div :id="id" ref="list" class="list" role="listbox" aria-label="Branches" @mousedown.prevent>
+            <div
+              v-for="(option, i) in options"
+              :id="`${id}-${i}`"
+              :key="`${option.isNew} ${option.name}`"
+              class="option"
+              :class="{ active: i === activeIndex, off: option.note }"
+              role="option"
+              :aria-selected="i === activeIndex"
+              :aria-disabled="option.note ? 'true' : undefined"
+              :title="option.name"
+              @mousemove="activeIndex = i"
+              @click="choose(option)"
+            >
+              <component
+                :is="
+                  option.isWorktrees
+                    ? FolderConnection
+                    : option.pull || option.isPullSearch
+                      ? Github
+                      : option.isNew
+                        ? Add
+                        : option.isRemote
+                          ? Cloud
+                          : Hierarchy
+                "
+                class="icon"
+                :size="14"
+                aria-hidden="true"
+              />
+              <span class="name">{{ option.isNew ? `Create “${option.name}”` : option.name }}</span>
+              <span v-if="option.note || option.pull" class="about">{{ option.note ?? option.pull?.author }}</span>
+              <Check v-else-if="option.name === branch" class="check" :size="14" aria-hidden="true" />
+              <span v-if="i === activeIndex && canChange(option)" class="tools">
+                <button
+                  type="button"
+                  class="tool"
+                  tabindex="-1"
+                  :aria-label="`Rename ${option.name}`"
+                  title="Rename (F2)"
+                  @click.stop="begin('rename', option)"
+                >
+                  <Edit :size="14" aria-hidden="true" />
+                </button>
+                <button
+                  v-if="canDelete(option)"
+                  type="button"
+                  class="tool"
+                  tabindex="-1"
+                  :aria-label="`Delete ${option.name}`"
+                  title="Delete (Delete)"
+                  @click.stop="begin('delete', option)"
+                >
+                  <Trash :size="14" aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+            <p v-if="isWorking" class="note" role="status">
+              {{ wantsPull ? "Getting the branch…" : "Changing the branch…" }}
+            </p>
+            <p v-else-if="wantsPull && pulls === null" class="note">Asking GitHub…</p>
+            <p v-else-if="options.length === 0 && !problem" class="note">
+              {{ nothing }}
+            </p>
+          </div>
+        </template>
       </div>
     </Transition>
   </div>
@@ -276,6 +367,50 @@ function handleKey(event: KeyboardEvent) {
   max-height: 260px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.tools {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.about + .tools,
+.check + .tools {
+  margin-left: 0;
+}
+
+.tool {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+}
+
+.tool:hover {
+  color: var(--text-primary);
+}
+
+.step {
+  padding: var(--space-1);
+}
+
+.new-name {
+  width: 100%;
+  height: var(--control-size);
+  padding-inline: var(--space-2);
+}
+
+.step-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .option.off .name {

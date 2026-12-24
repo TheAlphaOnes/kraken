@@ -28,7 +28,7 @@ const changes = useChangesStore();
 const publish = usePublishStore();
 const { isProposing } = storeToRefs(publish);
 const { sync } = storeToRefs(useSyncStore());
-const { scope, files, isReady, error, active, looks, comments } = storeToRefs(changes);
+const { scope, ignoresSpace, files, isReady, error, active, looks, comments } = storeToRefs(changes);
 
 /** More lines than this are drawn only when the user asks. */
 const MOST_LINES = 1500;
@@ -81,7 +81,7 @@ async function read() {
     return;
   }
   try {
-    const next = await gitOf(project).patch(path, scope.value);
+    const next = await gitOf(project).patch({ path, from: active.value?.from }, scope.value, ignoresSpace.value);
     if (turn !== asked) return;
     const isOther = path !== shownPath.value;
     patch.value = next;
@@ -102,16 +102,18 @@ async function read() {
   }
 }
 // The lines stay in place while the user writes about one of them.
-watch([() => active.value?.path, looks, editing, showsAll], () => editing.value === null && void read(), {
+watch([() => active.value?.path, looks, editing, showsAll, ignoresSpace], () => editing.value === null && void read(), {
   immediate: true,
 });
 
 // Parts of the file
 
-/** A new file is chosen as a whole, and so is one that is gone. A merge takes all files. */
+/** A new file is chosen as a whole, and so is one that is gone or has another name. A merge takes all files. */
 const hasParts = computed(
   () =>
     !scope.value &&
+    !ignoresSpace.value &&
+    !active.value?.from &&
     !sync.value?.unfinished &&
     active.value?.kind === "changed" &&
     active.value.path === shownPath.value,
@@ -232,7 +234,17 @@ const SIGNS = { same: "", added: "+", removed: "−" };
         <template v-if="active">
           <span v-if="parentFolder(active.path)" class="folder">{{ parentFolder(active.path) }}/</span>
           <h1 class="name" :title="active.path">{{ baseName(active.path) }}</h1>
+          <span v-if="active.from" class="folder was">was {{ active.from }}</span>
           <LineCount :change="active" />
+          <button
+            type="button"
+            class="link space"
+            :aria-pressed="ignoresSpace"
+            title="Do not show lines where only spaces or tabs changed"
+            @click="ignoresSpace = !ignoresSpace"
+          >
+            Ignore spaces
+          </button>
           <button v-if="active.kind !== 'removed'" type="button" class="link" @click="emit('open', active.path)">
             Open in the editor
           </button>
@@ -324,7 +336,13 @@ const SIGNS = { same: "", added: "+", removed: "−" };
           </p>
           <p v-else-if="files.length === 0" class="note">{{ EMPTY[scope?.type ?? "last"] }}</p>
           <p v-else-if="shownPath && lines.length === 0 && !problem" class="note">
-            This file has no lines to show. It is empty, very large or not text.
+            {{
+              active?.from
+                ? "Only the name changed."
+                : ignoresSpace
+                  ? "Only spaces changed."
+                  : "This file has no lines to show. It is empty, very large or not text."
+            }}
           </p>
         </template>
       </div>
@@ -401,6 +419,18 @@ const SIGNS = { same: "", added: "+", removed: "−" };
   color: var(--text-tertiary);
   font: inherit;
   transition: color var(--duration-fast) var(--ease-out);
+}
+
+.link.space + .link {
+  margin-left: 0;
+}
+
+.link[aria-pressed="true"] {
+  color: var(--accent-text);
+}
+
+.was {
+  margin-right: var(--space-3);
 }
 
 .start {
