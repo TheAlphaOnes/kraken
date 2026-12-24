@@ -329,6 +329,22 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs the network"]
+    fn adds_a_real_skill() {
+        let (home, root) = (Folder::new("real-home"), Folder::new("real"));
+        let library = Library::new(home.0.clone()).unwrap();
+        let address = Address::new("anthropics/skills", "pdf").unwrap();
+        let commit = repository::head(&address.repository).unwrap();
+        let snapshot = library.snapshot(&address, &commit).unwrap();
+        let new = New { address: &address, commit: &commit, folder: &snapshot.folder, files: &snapshot.files };
+        assert_eq!(installed::add(&root.0, &new, false, &|_| Err("nothing to discard".into())).unwrap(), Added::Added);
+        let found = &installed::list(&root.0).unwrap()[0];
+        println!("{found:?}\n{}", root.read("skills-lock.json"));
+        assert!(!found.is_edited && found.places.len() == 2);
+        assert_eq!(details(&root.0.join(&found.places[1])).unwrap().hash, details(&snapshot.files).unwrap().hash);
+    }
+
+    #[test]
     fn tells_what_is_in_a_skill() {
         let folder = Folder::new("details");
         folder.write("SKILL.md", "---\nname: x\ndescription: Does x\nlicense: MIT\n---\n\n# X\n---\n");
