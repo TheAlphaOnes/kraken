@@ -11,8 +11,8 @@
 
   --bg-root: #0a0d18;
   --bg-panel: #1c1c2a;
-  /* Menus, dialogs and inputs above a panel. */
-  --bg-raised: #12131f;
+  /* Menus and dialogs. Lighter than a panel, so that they need no outline. */
+  --bg-raised: #252637;
   --bg-scrim: rgba(4, 5, 12, 0.5);
   --bg-hover: rgba(157, 161, 211, 0.08);
   --bg-selected: rgba(157, 161, 211, 0.16);
@@ -24,7 +24,8 @@
   --border-default: rgba(157, 161, 211, 0.12);
   --border-strong: rgba(157, 161, 211, 0.36);
 
-  --focus-ring: #9da1d3;
+  /* Soft, so that it guides and does not frame. */
+  --focus-ring: color-mix(in srgb, var(--accent) 45%, transparent);
 
   --accent: #c5c9f2;
   --accent-hover: #d8dbf8;
@@ -37,6 +38,8 @@
   /* Behind the changed lines of a file, in every theme. */
   --bg-added: color-mix(in srgb, var(--text-success) 11%, transparent);
   --bg-removed: color-mix(in srgb, var(--text-danger) 11%, transparent);
+  /* A button of --bg-selected under the pointer. */
+  --bg-pressed: color-mix(in srgb, var(--text-primary) 18%, transparent);
   /* A button that removes something. */
   --bg-danger: color-mix(in srgb, var(--text-danger) 14%, transparent);
   --bg-danger-hover: color-mix(in srgb, var(--text-danger) 22%, transparent);

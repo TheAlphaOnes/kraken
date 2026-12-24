@@ -45,7 +45,6 @@ button.quiet:is(:hover, [aria-expanded="true"]) {
   bottom: calc(100% + var(--space-1));
   z-index: 10;
   padding: var(--space-1);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   outline: none;
   background: var(--bg-raised);

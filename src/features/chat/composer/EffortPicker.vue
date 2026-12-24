@@ -131,7 +131,6 @@ function handleKey(event: KeyboardEvent) {
   z-index: 10;
   width: 180px;
   padding: var(--space-1);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   outline: none;
   background: var(--bg-raised);

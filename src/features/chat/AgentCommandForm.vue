@@ -185,22 +185,17 @@ onMounted(() => focusField("#agent-command"));
   min-width: 0;
   height: 36px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--border-default);
+  border: 0;
   border-radius: var(--radius-medium);
   outline: none;
-  background: var(--bg-root);
+  background: var(--bg-hover);
   color: var(--text-primary);
   font: inherit;
-  transition: border-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.field:hover {
-  border-color: var(--border-strong);
-}
-
-/* The border itself shows the focus, without a second frame around it. */
 .field:is(:focus, :focus-within) {
-  border-color: var(--focus-ring);
+  background: var(--bg-selected);
 }
 
 .code {

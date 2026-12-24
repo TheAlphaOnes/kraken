@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import type { IconComponent } from "reicon-vue";
 
-const { icon, label, shortcut, selected = false, small = false } = defineProps<{
+const {
+  icon,
+  label,
+  shortcut,
+  selected = false,
+  small = false,
+} = defineProps<{
   icon: IconComponent;
   label: string;
   shortcut?: string;
@@ -47,12 +53,18 @@ const { icon, label, shortcut, selected = false, small = false } = defineProps<{
   inset: calc((var(--control-size) - var(--hit-target)) / 2);
 }
 
-.icon-button:hover {
+.icon-button:is(:hover, :focus-visible) {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.icon-button.selected {
+/* A fill, as in every list, and not a frame. */
+.icon-button:focus-visible {
+  outline: none;
+  background: var(--bg-selected);
+}
+
+.icon-button.selected:not(:focus-visible) {
   background: transparent;
   color: var(--text-primary);
 }

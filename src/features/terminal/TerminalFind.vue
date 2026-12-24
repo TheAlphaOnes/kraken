@@ -52,8 +52,20 @@ defineExpose({ focus });
         {{ result.total === 0 ? "No results" : `${result.current} of ${result.total}` }}
       </template>
     </span>
-    <IconButton :icon="ChevronUp" label="Previous match" shortcut="Enter" :disabled="!result?.total" @click="find('previous')" />
-    <IconButton :icon="ChevronDown" label="Next match" shortcut="Shift+Enter" :disabled="!result?.total" @click="find('next')" />
+    <IconButton
+      :icon="ChevronUp"
+      label="Previous match"
+      shortcut="Enter"
+      :disabled="!result?.total"
+      @click="find('previous')"
+    />
+    <IconButton
+      :icon="ChevronDown"
+      label="Next match"
+      shortcut="Shift+Enter"
+      :disabled="!result?.total"
+      @click="find('next')"
+    />
     <IconButton :icon="X" label="Close find" shortcut="Esc" @click="emit('close')" />
   </form>
 </template>
@@ -65,7 +77,6 @@ defineExpose({ focus });
   gap: var(--space-1);
   width: min(380px, 100%);
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
-  border: 1px solid var(--border-default);
   border-radius: var(--radius-large);
   background: var(--bg-raised);
   box-shadow: var(--shadow-panel);
@@ -91,10 +102,6 @@ defineExpose({ focus });
 
 .field::placeholder {
   color: var(--text-secondary);
-}
-
-.find:has(.field:focus-visible) {
-  border-color: var(--border-strong);
 }
 
 .count {
