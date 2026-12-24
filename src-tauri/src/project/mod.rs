@@ -5,6 +5,7 @@ pub mod github;
 mod git;
 pub mod join;
 mod kraken;
+pub mod parts;
 mod program;
 pub mod publish;
 pub mod remote;

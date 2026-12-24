@@ -28,8 +28,17 @@ const LARGEST_FILE: u64 = 10 * 1024 * 1024;
 /// More than this is a folder that `.gitignore` forgot.
 const MOST_FILES: usize = 5000;
 const LARGEST_PATCH: usize = 2 * 1024 * 1024;
-const DIFF: [&str; 6] =
-    ["--no-renames", "--relative", "--ignore-submodules", "--no-ext-diff", "--no-textconv", "--no-color"];
+const DIFF: [&str; 8] = [
+    "--no-renames",
+    "--relative",
+    "--ignore-submodules",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    // The user can have others, or none, and a part of a patch has to be applied again.
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -274,14 +283,18 @@ pub fn patch(root: &Path, path: &str) -> Result<String, String> {
 }
 
 fn patch_since(root: &Path, path: &str, base: &str) -> Result<String, String> {
+    patch_bytes(root, path, base).map(readable)
+}
+
+pub(super) fn patch_bytes(root: &Path, path: &str, base: &str) -> Result<Vec<u8>, String> {
     files::join(root, path)?;
     let index = Index::copy(root)?;
     let untracked = listed(root, &index, &["--others", "--", path])?;
     if untracked.iter().any(|path| !is_small(root, path)) {
-        return Ok(String::new());
+        return Ok(Vec::new());
     }
     index.announce(root, &untracked)?;
-    Ok(readable(run(root, Some(&index), &with_diff(&[base, "--", path]), b"")?))
+    run(root, Some(&index), &with_diff(&[base, "--", path]), b"")
 }
 
 /// Nothing for one that nobody would read.

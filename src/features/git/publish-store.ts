@@ -6,7 +6,7 @@ import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
 import { githubOf, type NewPullRequest } from "./github-api";
 import { useGithubStore } from "./github-store";
-import { publishOf, type Way } from "./publish-api";
+import { publishOf, type Part, type Way } from "./publish-api";
 import { useSyncStore } from "./sync-store";
 
 export interface Notice {
@@ -89,10 +89,10 @@ export const usePublishStore = defineStore("publish", () => {
     });
   }
 
-  function commitAndPush(paths: string[], newBranch?: string): Promise<boolean> {
+  function commitAndPush(paths: string[], parts: Part[], newBranch?: string): Promise<boolean> {
     return run("Committing…", async (place, mine) => {
       const branch = await branchFor(place, newBranch);
-      await publishOf(place).commit(branch, paths, mine.message);
+      await publishOf(place).commit(branch, paths, parts, mine.message);
       Object.assign(mine, { message: "", doing: "Pushing…" });
       await publishOf(place)
         .push(branch)
@@ -134,11 +134,11 @@ export const usePublishStore = defineStore("publish", () => {
     });
   }
 
-  function commit(paths: string[]): Promise<boolean> {
+  function commit(paths: string[], parts: Part[]): Promise<boolean> {
     const branch = git.head?.branch ?? "";
     return run("Committing…", async (place, mine) => {
       const { message } = mine;
-      const name = await publishOf(place).commit(branch, paths, message);
+      const name = await publishOf(place).commit(branch, paths, parts, message);
       mine.message = "";
       return {
         text: `Committed ${paths.length === 1 ? "1 file" : `${paths.length} files`}`,
@@ -158,6 +158,16 @@ export const usePublishStore = defineStore("publish", () => {
       return {
         text: inTrash > 0 ? `${text}. New ones are in the Trash` : text,
         undo: async () => void (await gitOf(place).putBack(paths.map((path) => ({ path, tree })))),
+      };
+    });
+  }
+
+  function discardPart(part: Part): Promise<boolean> {
+    return run("Discarding…", async (place) => {
+      const tree = await publishOf(place).discardPart(part);
+      return {
+        text: "Discarded a part of 1 file",
+        undo: async () => void (await gitOf(place).putBack([{ path: part.path, tree }])),
       };
     });
   }
@@ -184,13 +194,13 @@ export const usePublishStore = defineStore("publish", () => {
   };
 
   /** Null when it failed. The box puts the text in, so that the user can take it back with the keyboard. */
-  async function writeMessage(agent: string, paths: string[]): Promise<string | null> {
+  async function writeMessage(agent: string, paths: string[], parts: Part[]): Promise<string | null> {
     const place = folder.value;
     if (!place || work.value.isWriting) return null;
     const mine = work.value;
     Object.assign(mine, { isWriting: true, problem: "" });
     try {
-      const text = await publishOf(place).writeCommit(agent, paths, settings.creditsKraken);
+      const text = await publishOf(place).writeCommit(agent, paths, parts, settings.creditsKraken);
       if (place === folder.value) return text;
       mine.message ||= text;
     } catch (reason) {
@@ -213,6 +223,7 @@ export const usePublishStore = defineStore("publish", () => {
     publishRepository,
     textOf,
     discard,
+    discardPart,
     finish,
     cancelUnfinished,
     undo,
