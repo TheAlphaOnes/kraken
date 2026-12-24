@@ -448,6 +448,18 @@ pub fn delete_branch(root: &Path, branch: &str) -> Result<(), String> {
     })
 }
 
+/// Also while it is open.
+pub fn rename_branch(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    git::check_branch(root, from)?;
+    git::check_branch(root, to)?;
+    run(root, None, &["branch", "-m", "--", from, to], b"").map(drop)
+}
+
+#[tauri::command]
+pub async fn git_rename_branch(projects: State<'_, Projects>, project: String, from: String, to: String) -> Result<(), String> {
+    with_root(projects, project, move |root| rename_branch(root, &from, &to)).await
+}
+
 #[tauri::command]
 pub async fn git_add_worktree(
     app: AppHandle,
@@ -617,6 +629,9 @@ mod tests {
         assert!(delete_branch(&root, "kraken/work").unwrap_err().contains("in no other branch"));
         assert!(delete_branch(&root, "-D").is_err());
         assert_eq!(overview(&root, &home.0).unwrap(), Overview { worktrees: vec![], merged: vec![] });
+        assert!(rename_branch(&root, "kraken/work", "main").is_err() && rename_branch(&root, "kraken/work", "-f").is_err());
+        rename_branch(&root, "kraken/work", "kraken/other").unwrap();
+        rename_branch(&root, "kraken/other", "kraken/work").unwrap();
         repo.git(&["merge", "-q", "kraken/work"]);
         assert_eq!(overview(&root, &home.0).unwrap().merged, ["kraken/work"]);
         delete_branch(&root, "kraken/work").unwrap();

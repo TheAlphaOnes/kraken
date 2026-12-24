@@ -20,7 +20,7 @@ const emit = defineEmits<{ ask: [text: string] }>();
 
 const changes = useChangesStore();
 const publish = usePublishStore();
-const { scope, files, active, chosen, comments, picked, parts } = storeToRefs(changes);
+const { scope, files, active, chosen, comments, picked, pickedPaths, parts } = storeToRefs(changes);
 const { sync } = storeToRefs(useSyncStore());
 /** Nothing to choose: another comparison, or a merge that is only finished as a whole. */
 const isFixed = computed(() => scope.value !== null || Boolean(sync.value?.unfinished));
@@ -31,7 +31,7 @@ const query = shallowRef("");
 /** Those with a conflict first, because nothing goes on without them. */
 const shown = computed(() =>
   (files.value ?? [])
-    .filter(({ path }) => path.toLowerCase().includes(query.value.trim().toLowerCase()))
+    .filter(({ path, from }) => `${from ?? ""}\n${path}`.toLowerCase().includes(query.value.trim().toLowerCase()))
     .sort((a, b) => Number(conflicts.value.has(b.path)) - Number(conflicts.value.has(a.path))),
 );
 const isCommented = (path: string) => comments.value.some((comment) => comment.path === path);
@@ -40,7 +40,10 @@ const discarding = shallowRef<Change | null>(null);
 async function discard() {
   const file = discarding.value;
   discarding.value = null;
-  if (file) await publish.discard([file.path], () => file.kind === "added");
+  if (!file) return;
+  // The new name of a file is a new file for Git.
+  const isNew = (path: string) => path === file.path && (file.kind === "added" || file.from !== undefined);
+  await publish.discard(file.from ? [file.from, file.path] : [file.path], isNew);
 }
 
 function handleKey(event: KeyboardEvent, file: Change) {
@@ -98,7 +101,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
           class="file"
           :class="{ active: file === active, removed: file.kind === 'removed' }"
           :aria-current="file === active ? 'true' : undefined"
-          :title="file.path"
+          :title="file.from ? `${file.from} → ${file.path}` : file.path"
           @click="chosen = file.path"
           @keydown="handleKey($event, file)"
         >
@@ -129,7 +132,14 @@ function handleKey(event: KeyboardEvent, file: Change) {
       </li>
     </ul>
     <p v-else-if="files?.length" class="empty">Nothing matches your search.</p>
-    <CommitBox v-if="!scope" class="bottom" :paths="picked" :parts="parts" :agent="agent" @ask="emit('ask', $event)" />
+    <CommitBox
+      v-if="!scope"
+      class="bottom"
+      :paths="pickedPaths"
+      :parts="parts"
+      :agent="agent"
+      @ask="emit('ask', $event)"
+    />
     <ConfirmDialog
       v-if="discarding"
       title="Discard these changes?"
@@ -139,7 +149,13 @@ function handleKey(event: KeyboardEvent, file: Change) {
       @cancel="discarding = null"
     >
       <strong>{{ baseName(discarding.path) }}</strong>
-      {{ discarding.kind === "added" ? "is new, so it moves to the Trash." : "goes back to the last commit." }}
+      {{
+        discarding.kind === "added"
+          ? "is new, so it moves to the Trash."
+          : discarding.from
+            ? `gets its old name and place back, ${discarding.from}, as in the last commit.`
+            : "goes back to the last commit."
+      }}
     </ConfirmDialog>
   </section>
 </template>

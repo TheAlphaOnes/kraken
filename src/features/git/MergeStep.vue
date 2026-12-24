@@ -44,7 +44,7 @@ async function merge() {
   isMerging.value = true;
   problem.value = "";
   try {
-    await githubOf(folder).merge(pullRequest.number, method.value, pullRequest.commit);
+    await githubOf(folder).merge(pullRequest.number, method.value, pullRequest.commit, pullRequest.isBlocked);
     void github.look();
     emit("merged");
   } catch (reason) {
@@ -69,11 +69,19 @@ async function merge() {
       </label>
     </fieldset>
     <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
-    <p v-else-if="allowed" class="note">You cannot undo it here. The branch stays.</p>
+    <p v-else-if="allowed" class="note">
+      {{
+        pullRequest.isBlocked
+          ? "GitHub merges it as soon as the checks and reviews that it needs are there."
+          : "You cannot undo it here. The branch stays."
+      }}
+    </p>
     <div class="actions">
       <Button @click="emit('back')">Back</Button>
       <Button type="submit" variant="primary" :disabled="isMerging || !allowed?.length">
-        {{ isMerging ? "Merging…" : `Merge into ${pullRequest.base}` }}
+        {{
+          isMerging ? "Merging…" : pullRequest.isBlocked ? "Merge when it is ready" : `Merge into ${pullRequest.base}`
+        }}
       </Button>
     </div>
   </form>

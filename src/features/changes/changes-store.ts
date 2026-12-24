@@ -21,6 +21,8 @@ export const useChangesStore = defineStore("changes", () => {
 
   /** What the files are compared with. Only those since the last commit can be committed. */
   const scope = shallowRef<Scope>(null);
+  /** Lines where only the space changed are not shown as changed. */
+  const ignoresSpace = shallowRef(false);
   /** Null when the project is not in Git. */
   const files = shallowRef<Change[] | null>([]);
   const isReady = shallowRef(false);
@@ -76,6 +78,11 @@ export const useChangesStore = defineStore("changes", () => {
   const leftOut = reactive(new Map<string, Set<string>>());
   const isPicked = (path: string) => !leftOut.get(folder.value ?? "")?.has(path);
   const picked = computed(() => (scope.value ? [] : (files.value ?? []).map(({ path }) => path).filter(isPicked)));
+  /** With the old names, because a commit needs both. */
+  const pickedPaths = computed(() => {
+    const names = new Map(files.value?.map(({ path, from }) => [path, from]));
+    return picked.value.flatMap((path) => [names.get(path) ?? [], path].flat());
+  });
 
   // Of some files only a part is chosen.
   const byPart = reactive(new Map<string, Map<string, Part>>());
@@ -123,7 +130,7 @@ export const useChangesStore = defineStore("changes", () => {
   }
 
   async function followParts(place: string): Promise<void> {
-    for (const path of partsOf(place).keys()) follow(place, path, await gitOf(place).patch(path));
+    for (const path of partsOf(place).keys()) follow(place, path, await gitOf(place).patch({ path }));
   }
 
   /** Without a path, all of them. */
@@ -139,7 +146,6 @@ export const useChangesStore = defineStore("changes", () => {
     } else {
       const isAll = picked.value.length === files.value?.length && parts.value.length === 0;
       byPart.delete(place);
-
       out.clear();
       if (isAll) files.value?.forEach((file) => out.add(file.path));
     }
@@ -166,6 +172,7 @@ export const useChangesStore = defineStore("changes", () => {
 
   return {
     scope,
+    ignoresSpace,
     files,
     isReady,
     error,
@@ -177,6 +184,7 @@ export const useChangesStore = defineStore("changes", () => {
     step,
     isPicked,
     picked,
+    pickedPaths,
     pick,
     parts,
     partOf,

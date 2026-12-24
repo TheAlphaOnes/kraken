@@ -26,7 +26,7 @@ use std::{
 };
 
 use files::{Entry, TextFile, Written};
-use git::{Branch, Change, Commit, Earlier, Head, Scope, Span, Touched};
+use git::{Branch, Change, Commit, Earlier, Head, Look, Scope, Span, Touched};
 use kraken::{Item, KrakenSkill, Shelf};
 pub use program::run as run_program;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -433,9 +433,11 @@ pub async fn git_patch(
     projects: State<'_, Projects>,
     project: String,
     path: String,
+    from: Option<String>,
     scope: Option<Scope>,
+    look: Look,
 ) -> Result<String, String> {
-    with_root(projects, project, move |root| git::patch_in(root, &path, scope.as_ref())).await
+    with_root(projects, project, move |root| git::patch_in(root, &path, from.as_deref(), scope.as_ref(), look)).await
 }
 
 #[tauri::command]

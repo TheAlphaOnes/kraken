@@ -33,7 +33,7 @@ struct Hunk<'a> {
 impl Part {
     /// A patch with these hunks alone. In `reverse`, it is for a file that has all of them.
     pub(super) fn chosen(&self, root: &Path, reverse: bool) -> Result<Vec<u8>, String> {
-        let now = git::patch_bytes(root, &self.path, &git::last_commit(root)?)?;
+        let now = git::patch_bytes(root, &self.path)?;
         if String::from_utf8_lossy(&now) != self.patch {
             return Err(format!("“{}” changed since you chose its parts. Look at it again.", self.path));
         }

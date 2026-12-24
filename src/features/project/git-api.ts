@@ -22,6 +22,8 @@ type ChangeKind = "added" | "changed" | "removed";
 /** A file that is not as in the last commit. */
 export interface Change {
   path: string;
+  /** The name that it had before. */
+  from?: string;
   kind: ChangeKind;
   /** Lines. Null for a file that is large or not text. */
   added: number | null;
@@ -98,6 +100,7 @@ export function gitOf(project: string) {
     /** Opens a branch, or makes it from what is open. */
     switch: (branch: string, isNew: boolean) => invoke<void>("git_switch", { project, branch, isNew }),
     /** Fails when it has commits that no other branch has. */
+    renameBranch: (from: string, to: string) => invoke<void>("git_rename_branch", { project, from, to }),
     deleteBranch: (branch: string) => invoke<void>("git_delete_branch", { project, branch }),
     /** Makes a folder for a chat, on a new branch that begins at `base`. */
     addWorktree: (title: string, base: string) => invoke<Worktree>("git_add_worktree", { project, title, base }),
@@ -118,7 +121,8 @@ export function gitOf(project: string) {
     /** The last ones, the newest first. */
     commits: () => invoke<Commit[]>("git_commits", { project }),
     /** Empty for a file that is large or not text. */
-    patch: (path: string, scope: Scope = null) => invoke<string>("git_patch", { project, path, scope }),
+    patch: ({ path, from }: Pick<Change, "path" | "from">, scope: Scope = null, ignoresSpace = false) =>
+      invoke<string>("git_patch", { project, path, from, scope, look: { ignoresSpace } }),
     /** Remembers every file. Null when the project is not in Git. */
     snapshot: () => invoke<string | null>("git_snapshot", { project }),
     /** The files that changed during the replies, and are not as before them. */
