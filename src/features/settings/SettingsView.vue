@@ -274,16 +274,16 @@ function restart() {
   align-items: center;
   gap: var(--space-2);
   height: var(--control-size);
-  /* Puts the icon, not the hover background, on the line of the settings. */
-  margin-inline: calc(-1 * var(--space-2));
-  padding-inline: var(--space-2);
+  padding-inline: var(--space-3);
   border-radius: var(--radius-medium);
+  /* Always there, so that both of its ends are on the lines of the settings. */
+  background: var(--bg-hover);
   color: var(--text-tertiary);
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.search:is(:hover, :focus-within) {
-  background: var(--bg-hover);
+.search:focus-within {
+  background: var(--bg-selected);
 }
 
 .search-field {
