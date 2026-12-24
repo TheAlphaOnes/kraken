@@ -6,6 +6,7 @@ mod acp;
 pub mod added;
 mod antigravity;
 mod bridge;
+mod child_files;
 mod claude;
 mod codex;
 mod credit;

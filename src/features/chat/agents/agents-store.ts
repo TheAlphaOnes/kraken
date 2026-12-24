@@ -4,6 +4,7 @@ import { useSettingsStore, type ChosenModel } from "../../../lib/settings";
 import { krakenSkills } from "../../project/kraken-api";
 import { useProjectStore } from "../../project/project-store";
 import { BUILT_IN } from ".";
+import { effortLabel } from "./effort";
 import type { Agent, AgentListing, Command, Mode, Model, Offer, Skill } from "./agent";
 import { agentApi, type Account, type AddedAgent, type CustomAgent } from "./api";
 import { localAgent } from "./local-agent";
@@ -19,6 +20,13 @@ export interface Setup {
   model: ChosenModel | null;
   /** The id of a mode. Null is the agent's default. */
   mode: string | null;
+}
+
+/** For a model that is not in the list, such as "claude-haiku-5-5-20260101" or "maker/model". */
+function plainModelName(id: string): string {
+  const name = id.slice(id.lastIndexOf("/") + 1);
+  const [, family, version] = /^claude-([a-z]+)-(\d{1,2}(?:-\d{1,2})?)(?:-\d{8})?$/.exec(name) ?? [];
+  return family ? `${family.charAt(0).toUpperCase()}${family.slice(1)} ${version.replace("-", ".")}` : name;
 }
 
 /** What each agent offers, and the choices that a new chat starts with. */
@@ -187,6 +195,14 @@ export const useAgentsStore = defineStore("agents", () => {
     return listing.models.find(({ id, isDefault }) => (setup.model ? id === setup.model.id : isDefault));
   }
 
+  /** Such as "Haiku 5.5, High", for a subagent. Empty when its agent did not tell. */
+  function setupText(agent: string, model?: string, effort?: string): string {
+    const listing = listings[agent];
+    const listed = listing?.type === "ready" ? listing.models.find(({ id }) => id === model) : undefined;
+    const name = listed?.name ?? (model && plainModelName(model));
+    return [name, effort && effortLabel(effort)].filter(Boolean).join(", ");
+  }
+
   /** The mode that the agent works in. Missing until the modes are listed. */
   function modeFor(setup: Setup): Mode | undefined {
     const listing = listingOf(agentOf(setup));
@@ -299,6 +315,7 @@ export const useAgentsStore = defineStore("agents", () => {
     withEffort,
     withMode,
     modelFor,
+    setupText,
     modeFor,
     isStarred,
     toggleStar,

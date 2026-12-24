@@ -30,6 +30,14 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
     },
+    /// Which model works for a subagent, and how hard it thinks. Sent when it is known, also in parts.
+    SubagentSetup {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
     SubagentEnd { id: String, failed: bool },
     /// What a subagent does: its text, its thinking and its tools.
     SubagentWork { id: String, work: Box<Event> },

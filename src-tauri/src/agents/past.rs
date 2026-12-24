@@ -81,8 +81,10 @@ pub fn newest(mut said: Vec<Said>) -> Vec<Said> {
 }
 
 /// Claude names the folder of a project after its path.
-fn claude_folder(driver: &Driver, root: &Path) -> Result<PathBuf, String> {
-    let name = root.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+pub fn claude_folder(driver: &Driver, root: &Path) -> Result<PathBuf, String> {
+    // Claude takes the place that a link leads to. On Windows this would add a prefix.
+    let place = if cfg!(windows) { root.to_owned() } else { root.canonicalize().unwrap_or_else(|_| root.to_owned()) };
+    let name = place.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
     Ok(home(driver, "CLAUDE_CONFIG_DIR", ".claude")?.join("projects").join(name))
 }
 

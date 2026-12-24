@@ -3,6 +3,7 @@
 
 use super::{
     acp::{self, Acp, Dialect},
+    child_files::ChildFiles,
     credit::Credit,
     driver::Driver,
 };
@@ -22,7 +23,10 @@ pub fn driver() -> Driver {
         install_command: Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
         credit: Credit::Note,
         tool_time: acp::TOOL_TIME,
-        protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(Antigravity))),
+        protocol: |driver, root| {
+            let files = std::env::home_dir().map(|home| ChildFiles::antigravity(&home.join(".gemini")));
+            Box::new(Acp::new(root, &driver.name, Box::new(Antigravity)).with_files(files))
+        },
         listing: acp::listing,
         offer: acp::offer,
         limits: None,

@@ -3,6 +3,8 @@ import { computed, useTemplateRef } from "vue";
 import { ArrowLeft } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
+import { useAgentsStore } from "./agents/agents-store";
+import BrailleLoader from "./BrailleLoader.vue";
 import { toBlocks, type Subagent, type UserMessage } from "./conversation";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
@@ -14,7 +16,8 @@ import WorkBlock from "./WorkBlock.vue";
 const { subagent, chatTitle, provider } = defineProps<{ subagent: Subagent; chatTitle: string; provider: string }>();
 const emit = defineEmits<{ close: [] }>();
 
-const STATUS: Record<Subagent["status"], string> = { running: "Working", done: "Done", failed: "Failed" };
+const agents = useAgentsStore();
+const setup = computed(() => agents.setupText(subagent.provider ?? provider, subagent.model, subagent.effort));
 
 const scroller = useTemplateRef<HTMLElement>("scroller");
 const content = useTemplateRef<HTMLElement>("content");
@@ -40,7 +43,12 @@ const task = computed<UserMessage>(() => ({
       <span class="separator" aria-hidden="true">/</span>
       <AgentLogo :agent="subagent.provider ?? provider" :size="14" />
       <h1 class="title" :title="subagent.task">{{ subagent.task }}</h1>
-      <span class="state" :class="subagent.status">{{ STATUS[subagent.status] }}</span>
+      <span class="facts">
+        <span v-if="setup" class="setup">{{ setup }}</span>
+        <span v-if="isRunning" class="running" role="img" aria-label="Working"><BrailleLoader rhythm="swim" /></span>
+        <span v-else-if="subagent.status === 'failed'" class="failed">Failed</span>
+        <span v-else>Done</span>
+      </span>
     </header>
     <div ref="scroller" class="scroller" @scroll.passive="onScroll">
       <div ref="content" class="messages" role="log" :aria-busy="isRunning">
@@ -82,8 +90,13 @@ const task = computed<UserMessage>(() => ({
   white-space: nowrap;
 }
 
+/* The name of the subagent is what the user looks for, so the chat gets shorter first. */
 .chat {
+  flex: 0 100 auto;
+  min-width: 48px;
+  overflow: hidden;
   color: var(--text-secondary);
+  text-overflow: ellipsis;
 }
 
 .separator {
@@ -91,6 +104,7 @@ const task = computed<UserMessage>(() => ({
 }
 
 .title {
+  min-width: 0;
   margin: 0;
   overflow: hidden;
   font-size: inherit;
@@ -98,16 +112,20 @@ const task = computed<UserMessage>(() => ({
   text-overflow: ellipsis;
 }
 
-.state {
+.facts {
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
   margin-left: auto;
   color: var(--text-tertiary);
 }
 
-.state.running {
-  color: var(--text-running);
+.setup,
+.running {
+  color: var(--text-secondary);
 }
 
-.state.failed {
+.failed {
   color: var(--text-danger);
 }
 

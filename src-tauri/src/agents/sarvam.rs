@@ -2,7 +2,8 @@
 //! <https://www.sarvam.ai/products/coding-agents>
 
 use super::{
-    acp,
+    acp::{self, Acp, Plain},
+    child_files::ChildFiles,
     credit::Credit,
     driver::{Driver, Login},
     history,
@@ -21,7 +22,10 @@ pub fn driver() -> Driver {
         install_command: None,
         credit: Credit::Note,
         tool_time: acp::TOOL_TIME,
-        protocol: acp::protocol,
+        protocol: |driver, root| {
+            let files = history::home(driver, "SARVAM_HOME", ".sarvam").ok().map(|home| ChildFiles::sarvam(&home));
+            Box::new(Acp::new(root, &driver.name, Box::new(Plain)).with_files(files))
+        },
         listing: acp::listing,
         offer: acp::offer,
         limits: None,
