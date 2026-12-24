@@ -4,6 +4,7 @@ import { Text, type ChangeSpec, type EditorState, type StateEffect } from "@code
 import { beforeLeaving } from "../../lib/leaving";
 import { readValue, writeValue } from "../../lib/local-store";
 import { filesOf } from "../project/api";
+import { mediaKind } from "./media-kind";
 import { baseName, parentFolder, useProjectStore } from "../project/project-store";
 
 export interface OpenFile {
@@ -20,6 +21,8 @@ export interface OpenFile {
   /** Cursor, undo history and folds. Made when the file is first shown. */
   state: EditorState | null;
   scroll: StateEffect<unknown> | null;
+  /** Only of a picture, a film or a sound, which have no text. */
+  size?: number;
 }
 
 /** Lines count from 1, columns from 0. */
@@ -46,6 +49,18 @@ const toText = (text: string): Text => Text.of(text.split(/\r\n?|\n/));
 const toString = ({ doc, lineBreak }: OpenFile): string => doc.sliceString(0, doc.length, lineBreak);
 
 async function read(project: string, path: string): Promise<OpenFile> {
+  if (mediaKind(path)) {
+    const { version, size } = await filesOf(project).media(path);
+    const empty = {
+      doc: Text.empty,
+      saved: Text.empty,
+      lineBreak: "\n",
+      issue: null,
+      state: null,
+      scroll: null,
+    } as const;
+    return shallowReactive<OpenFile>({ project, path, version, size, ...empty });
+  }
   const { text, version } = await filesOf(project).read(path);
   const doc = toText(text);
   return shallowReactive<OpenFile>({
@@ -74,9 +89,9 @@ function difference(from: Text, to: Text): ChangeSpec {
 }
 
 function takeFromDisk(file: OpenFile, disk: OpenFile): void {
-  const { doc, version, lineBreak } = disk;
+  const { doc, version, lineBreak, size } = disk;
   if (file.state) file.state = file.state.update({ changes: difference(file.doc, doc) }).state;
-  Object.assign(file, { doc, saved: doc, version, lineBreak, issue: null });
+  Object.assign(file, { doc, saved: doc, version, lineBreak, size, issue: null });
 }
 
 /** The files in the tabs of the editor. */
@@ -140,7 +155,7 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
   function save(path: string, overwrite = false): Promise<void> {
     return attempt(async () => {
       const file = files.get(path);
-      if (!file) return;
+      if (!file || mediaKind(path)) return; // It would be written over with nothing.
       const { doc } = file;
       const expected = overwrite || file.issue === "missing" ? null : file.version;
       const written = await filesOf(file.project).write(path, toString(file), expected);
@@ -221,10 +236,14 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
     for (const file of entries) {
       const path = moved(file.path);
       // A new ending can mean another language, so the state is made again.
+      const isOther = mediaKind(path) !== mediaKind(file.path);
       if (path !== file.path) Object.assign(file, { path, state: null, issue: null });
-      files.set(path, file);
+      if (!isOther) files.set(path, file);
+      // Now text, or no text any more. It is read again.
+      else if (activePath.value === from) void open(path);
     }
     if (activePath.value) activePath.value = moved(activePath.value);
+    if (activePath.value && !files.has(activePath.value)) activePath.value = [...files.keys()][0] ?? null;
     storeSoon();
   }
 

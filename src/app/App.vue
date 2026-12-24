@@ -1,15 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import {
-  defineAsyncComponent,
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  shallowRef,
-  useTemplateRef,
-  watch,
-} from "vue";
+import { defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import ChangedFiles from "../features/changes/ChangedFiles.vue";
 import type { Comment } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
@@ -47,8 +38,6 @@ const DrawingSessions = defineAsyncComponent(() => import("../features/diagrams/
 const TerminalSessions = defineAsyncComponent(() => import("../features/terminal/TerminalSessions.vue"));
 
 const activeView = shallowRef<ViewId>("agent");
-/** The views whose right sidebar carries the faint kraken watermark. */
-const ghost = computed(() => ["agent", "editor", "changes", "graph", "terminal"].includes(activeView.value));
 const chatActions = useChatActions(activeView);
 
 const shell = useTemplateRef("shell");
@@ -129,7 +118,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 
 <template>
   <SplashScreen />
-  <AppShell ref="shell" v-model:active-view="activeView" :ghost="ghost">
+  <AppShell ref="shell" v-model:active-view="activeView" :has-right="!isOwnView(activeView)">
     <template #left-header>
       <span class="brand">KrakenCode</span>
     </template>

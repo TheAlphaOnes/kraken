@@ -4,6 +4,7 @@ mod files;
 pub mod github;
 mod git;
 mod kraken;
+pub mod media;
 mod program;
 pub mod publish;
 pub mod remote;
