@@ -22,6 +22,7 @@ use super::{
     vault,
 };
 use crate::agents::{
+    added::with_home,
     environment, is_own_tool,
     process::{Process, Received},
     protocol::{list, text},
@@ -109,7 +110,7 @@ impl Upstream {
                     .ok_or_else(|| format!("“{program}” is not on this computer, or not in the PATH of your shell."))?;
                 let mut command = Command::new(found);
                 command
-                    .args(args.iter().map(|arg| fill(arg)).collect::<Result<Vec<_>, _>>()?)
+                    .args(args.iter().map(|arg| Ok(with_home(&fill(arg)?))).collect::<Result<Vec<_>, String>>()?)
                     .env_clear()
                     .envs(environment::variables())
                     .envs(filled)
