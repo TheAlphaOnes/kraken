@@ -1,5 +1,5 @@
 import type { JSONContent } from "@tiptap/core";
-import type { Mention } from "../conversation";
+import type { Mention, UserMessage } from "../conversation";
 
 /** The attributes of a chip in the editor. `/` chips are commands. */
 export interface ChipAttributes {
@@ -7,6 +7,30 @@ export interface ChipAttributes {
   label: string;
   kind: Mention["kind"] | "command";
   mentionSuggestionChar: "@" | "/" | "$";
+}
+
+/** Puts the content of a message back in the editor. */
+export function toDocument({ command, content }: Pick<UserMessage, "command" | "content">): JSONContent {
+  const chip = (attrs: ChipAttributes): JSONContent => ({ type: "mention", attrs });
+  const lines: JSONContent[][] = [[]];
+  const add = (node: JSONContent) => lines[lines.length - 1].push(node);
+  if (command) {
+    add(chip({ id: command, label: command, kind: "command", mentionSuggestionChar: "/" }));
+    add({ type: "text", text: " " });
+  }
+  for (const piece of content) {
+    if (typeof piece !== "string") {
+      const { id, label, kind } = piece;
+      const sign = kind === "skill" || kind === "projectSkill" ? "$" : "@";
+      add(chip({ id, label, kind, mentionSuggestionChar: sign }));
+      continue;
+    }
+    piece.split("\n").forEach((text, i) => {
+      if (i > 0) lines.push([]);
+      if (text) add({ type: "text", text });
+    });
+  }
+  return { type: "doc", content: lines.map((line) => ({ type: "paragraph", content: line })) };
 }
 
 /** Turns the editor's document into the content of a message. */

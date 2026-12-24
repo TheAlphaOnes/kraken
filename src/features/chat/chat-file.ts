@@ -15,6 +15,8 @@ export interface ChatHeader {
   setup?: Setup;
   /** Kept out of the list, and its messages are not read until it is opened. */
   archived?: boolean;
+  /** The title of the chat that it was branched from. */
+  branchOf?: string;
   /** So that the list shows them before the messages are read. */
   subagents: Subagent[];
 }
@@ -32,12 +34,12 @@ interface SavedAttachment {
 const LARGEST_FILE = 10 * 1024 * 1024;
 
 export async function writeChat(
-  { title, createdAt, updatedAt, setup, archived }: Omit<ChatHeader, "subagents">,
+  { title, createdAt, updatedAt, setup, archived, branchOf }: Omit<ChatHeader, "subagents">,
   messages: readonly Message[],
 ): Promise<string> {
   // Only what the list shows. The work is in the messages.
   const subagents = chatSubagents(messages).map(({ parts: _, ...subagent }) => subagent);
-  const header = { version: 1, title, createdAt, updatedAt, setup, archived, subagents };
+  const header = { version: 1, title, createdAt, updatedAt, setup, archived, branchOf, subagents };
   const lines = [header, ...(await Promise.all(messages.map(toSaved)))];
   return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
 }
@@ -73,7 +75,9 @@ async function saveAttachment({ id, name, path, file }: Attachment): Promise<Sav
 
 export function readHeader(line: string | null): ChatHeader | null {
   try {
-    const { title, createdAt, updatedAt, setup, archived, subagents } = JSON.parse(line ?? "") as Partial<ChatHeader>;
+    const { title, createdAt, updatedAt, setup, archived, branchOf, subagents } = JSON.parse(
+      line ?? "",
+    ) as Partial<ChatHeader>;
     if (typeof title !== "string" || typeof createdAt !== "number" || typeof updatedAt !== "number") return null;
     return {
       title,
@@ -81,6 +85,7 @@ export function readHeader(line: string | null): ChatHeader | null {
       updatedAt,
       setup: isSetup(setup) ? setup : undefined,
       archived: archived === true,
+      branchOf: typeof branchOf === "string" ? branchOf : undefined,
       subagents: Array.isArray(subagents) ? subagents.filter(isSubagent) : [],
     };
   } catch {

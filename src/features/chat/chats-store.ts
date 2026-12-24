@@ -44,6 +44,8 @@ export interface Chat {
   isSaved: boolean;
   /** Kept out of the list; its messages are not read until it is opened. */
   isArchived: boolean;
+  /** The title of the chat that it was branched from. */
+  branchOf?: string;
   isWorking: boolean;
   /** How full the memory of the agent is. Not saved, because after a restart the agent starts anew. */
   context?: Context;
@@ -224,6 +226,36 @@ export const useChatsStore = defineStore("chats", () => {
     // An empty chat takes the last choices, also one that waited.
     if (unused) unused.setup = agents.newSetup();
     open((unused ?? add(project)).id);
+  }
+
+  /**
+   * Goes on in a new chat, up to and with one message, or with all of them. The
+   * two chats share nothing after that. A message of the user goes back to the
+   * message box, to ask it in another way.
+   */
+  async function branch(id: string, from?: string): Promise<void> {
+    const chat = all.get(id);
+    if (!chat) return;
+    try {
+      await loadMessages(chat);
+      const end = from ? chat.messages.findIndex((message) => message.id === from) + 1 : chat.messages.length;
+      const now = Date.now();
+      const { title, project, setup } = chat;
+      // As the file has them, so that no part belongs to both chats.
+      const header = { title, createdAt: now, updatedAt: now };
+      const messages = readMessages(await writeChat(header, chat.messages.slice(0, end)));
+      const last = messages[messages.length - 1];
+      const asked = from && last?.role === "user" ? last : null;
+      if (asked) messages.pop();
+      // One without messages gets its name from the first one.
+      const known = messages.length > 0 ? { ...header, messages, branchOf: title } : {};
+      const created = add(project, { ...known, setup: { ...setup } });
+      if (asked) drafts.restore(created.id, asked);
+      open(created.id);
+      await save(created.id);
+    } catch (reason) {
+      error.value = `Could not branch “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
+    }
   }
 
   async function rename(id: string, title: string): Promise<void> {
@@ -450,6 +482,7 @@ export const useChatsStore = defineStore("chats", () => {
     load,
     open,
     create,
+    branch,
     rename,
     remove,
     closeAll,

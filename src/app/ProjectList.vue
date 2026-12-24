@@ -4,6 +4,7 @@ import { computed, nextTick, onScopeDispose, shallowReactive, shallowRef, useTem
 import {
   Archive,
   ArchiveBox,
+  Hierarchy,
   ChatPlus,
   ChevronDown,
   ChevronRight,
@@ -39,8 +40,9 @@ const STATUS: Record<Subagent["status"], string> = {
   failed: "Failed",
 };
 
-/** Older sessions are behind a button. */
+/** Older sessions are behind a button, when there are enough of them to need one. */
 const FEW = 8;
+const WORTH_HIDING = 4;
 
 const store = useProjectStore();
 const { projects, openPath, isReady, error } = storeToRefs(store);
@@ -118,7 +120,7 @@ const sessions = computed(() => {
 
 const rows = computed(() => {
   if (sidebar.showArchived) return archivedRows.value;
-  const shown = query.value.trim() || showingAll.value ? sessions.value : sessions.value.slice(0, FEW);
+  const shown = showingAll.value ? sessions.value : sessions.value.slice(0, sessions.value.length - hiddenCount.value);
   return shown.flatMap((chat) => {
     const project = projects.value.find(({ path }) => path === chat.project);
     return project ? [{ chat, project }] : [];
@@ -127,7 +129,8 @@ const rows = computed(() => {
 
 const hiddenCount = computed(() => {
   if (query.value.trim() || showingAll.value) return 0;
-  return Math.max(0, sessions.value.length - FEW);
+  const older = sessions.value.length - FEW;
+  return older >= WORTH_HIDING ? older : 0;
 });
 
 const archivedRows = computed(() =>
@@ -149,6 +152,13 @@ async function openChat({ id, project }: Chat) {
   await store.open(project);
   if (openPath.value !== project) return;
   chats.open(id);
+  emit("chat");
+}
+
+async function branch(chat: Chat) {
+  await store.open(chat.project);
+  if (openPath.value !== chat.project) return;
+  await chats.branch(chat.id);
   emit("chat");
 }
 
@@ -233,8 +243,11 @@ function archiveAction({ id, isArchived }: Chat): MenuItem {
 }
 
 function chatMenu(event: MouseEvent, chat: Chat) {
+  // The reply that is written now would be cut off in the copy.
+  const copies = chat.isWorking ? [] : [{ label: "Branch", icon: Hierarchy, run: () => void branch(chat) }];
   openMenu(event, `Actions for ${chat.title}`, [
     { label: "Rename", icon: Pen, run: () => void startRename(chat) },
+    ...copies,
     archiveAction(chat),
     { label: "Delete", icon: Trash2, isDanger: true, run: () => (removing.value = { type: "chat", chat }) },
   ]);
@@ -339,6 +352,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
                 </span>
               </span>
               <span class="line second">
+                <Hierarchy
+                  v-if="chat.branchOf"
+                  class="branch-mark"
+                  :size="12"
+                  :aria-label="`Branched from ${chat.branchOf}`"
+                />
                 <span
                   class="project-name"
                   :title="`Show only ${project.name}`"
@@ -393,7 +412,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
       </li>
       <li v-if="hiddenCount > 0" class="more-item">
         <button type="button" class="row more" @click="showingAll = true">
-          Show {{ hiddenCount }} older session{{ hiddenCount === 1 ? "" : "s" }}
+          <ChevronDown :size="14" aria-hidden="true" />
+          {{ hiddenCount }} older sessions
         </button>
       </li>
     </ul>
@@ -602,6 +622,11 @@ function rhythmOf({ messages }: Chat): Rhythm {
   font-size: 12px;
 }
 
+.branch-mark {
+  flex: none;
+  margin-right: calc(-1 * var(--space-1));
+}
+
 .project-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -635,8 +660,12 @@ button .project-name:hover {
 }
 
 .more {
-  height: 28px;
-  padding-left: var(--inset);
+  gap: var(--space-2);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--inset);
+  border: 0;
+  background: none;
   color: var(--text-tertiary);
   font-size: var(--text-small);
 }
