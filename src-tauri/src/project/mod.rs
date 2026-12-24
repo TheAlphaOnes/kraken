@@ -1,9 +1,9 @@
 //! The folders the user works in.
 
-mod files;
+pub mod files;
 pub mod github;
 mod git;
-mod kraken;
+pub mod kraken;
 mod program;
 pub mod publish;
 pub mod remote;

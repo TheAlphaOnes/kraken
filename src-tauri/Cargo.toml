@@ -44,6 +44,8 @@ trash = "5"
 memchr = "2"
 # Text search in the files of a project. The crate `ignore` has it already.
 regex = "1"
+# The hashes in skills-lock.json, which the `skills` program writes too. Tauri builds with it already.
+sha2 = "0.11"
 
 # Hides the window buttons with the left sidebar. Tauri has no API for it.
 [target.'cfg(target_os = "macos")'.dependencies]

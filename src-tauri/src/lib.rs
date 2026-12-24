@@ -5,8 +5,10 @@ mod key_repeat;
 mod leaving;
 mod notify;
 mod project;
+mod skills;
 mod terminal;
 mod themes;
+mod web;
 mod window_controls;
 
 use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
@@ -96,6 +98,16 @@ pub fn run() {
             project::kraken_rename,
             project::kraken_trash,
             project::kraken_skills,
+            skills::skills_popular,
+            skills::skills_search,
+            skills::skills_audits,
+            skills::skills_in_project,
+            skills::skills_with_update,
+            skills::skill_look,
+            skills::skill_open,
+            skills::skill_add,
+            skills::skill_remove,
+            skills::skill_make,
             themes::themes_read,
             themes::themes_write,
             themes::themes_load,
