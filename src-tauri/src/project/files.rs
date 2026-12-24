@@ -194,7 +194,7 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
 }
 
 /// A path that is there and, after links are followed, inside the project.
-fn existing(root: &Path, path: &str) -> Result<PathBuf, String> {
+pub(super) fn existing(root: &Path, path: &str) -> Result<PathBuf, String> {
     let joined = join(root, path)?;
     let real = joined.canonicalize().map_err(|error| describe("open", path, &error))?;
     inside(root, path, &real)?;

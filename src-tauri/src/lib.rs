@@ -37,6 +37,10 @@ pub fn run() {
                 webview.state::<agents::Agents>().close_all();
             }
         })
+        .register_asynchronous_uri_scheme_protocol(project::media::SCHEME, |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(project::media::respond(&app, &request)));
+        })
         .invoke_handler(tauri::generate_handler![
             leaving::restart_app,
             leaving::leave_now,
@@ -52,6 +56,7 @@ pub fn run() {
             project::project_files,
             project::project_read,
             project::project_picture,
+            project::media::project_media,
             project::project_search,
             project::project_write,
             project::project_create,
