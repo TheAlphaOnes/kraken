@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useTemplateRef } from "vue";
+import { Hierarchy, Reply } from "reicon-vue";
 import Button from "../../ui/Button.vue";
+import IconButton from "../../ui/IconButton.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import ApprovalCard from "./ApprovalCard.vue";
 import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
@@ -19,6 +21,9 @@ const emit = defineEmits<{
   stop: [];
   answer: [approval: Approval, choice: Choice];
   openSubagent: [id: string];
+  /** The words to answer. */
+  reply: [text: string];
+  branch: [];
 }>();
 
 const agents = useAgentsStore();
@@ -28,10 +33,19 @@ const provider = computed(() => agents.all.find(({ name }) => name === message.a
 const blocks = computed(() => toBlocks(message.parts));
 
 const text = computed(() => (isWorking.value ? "" : replyText(message)));
+
+const root = useTemplateRef<HTMLElement>("root");
+
+/** Answers the words that are selected in this reply, or all of it. */
+function reply() {
+  const selection = window.getSelection();
+  const isInside = [selection?.anchorNode, selection?.focusNode].every((node) => node && root.value?.contains(node));
+  emit("reply", (isInside && selection?.toString().trim()) || text.value);
+}
 </script>
 
 <template>
-  <article class="agent" :aria-label="message.agent" :aria-busy="isWorking">
+  <article ref="root" class="agent" :aria-label="message.agent" :aria-busy="isWorking">
     <template v-for="(block, i) in blocks" :key="i">
       <MarkdownText v-if="block.type === 'text'" :source="block.text" />
       <SubagentsBlock
@@ -59,6 +73,9 @@ const text = computed(() => (isWorking.value ? "" : replyText(message)));
 
     <div v-if="text" class="actions" :class="{ last: isLast }">
       <CopyButton :text="text" label="Copy reply" />
+      <!-- A press would clear the selection. -->
+      <IconButton small :icon="Reply" label="Reply" @mousedown.prevent @click="reply" />
+      <IconButton small :icon="Hierarchy" label="Branch from here" @click="emit('branch')" />
     </div>
   </article>
 </template>

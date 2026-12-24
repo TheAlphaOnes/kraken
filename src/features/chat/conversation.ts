@@ -20,6 +20,12 @@ export interface Attachment {
   previewUrl?: string;
 }
 
+/** Words of an agent, copied so that they stay when the reply is gone. */
+export interface Reply {
+  agent: string;
+  text: string;
+}
+
 export interface UserMessage {
   id: string;
   role: "user";
@@ -27,6 +33,8 @@ export interface UserMessage {
   content: (string | Mention)[];
   /** The instruction chosen with a slash, such as "review". */
   command?: string;
+  /** What it answers, when the user chose a reply of the agent. */
+  replyTo?: Reply;
   attachments: Attachment[];
 }
 

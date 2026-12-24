@@ -26,11 +26,20 @@ export async function toPrompt(
   // A command such as `/compact` would take the earlier messages as its words.
   const history = withHistory && !last.command ? historyText(messages.slice(0, -1)) : "";
   return {
-    text: [history, askedText(last), ...projectSkills, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
+    text: [history, wordsOf(last), ...projectSkills, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
     command: last.command ?? null,
     skills: mentions.flatMap(({ kind, id }) => (kind === "skill" ? [id] : [])),
     images: images.map(({ mediaType, data }) => ({ mediaType, data })),
   };
+}
+
+/** What the user wrote, with the words that it answers. */
+function wordsOf(message: UserMessage): string {
+  const { replyTo, command } = message;
+  if (!replyTo) return askedText(message);
+  const quote = `This answers these words of ${replyTo.agent}:\n${replyTo.text.replace(/^/gm, "> ")}`;
+  // What follows a command are its words, so they stay first.
+  return (command ? [askedText(message), quote] : [quote, askedText(message)]).join("\n\n");
 }
 
 function askedText({ content }: UserMessage): string {
@@ -47,7 +56,7 @@ function historyText(messages: readonly Message[]): string {
   const turns = messages
     .map((message) =>
       message.role === "user"
-        ? `User: ${message.command ? `/${message.command} ` : ""}${askedText(message)}`
+        ? `User: ${message.command ? `/${message.command} ` : ""}${wordsOf(message)}`
         : `Assistant: ${replyText(message)}`,
     )
     .join("\n\n");
