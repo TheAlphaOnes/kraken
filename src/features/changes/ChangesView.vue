@@ -5,6 +5,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplate
 import { MessagePlus } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import { publishOf } from "../git/publish-api";
+import { usePublishStore } from "../git/publish-store";
+import PullRequestPage from "../git/PullRequestPage.vue";
 import { gitOf } from "../project/git-api";
 import { baseName, parentFolder, useProjectStore } from "../project/project-store";
 import { useChangesStore, type Comment } from "./changes-store";
@@ -15,10 +17,12 @@ import LineCount from "./LineCount.vue";
 import { readPatch, type Line } from "./patch";
 
 /** What changed since the last commit, one file at a time. */
+const { agent } = defineProps<{ agent?: string }>();
 const emit = defineEmits<{ open: [path: string]; send: [comments: Comment[]] }>();
 
 const { folder } = storeToRefs(useProjectStore());
 const changes = useChangesStore();
+const { isProposing } = storeToRefs(usePublishStore());
 const { scope, files, isReady, error, active, looks, comments } = storeToRefs(changes);
 
 /** More lines than this are drawn only when the user asks. */
@@ -180,100 +184,113 @@ const SIGNS = { same: "", added: "+", removed: "−" };
 </script>
 
 <template>
-  <section class="changes" aria-label="Changes">
-    <header class="header" data-tauri-drag-region>
-      <template v-if="active">
-        <span v-if="parentFolder(active.path)" class="folder">{{ parentFolder(active.path) }}/</span>
-        <h1 class="name" :title="active.path">{{ baseName(active.path) }}</h1>
-        <LineCount :change="active" />
-        <button v-if="active.kind !== 'removed'" type="button" class="link" @click="emit('open', active.path)">
-          Open in the editor
-        </button>
-      </template>
-    </header>
-
-    <div ref="scroller" class="scroller" tabindex="-1" @keydown="handleKey">
-      <p v-if="error || problem" class="note problem" role="alert">{{ error || problem }}</p>
-
-      <div v-if="outdated.length > 0" class="outdated">
-        <template v-for="comment in outdated" :key="comment.id">
-          <CommentBox v-if="editing?.id === comment.id" :text="comment.text" @save="saveComment" @cancel="closeBox" />
-          <CommentNote
-            v-else
-            :comment="comment"
-            :label="nameOf(comment)"
-            @edit="edit(comment)"
-            @remove="remove(comment)"
-          />
-        </template>
-      </div>
-
-      <template v-for="(line, i) in shown" :key="i">
-        <div v-if="line.isAfterGap" class="gap" aria-hidden="true">⋯</div>
-        <div
-          class="line"
-          :class="[line.kind, { current: i === current }]"
-          data-line
-          :tabindex="i === current ? 0 : -1"
-          @click="current = i"
-          @dblclick="write(i)"
-        >
-          <span class="number">{{ line.number }}</span>
-          <span class="sign" :aria-label="line.kind === 'same' ? undefined : line.kind">{{ SIGNS[line.kind] }}</span>
-          <code class="code"
-            ><template v-if="colors?.get(line)"
-              ><span v-for="(token, t) in colors.get(line)" :key="t" :style="{ color: token.color }">{{
-                token.content
-              }}</span></template
-            ><template v-else>{{ line.text }}</template></code
-          >
-          <button type="button" class="add" tabindex="-1" aria-label="Comment on this line" @click.stop="write(i)">
-            <MessagePlus :size="14" aria-hidden="true" />
+  <div class="view">
+    <PullRequestPage
+      v-if="isProposing && folder"
+      :key="folder"
+      :folder="folder"
+      :agent="agent"
+      @close="isProposing = false"
+    />
+    <section v-show="!isProposing" class="changes" aria-label="Changes">
+      <header class="header" data-tauri-drag-region>
+        <template v-if="active">
+          <span v-if="parentFolder(active.path)" class="folder">{{ parentFolder(active.path) }}/</span>
+          <h1 class="name" :title="active.path">{{ baseName(active.path) }}</h1>
+          <LineCount :change="active" />
+          <button v-if="active.kind !== 'removed'" type="button" class="link" @click="emit('open', active.path)">
+            Open in the editor
           </button>
-        </div>
-        <template v-for="comment in byLine.get(keyOf(line))" :key="comment.id">
-          <CommentBox
-            v-if="editing?.id === comment.id"
-            class="comment"
-            :text="editedText"
-            @save="saveComment"
-            @cancel="closeBox"
-          />
-          <CommentNote v-else class="comment" :comment="comment" @edit="edit(comment)" @remove="remove(comment)" />
         </template>
-        <CommentBox v-if="isEditing(line) && !editing?.id" class="comment" @save="saveComment" @cancel="closeBox" />
-      </template>
+      </header>
 
-      <div v-if="lines.length > shown.length" class="more">
-        <Button @click="showsAll = true">Show all {{ lines.length }} lines</Button>
+      <div ref="scroller" class="scroller" tabindex="-1" @keydown="handleKey">
+        <p v-if="error || problem" class="note problem" role="alert">{{ error || problem }}</p>
+
+        <div v-if="outdated.length > 0" class="outdated">
+          <template v-for="comment in outdated" :key="comment.id">
+            <CommentBox v-if="editing?.id === comment.id" :text="comment.text" @save="saveComment" @cancel="closeBox" />
+            <CommentNote
+              v-else
+              :comment="comment"
+              :label="nameOf(comment)"
+              @edit="edit(comment)"
+              @remove="remove(comment)"
+            />
+          </template>
+        </div>
+
+        <template v-for="(line, i) in shown" :key="i">
+          <div v-if="line.isAfterGap" class="gap" aria-hidden="true">⋯</div>
+          <div
+            class="line"
+            :class="[line.kind, { current: i === current }]"
+            data-line
+            :tabindex="i === current ? 0 : -1"
+            @click="current = i"
+            @dblclick="write(i)"
+          >
+            <span class="number">{{ line.number }}</span>
+            <span class="sign" :aria-label="line.kind === 'same' ? undefined : line.kind">{{ SIGNS[line.kind] }}</span>
+            <code class="code"
+              ><template v-if="colors?.get(line)"
+                ><span v-for="(token, t) in colors.get(line)" :key="t" :style="{ color: token.color }">{{
+                  token.content
+                }}</span></template
+              ><template v-else>{{ line.text }}</template></code
+            >
+            <button type="button" class="add" tabindex="-1" aria-label="Comment on this line" @click.stop="write(i)">
+              <MessagePlus :size="14" aria-hidden="true" />
+            </button>
+          </div>
+          <template v-for="comment in byLine.get(keyOf(line))" :key="comment.id">
+            <CommentBox
+              v-if="editing?.id === comment.id"
+              class="comment"
+              :text="editedText"
+              @save="saveComment"
+              @cancel="closeBox"
+            />
+            <CommentNote v-else class="comment" :comment="comment" @edit="edit(comment)" @remove="remove(comment)" />
+          </template>
+          <CommentBox v-if="isEditing(line) && !editing?.id" class="comment" @save="saveComment" @cancel="closeBox" />
+        </template>
+
+        <div v-if="lines.length > shown.length" class="more">
+          <Button @click="showsAll = true">Show all {{ lines.length }} lines</Button>
+        </div>
+
+        <template v-if="isReady && !error">
+          <p v-if="files === null" class="note">
+            This project is not in Git, so there is nothing to compare it with.
+            <button type="button" class="link start" @click="startGit">Start with Git</button>
+          </p>
+          <p v-else-if="files.length === 0" class="note">{{ EMPTY[scope?.type ?? "last"] }}</p>
+          <p v-else-if="shownPath && lines.length === 0 && !problem" class="note">
+            This file has no lines to show. It is empty, very large or not text.
+          </p>
+        </template>
       </div>
 
-      <template v-if="isReady && !error">
-        <p v-if="files === null" class="note">
-          This project is not in Git, so there is nothing to compare it with.
-          <button type="button" class="link start" @click="startGit">Start with Git</button>
-        </p>
-        <p v-else-if="files.length === 0" class="note">{{ EMPTY[scope?.type ?? "last"] }}</p>
-        <p v-else-if="shownPath && lines.length === 0 && !problem" class="note">
-          This file has no lines to show. It is empty, very large or not text.
-        </p>
-      </template>
-    </div>
-
-    <footer v-if="files?.length || comments.length > 0" class="footer">
-      <span class="keys" aria-hidden="true">
-        <span v-if="files && files.length > 1"><kbd>←</kbd><kbd>→</kbd> File</span>
-        <span><kbd>↑</kbd><kbd>↓</kbd> Line</span>
-        <span><kbd>↵</kbd> Comment</span>
-      </span>
-      <Button v-if="comments.length > 0" variant="primary" @click="emit('send', changes.takeComments())">
-        Add {{ comments.length === 1 ? "1 comment" : `${comments.length} comments` }} to the message
-      </Button>
-    </footer>
-  </section>
+      <footer v-if="files?.length || comments.length > 0" class="footer">
+        <span class="keys" aria-hidden="true">
+          <span v-if="files && files.length > 1"><kbd>←</kbd><kbd>→</kbd> File</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> Line</span>
+          <span><kbd>↵</kbd> Comment</span>
+        </span>
+        <Button v-if="comments.length > 0" variant="primary" @click="emit('send', changes.takeComments())">
+          Add {{ comments.length === 1 ? "1 comment" : `${comments.length} comments` }} to the message
+        </Button>
+      </footer>
+    </section>
+  </div>
 </template>
 
 <style scoped>
+.view {
+  height: 100%;
+}
+
 .changes {
   display: flex;
   flex-direction: column;

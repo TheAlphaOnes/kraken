@@ -74,6 +74,7 @@ pub fn run() {
             project::remote::git_fetch,
             project::remote::git_push,
             project::remote::git_pull,
+            project::github::github_repositories,
             project::github::github_look,
             project::github::github_draft,
             project::github::github_create,

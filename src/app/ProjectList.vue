@@ -26,7 +26,6 @@ import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useSidebarStore } from "./sidebar-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
 import { projectApi, type ProjectInfo } from "../features/project/api";
-import CloneDialog from "../features/project/CloneDialog.vue";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
 import Button from "../ui/Button.vue";
@@ -228,12 +227,15 @@ function openMenu(event: MouseEvent, label: string, items: MenuItem[]) {
   menu.value = { x: event.clientX, y: event.clientY, label, items };
 }
 
-const isCloning = shallowRef(false);
+function showClone() {
+  emit("chat");
+  store.isCloning = true;
+}
 
 function addMenu(event: MouseEvent) {
   openMenu(event, "Add a project", [
     { label: "Open a folder", icon: FolderAdd, run: () => void chooseProject() },
-    { label: "Clone a repository", icon: Github, run: () => (isCloning.value = true) },
+    { label: "Clone a repository", icon: Github, run: showClone },
   ]);
 }
 
@@ -441,7 +443,6 @@ function rhythmOf({ messages }: Chat): Rhythm {
     </ul>
 
     <ContextMenu v-if="menu" v-bind="menu" @close="menu = null" />
-    <CloneDialog v-if="isCloning" @close="isCloning = false" />
     <ConfirmDialog
       v-if="removing"
       :title="

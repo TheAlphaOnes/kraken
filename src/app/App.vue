@@ -16,6 +16,7 @@ import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore } from "../features/chat/chats-store";
 import { useDraftStore } from "../features/chat/composer/draft-store";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
+import CloneRepository from "../features/project/CloneRepository.vue";
 import FileTree from "../features/project/FileTree.vue";
 import OpenProject from "../features/project/OpenProject.vue";
 import { useProjectStore } from "../features/project/project-store";
@@ -49,7 +50,7 @@ const chatActions = useChatActions(activeView);
 
 const shell = useTemplateRef("shell");
 const tree = useTemplateRef("tree");
-const { openPath, folder } = storeToRefs(useProjectStore());
+const { openPath, folder, isCloning } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();
@@ -68,6 +69,11 @@ function addToMessage(comments: Comment[]) {
   drafts.append(chat.value.id, commentsAsContent(comments));
   chats.open(chat.value.id);
   activeView.value = "agent";
+}
+
+function showChat() {
+  activeView.value = "agent";
+  isCloning.value = false;
 }
 
 /** The settings and the usage belong to no project. The other views show the one that is open. */
@@ -107,13 +113,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
     </template>
 
     <template #left>
-      <ProjectList @chat="activeView = 'agent'" @project="showProject" />
+      <ProjectList @chat="showChat" @project="showProject" />
     </template>
 
     <ViewStage :view="activeView">
       <template v-if="activeView === 'agent'">
+        <CloneRepository v-if="isCloning" @close="isCloning = false" />
         <ChatView
-          v-if="chat"
+          v-else-if="chat"
           :key="chat.id"
           :chat="chat"
           :actions="chatActions"
@@ -129,7 +136,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         <OpenProject v-else text="An agent works in a folder of yours." />
       </template>
       <EditorView v-else-if="activeView === 'editor'" />
-      <ChangesView v-else-if="activeView === 'changes'" @open="openFile" @send="addToMessage" />
+      <ChangesView
+        v-else-if="activeView === 'changes'"
+        :agent="chat?.setup.agent"
+        @open="openFile"
+        @send="addToMessage"
+      />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
       <UsageView v-else-if="activeView === 'usage'" />

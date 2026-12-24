@@ -5,7 +5,7 @@ import { usePopup } from "../../ui/use-popup";
 import { useProjectStore } from "../project/project-store";
 import { githubOf, type Check as PullRequestCheck, type PullRequest } from "./github-api";
 import { useGithubStore } from "./github-store";
-import MergeDialog from "./MergeDialog.vue";
+import MergeStep from "./MergeStep.vue";
 import { usePublishStore } from "./publish-store";
 
 /** The pull request of the branch, with its checks and what to do about them. */
@@ -73,6 +73,7 @@ async function bring(what: "failures" | "comments") {
 
 function show() {
   problem.value = "";
+  isMerging.value = false;
   open();
   void github.look();
 }
@@ -94,7 +95,8 @@ function show() {
       <section v-if="isOpen" class="card" :aria-label="`Pull request ${pullRequest.number}`">
         <h2 class="title">{{ pullRequest.title }}</h2>
         <p class="facts">{{ facts.join(" · ") }}</p>
-        <ul v-if="checks.length > 0" class="checks">
+        <MergeStep v-if="isMerging" :pull-request="pullRequest" @merged="isMerging = false" @back="isMerging = false" />
+        <ul v-if="!isMerging && checks.length > 0" class="checks">
           <li v-for="(check, i) in checks" :key="i">
             <button type="button" class="line" :disabled="!check.url" @click="github.openPage(check.url)">
               <component :is="MARKS[check.state]" v-if="MARKS[check.state]" :class="check.state" :size="14" />
@@ -104,7 +106,7 @@ function show() {
             </button>
           </li>
         </ul>
-        <div class="actions">
+        <div v-if="!isMerging" class="actions">
           <button v-if="count('failed') > 0" type="button" class="line" @click="bring('failures')">
             <TriangleWarning :size="14" aria-hidden="true" />
             {{ busy === "failures" ? "Reading the logs…" : "Add the failed checks to the message" }}
@@ -115,7 +117,7 @@ function show() {
           </button>
           <button v-if="canMerge" type="button" class="line" @click="isMerging = true">
             <CheckCircle :size="14" aria-hidden="true" />
-            Merge…
+            Merge
           </button>
           <button type="button" class="line" @click="github.openPage(pullRequest.url)">
             <Github :size="14" aria-hidden="true" />
@@ -125,7 +127,6 @@ function show() {
         <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
       </section>
     </Transition>
-    <MergeDialog v-if="isMerging" :pull-request="pullRequest" @close="isMerging = false" />
   </div>
 </template>
 

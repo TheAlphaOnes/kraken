@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, shallowRef, useTemplateRef } from "vue";
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
 import { ArrowDown, ArrowUp, Check, ChevronDown, CircleArrowUp, Github, PenSparkle } from "reicon-vue";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ContextMenu from "../../ui/ContextMenu.vue";
 import { useGitStore } from "../project/git-store";
-import CreatePullRequest from "./CreatePullRequest.vue";
+import { useProjectStore } from "../project/project-store";
 import { useGithubStore } from "./github-store";
 import { actionsFor, nextAction, openPullRequest, type ActionId, type State } from "./next-step";
 import { usePublishStore } from "./publish-store";
-import PublishRepository from "./PublishRepository.vue";
-import PushDialog from "./PushDialog.vue";
+import PublishStep from "./PublishStep.vue";
+import PushStep from "./PushStep.vue";
 import { useSyncStore } from "./sync-store";
 
 /** The message for the chosen files, and the one button that does what comes next. */
@@ -33,8 +33,9 @@ const ICONS = {
 };
 
 const publish = usePublishStore();
-const { work } = storeToRefs(publish);
+const { work, isProposing } = storeToRefs(publish);
 const { head } = storeToRefs(useGitStore());
+const { folder } = storeToRefs(useProjectStore());
 const { sync } = storeToRefs(useSyncStore());
 const github = useGithubStore();
 const { hub } = storeToRefs(github);
@@ -52,7 +53,7 @@ const next = computed(() => nextAction(state.value, settings.pushesCommits));
 
 /** Waits for a yes, because it goes to the main branch. */
 const asked = shallowRef<ActionId | null>(null);
-const dialog = shallowRef<"pullRequest" | "publishRepository" | null>(null);
+const isPublishing = shallowRef(false);
 
 function start(id: ActionId) {
   const branch = head.value?.branch;
@@ -60,7 +61,8 @@ function start(id: ActionId) {
   // The first branch of an empty server is nobody else's.
   const open = openPullRequest(hub.value);
   if (id === "pullRequest" && open) void github.openPage(open.url);
-  else if (id === "pullRequest" || id === "publishRepository") dialog.value = id;
+  else if (id === "pullRequest") isProposing.value = true;
+  else if (id === "publishRepository") isPublishing.value = true;
   else if (id === "setUpGithub") void github.setUp();
   else if (sends && branch && branch === sync.value?.defaultBranch) asked.value = id;
   else void run(id);
@@ -73,6 +75,24 @@ async function run(id: ActionId, newBranch?: string) {
   else if (id === "push") await publish.push(newBranch);
   else await publish.pull();
 }
+
+function publishRepository(name: string, isPrivate: boolean) {
+  isPublishing.value = false;
+  void publish.publishRepository(name, isPrivate);
+}
+
+const main = useTemplateRef<InstanceType<typeof Button>>("main");
+/** The focus goes to where the question came from. */
+async function back() {
+  asked.value = null;
+  isPublishing.value = false;
+  await nextTick();
+  (main.value?.$el as HTMLElement | undefined)?.focus();
+}
+watch(folder, () => {
+  asked.value = null;
+  isPublishing.value = false;
+});
 
 function go() {
   if (!next.value || work.value.doing) return;
@@ -131,8 +151,16 @@ function handleKey(event: KeyboardEvent) {
         Open on GitHub
       </button>
     </p>
+    <PushStep
+      v-if="asked"
+      :branch="head?.branch ?? ''"
+      :message="asked === 'commitAndPush' ? work.message : ''"
+      @push="(newBranch) => asked && run(asked, newBranch)"
+      @back="back"
+    />
+    <PublishStep v-else-if="isPublishing" @publish="publishRepository" @back="back" />
     <textarea
-      v-if="paths.length > 0 || work.message"
+      v-else-if="paths.length > 0 || work.message"
       ref="field"
       v-model="work.message"
       class="message"
@@ -142,7 +170,7 @@ function handleKey(event: KeyboardEvent) {
       :title="`${shortcutLabel('↵')} commits`"
       @keydown="handleKey"
     />
-    <div v-if="next || work.doing" class="row">
+    <div v-if="!asked && !isPublishing && (next || work.doing)" class="row">
       <button
         v-if="agent && paths.length > 0"
         type="button"
@@ -156,7 +184,14 @@ function handleKey(event: KeyboardEvent) {
         }}</span>
       </button>
       <span class="split">
-        <Button variant="primary" class="main" :disabled="work.doing !== null" :title="next?.reason" @click="go">
+        <Button
+          ref="main"
+          variant="primary"
+          class="main"
+          :disabled="work.doing !== null"
+          :title="next?.reason"
+          @click="go"
+        >
           {{ work.doing ?? next?.label }}
         </Button>
         <button
@@ -174,14 +209,6 @@ function handleKey(event: KeyboardEvent) {
       </span>
     </div>
     <ContextMenu v-if="menu" v-bind="menu" label="Changes" :items="items" @close="closeMenu" />
-    <PushDialog
-      v-if="asked"
-      :branch="head?.branch ?? ''"
-      @push="(newBranch) => asked && run(asked, newBranch)"
-      @cancel="asked = null"
-    />
-    <CreatePullRequest v-if="dialog === 'pullRequest'" :agent="agent" @close="dialog = null" />
-    <PublishRepository v-if="dialog === 'publishRepository'" @close="dialog = null" />
   </section>
 </template>
 

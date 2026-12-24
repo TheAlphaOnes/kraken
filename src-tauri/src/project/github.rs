@@ -550,6 +550,45 @@ fn full_address(address: &str) -> Result<String, String> {
     }
 }
 
+/// One of the user, to clone it.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Repository {
+    name: String,
+    description: String,
+    is_private: bool,
+    pushed_at: String,
+}
+
+/// Also those of their organizations.
+fn repositories(gh: &Gh) -> Result<Option<Vec<Repository>>, String> {
+    match gh.json(&["api", "user/repos?sort=pushed&per_page=100"]) {
+        Ok(found) => Ok(Some(found.as_array().into_iter().flatten().map(read_repository).collect())),
+        Err(error) if error.contains("gh auth login") || error.contains("authentication token") => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_repository(found: &Value) -> Repository {
+    Repository {
+        name: words_of(found, "full_name").to_owned(),
+        description: words_of(found, "description").to_owned(),
+        is_private: found["private"] == true,
+        pushed_at: words_of(found, "pushed_at").to_owned(),
+    }
+}
+
+/// None without the program or a login.
+#[tauri::command]
+pub async fn github_repositories() -> Result<Option<Vec<Repository>>, String> {
+    tauri::async_runtime::spawn_blocking(|| match Gh::find(&std::env::temp_dir()) {
+        Ok(gh) => repositories(&gh),
+        Err(_) => Ok(None),
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn github_look(projects: State<'_, Projects>, project: String) -> Result<Hub, String> {
     with_root(projects, project, look).await
@@ -722,6 +761,16 @@ mod tests {
         let gh = fake(&pair, "echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4");
         assert_eq!(gh.look("github.com").unwrap(), Hub::SignedOut { command: "gh auth login --hostname github.com".into() });
         assert_eq!(look(&pair.repo.root()).unwrap(), Hub::Elsewhere, "the server is a folder");
+    }
+
+    #[test]
+    fn lists_the_repositories_of_the_user() {
+        let pair = Pair::new("gh-repositories");
+        let gh = fake(&pair, r#"echo '[{"full_name":"o/r","description":null,"private":true,"pushed_at":"2026-01-31T12:00:00Z"}]'"#);
+        let one = Repository { name: "o/r".into(), description: String::new(), is_private: true, pushed_at: "2026-01-31T12:00:00Z".into() };
+        assert_eq!(repositories(&gh).unwrap(), Some(vec![one]));
+        let signed_out = fake(&pair, "echo 'please run:  gh auth login' >&2; exit 4");
+        assert_eq!(repositories(&signed_out).unwrap(), None);
     }
 
     #[test]
