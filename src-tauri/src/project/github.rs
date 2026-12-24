@@ -56,6 +56,8 @@ pub struct PullRequest {
     has_conflicts: bool,
     /// The rules of the repository do not allow a merge yet.
     is_blocked: bool,
+    /// GitHub merges it when its rules allow that.
+    merges_itself: bool,
     /// The last commit that is in it.
     commit: String,
     checks: Vec<Check>,
@@ -135,7 +137,7 @@ impl Gh {
     }
 
     fn pull_request(&self) -> Result<Option<PullRequest>, String> {
-        const FIELDS: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,statusCheckRollup";
+        const FIELDS: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,autoMergeRequest,statusCheckRollup";
         match self.json(&["pr", "view", "--json", FIELDS]) {
             Ok(found) => Ok(Some(read_pull_request(&found))),
             Err(error) if error.contains("no pull requests found") => Ok(None),
@@ -166,7 +168,20 @@ impl Gh {
         self.pull_request()?.ok_or_else(|| "The pull request is made, but GitHub does not show it yet.".to_owned())
     }
 
-    fn merge(&self, number: u64, method: Method, commit: &str) -> Result<(), String> {
+    fn change(&self, number: u64, step: Step) -> Result<(), String> {
+        let number = &number.to_string();
+        let args: &[&str] = match step {
+            Step::Ready => &["pr", "ready", number],
+            Step::Draft => &["pr", "ready", number, "--undo"],
+            Step::Close => &["pr", "close", number],
+            Step::Reopen => &["pr", "reopen", number],
+            Step::Wait => &["pr", "merge", number, "--disable-auto"],
+        };
+        self.run(args, b"").map(drop)
+    }
+
+    /// `later` leaves it to GitHub, as soon as the rules of the repository allow it.
+    fn merge(&self, number: u64, method: Method, commit: &str, later: bool) -> Result<(), String> {
         git::check_tree(commit)?;
         let method = match method {
             Method::Squash => "--squash",
@@ -174,7 +189,12 @@ impl Gh {
             Method::Rebase => "--rebase",
         };
         // Only what the user saw. Somebody can have pushed since.
-        self.run(&["pr", "merge", &number.to_string(), method, "--match-head-commit", commit], b"").map(drop)
+        let number = number.to_string();
+        let mut args = vec!["pr", "merge", &number, method, "--match-head-commit", commit];
+        if later {
+            args.push("--auto");
+        }
+        self.run(&args, b"").map(drop)
     }
 
     /// The first one is what the user or the repository prefers.
@@ -292,6 +312,7 @@ fn read_pull_request(found: &Value) -> PullRequest {
         },
         has_conflicts: found["mergeable"] == "CONFLICTING",
         is_blocked: found["mergeStateStatus"] == "BLOCKED",
+        merges_itself: found["autoMergeRequest"].is_object(),
         commit: words_of(found, "headRefOid").to_owned(),
         checks: found["statusCheckRollup"].as_array().into_iter().flatten().map(read_check).collect(),
     }
@@ -623,8 +644,26 @@ pub async fn github_merge(
     number: u64,
     method: Method,
     commit: String,
+    later: bool,
 ) -> Result<(), String> {
-    with_root(projects, project, move |root| Gh::find(root)?.merge(number, method, &commit)).await
+    with_root(projects, project, move |root| Gh::find(root)?.merge(number, method, &commit, later)).await
+}
+
+/// What can be done with a pull request, apart from a merge.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    Ready,
+    Draft,
+    Close,
+    Reopen,
+    /// GitHub does not merge it by itself any more.
+    Wait,
+}
+
+#[tauri::command]
+pub async fn github_change(projects: State<'_, Projects>, project: String, number: u64, step: Step) -> Result<(), String> {
+    with_root(projects, project, move |root| Gh::find(root)?.change(number, step)).await
 }
 
 #[tauri::command]
@@ -761,7 +800,19 @@ mod tests {
         gh.create("x", &new()).unwrap();
         assert_eq!(asked(&pair).matches("pr create").count(), 1);
 
-        gh.merge(12, Method::Squash, &"a".repeat(40)).unwrap();
+        gh.merge(12, Method::Squash, &"a".repeat(40), false).unwrap();
+        gh.merge(12, Method::Rebase, &"a".repeat(40), true).unwrap();
+        assert!(asked(&pair).contains("--rebase") && asked(&pair).contains("--auto"));
+        for (step, words) in [
+            (Step::Ready, "pr ready 12"),
+            (Step::Draft, "pr ready 12 --undo"),
+            (Step::Close, "pr close 12"),
+            (Step::Reopen, "pr reopen 12"),
+            (Step::Wait, "pr merge 12 --disable-auto"),
+        ] {
+            gh.change(12, step).unwrap();
+            assert!(asked(&pair).lines().any(|line| line.trim() == words), "{words}: {}", asked(&pair));
+        }
         assert!(asked(&pair).contains(&format!("pr merge 12 --squash --match-head-commit {}", "a".repeat(40))));
         assert!(gh.publish("--web", true).is_err() && gh.publish("a b", true).is_err());
         gh.publish("o/new", true).unwrap();

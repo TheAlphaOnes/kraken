@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, shallowRef, useTemplateRef } from "vue";
-import { Check, CheckCircle, Github, MessageText, MinusCircle, TriangleWarning, X } from "reicon-vue";
+import { Check, CheckCircle, Edit, Github, MessageText, MinusCircle, TriangleWarning, Undo, X } from "reicon-vue";
 import { usePopup } from "../../ui/use-popup";
 import { useProjectStore } from "../project/project-store";
-import { githubOf, type Check as PullRequestCheck, type PullRequest } from "./github-api";
+import { githubOf, type Check as PullRequestCheck, type PullRequest, type PullRequestStep } from "./github-api";
 import { useGithubStore } from "./github-store";
 import MergeStep from "./MergeStep.vue";
 import { usePublishStore } from "./publish-store";
@@ -38,10 +38,11 @@ const state = computed(() => {
 
 /** In words, the most important first. */
 const facts = computed(() => {
-  const { state, isDraft, hasConflicts, review } = pullRequest;
+  const { state, isDraft, hasConflicts, review, mergesItself } = pullRequest;
   if (state !== "open") return [state === "merged" ? "Merged" : "Closed"];
   return [
     isDraft && "Draft",
+    mergesItself && "Merges when it is ready",
     hasConflicts && "Has conflicts",
     review === "changesRequested" && "Changes requested",
     review === "approved" && "Approved",
@@ -52,8 +53,8 @@ const facts = computed(() => {
   ].filter((fact): fact is string => Boolean(fact));
 });
 const canMerge = computed(() => {
-  const { state, isDraft, hasConflicts, isBlocked } = pullRequest;
-  return state === "open" && !isDraft && !hasConflicts && !isBlocked;
+  const { state, isDraft, hasConflicts, mergesItself } = pullRequest;
+  return state === "open" && !isDraft && !hasConflicts && !mergesItself;
 });
 
 async function bring(what: "failures" | "comments") {
@@ -68,6 +69,35 @@ async function bring(what: "failures" | "comments") {
     problem.value = textOf(reason);
   } finally {
     busy.value = null;
+  }
+}
+
+const STEP_ICONS = { ready: Check, draft: Edit, close: X, reopen: Undo, wait: MinusCircle };
+/** What else can be done with it now. */
+const steps = computed(() => {
+  const { state, isDraft, mergesItself } = pullRequest;
+  if (state === "merged") return [];
+  if (state === "closed") return [{ id: "reopen", label: "Open it again" }] as const;
+  return [
+    ...(mergesItself ? ([{ id: "wait", label: "Do not merge it by itself" }] as const) : []),
+    isDraft
+      ? ({ id: "ready", label: "Ready for review" } as const)
+      : ({ id: "draft", label: "Make it a draft" } as const),
+    { id: "close", label: "Close without a merge" } as const,
+  ];
+});
+const doing = shallowRef<PullRequestStep | null>(null);
+async function change(step: PullRequestStep) {
+  if (!folder || doing.value) return;
+  doing.value = step;
+  problem.value = "";
+  try {
+    await githubOf(folder).change(pullRequest.number, step);
+    await github.look();
+  } catch (reason) {
+    problem.value = textOf(reason);
+  } finally {
+    doing.value = null;
   }
 }
 
@@ -117,7 +147,11 @@ function show() {
           </button>
           <button v-if="canMerge" type="button" class="line" @click="isMerging = true">
             <CheckCircle :size="14" aria-hidden="true" />
-            Merge
+            {{ pullRequest.isBlocked ? "Merge when it is ready" : "Merge" }}
+          </button>
+          <button v-for="step in steps" :key="step.id" type="button" class="line" @click="change(step.id)">
+            <component :is="STEP_ICONS[step.id]" :size="14" aria-hidden="true" />
+            {{ doing === step.id ? "Asking GitHub…" : step.label }}
           </button>
           <button type="button" class="line" @click="github.openPage(pullRequest.url)">
             <Github :size="14" aria-hidden="true" />

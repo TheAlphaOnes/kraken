@@ -2,7 +2,7 @@
 //! and files that go back to the last commit. Unlike in `git.rs`, the hooks of the
 //! repository run, in the user's own environment.
 
-use std::{collections::HashSet, fs, path::Path, process::Command, time::Duration};
+use std::{collections::HashSet, path::Path, process::Command, time::Duration};
 
 use tauri::State;
 
@@ -246,6 +246,8 @@ pub async fn git_discard(projects: State<'_, Projects>, project: String, paths: 
 #[cfg(all(test, unix))]
 pub(super) mod tests {
     use std::os::unix::fs::PermissionsExt;
+
+    use std::fs;
 
     use super::{super::git::tests::Repo, *};
 

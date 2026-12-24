@@ -52,6 +52,9 @@ pub enum Kind {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Change {
     pub(super) path: String,
+    /// The name that it had before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
     pub(super) kind: Kind,
     /// Lines. `None` for a file that is large or not text.
     added: Option<u32>,
@@ -229,13 +232,24 @@ fn beginning(root: &Path, base: &str) -> Result<String, String> {
     start.map(|start| first_line(&start)).map_err(|_| "The two branches have nothing in common.".to_owned())
 }
 
+/// How the page shows the changes.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Look {
+    ignores_space: bool,
+}
+
+/// A renamed file is one entry here. What commits or discards takes both of its names.
+const RENAMES: &str = "--find-renames";
+
 pub fn changes_in(root: &Path, scope: Option<&Scope>) -> Result<Option<Vec<Change>>, String> {
     match scope {
-        None => changes(root),
-        Some(Scope::Base { base }) => changes_since(root, &beginning(root, base)?).map(Some),
+        None if !has_git(root) => Ok(None),
+        None => changes_since(root, &last_commit(root)?, &[RENAMES]).map(Some),
+        Some(Scope::Base { base }) => changes_since(root, &beginning(root, base)?, &[RENAMES]).map(Some),
         Some(Scope::Commit { commit }) => {
             let [before, after] = around(root, commit)?;
-            let output = run(root, None, &with_diff(&["--raw", "--numstat", "-z", &before, &after]), b"")?;
+            let output = run(root, None, &with_diff(&[RENAMES, "--raw", "--numstat", "-z", &before, &after]), b"")?;
             let mut changes = read_changes(&output);
             changes.sort_by(|a, b| a.path.cmp(&b.path));
             Ok(Some(changes))
@@ -243,14 +257,21 @@ pub fn changes_in(root: &Path, scope: Option<&Scope>) -> Result<Option<Vec<Chang
     }
 }
 
-pub fn patch_in(root: &Path, path: &str, scope: Option<&Scope>) -> Result<String, String> {
+/// `from` is the name that the file had before.
+pub fn patch_in(root: &Path, path: &str, from: Option<&str>, scope: Option<&Scope>, look: Look) -> Result<String, String> {
+    let more: &[&str] = if look.ignores_space { &[RENAMES, "--ignore-all-space"] } else { &[RENAMES] };
+    let paths: Vec<_> = [Some(path), from].into_iter().flatten().collect();
     match scope {
-        None => patch(root, path),
-        Some(Scope::Base { base }) => patch_since(root, path, &beginning(root, base)?),
+        // The same as for a part of it, because the two are compared.
+        None if from.is_none() && !look.ignores_space => patch(root, path),
+        None => patch_since(root, &paths, &last_commit(root)?, more).map(readable),
+        Some(Scope::Base { base }) => patch_since(root, &paths, &beginning(root, base)?, more).map(readable),
         Some(Scope::Commit { commit }) => {
-            files::join(root, path)?;
+            for path in &paths {
+                files::join(root, path)?;
+            }
             let [before, after] = around(root, commit)?;
-            Ok(readable(run(root, None, &with_diff(&[&before, &after, "--", path]), b"")?))
+            Ok(readable(run(root, None, &with_diff(&[more, &[&before, &after, "--"], &paths].concat()), b"")?))
         }
     }
 }
@@ -260,41 +281,43 @@ pub fn changes(root: &Path) -> Result<Option<Vec<Change>>, String> {
     if !has_git(root) {
         return Ok(None);
     }
-    changes_since(root, &last_commit(root)?).map(Some)
+    changes_since(root, &last_commit(root)?, &[]).map(Some)
 }
 
-fn changes_since(root: &Path, base: &str) -> Result<Vec<Change>, String> {
+fn changes_since(root: &Path, base: &str, more: &[&str]) -> Result<Vec<Change>, String> {
     let index = Index::copy(root)?;
     let mut untracked = listed(root, &index, &["--others"])?;
     // Another repository inside this one. A commit would only keep its address, and a discard take all of it.
     untracked.retain(|path| !path.ends_with('/'));
     let (small, large): (Vec<_>, Vec<_>) = untracked.into_iter().partition(|path| is_small(root, path));
     index.announce(root, &small)?;
-    let output = run(root, Some(&index), &with_diff(&["--raw", "--numstat", "-z", base]), b"")?;
+    let output = run(root, Some(&index), &with_diff(&[more, &["--raw", "--numstat", "-z", base]].concat()), b"")?;
     let mut changes = read_changes(&output);
-    changes.extend(large.into_iter().map(|path| Change { path, kind: Kind::Added, added: None, removed: None }));
+    changes.extend(large.into_iter().map(|path| Change { path, from: None, kind: Kind::Added, added: None, removed: None }));
     changes.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(changes)
 }
 
 /// The changes of one file since the last commit, as Git writes them.
 pub fn patch(root: &Path, path: &str) -> Result<String, String> {
-    patch_since(root, path, &last_commit(root)?)
+    patch_bytes(root, path).map(readable)
 }
 
-fn patch_since(root: &Path, path: &str, base: &str) -> Result<String, String> {
-    patch_bytes(root, path, base).map(readable)
+pub(super) fn patch_bytes(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    patch_since(root, &[path], &last_commit(root)?, &[])
 }
 
-pub(super) fn patch_bytes(root: &Path, path: &str, base: &str) -> Result<Vec<u8>, String> {
-    files::join(root, path)?;
+fn patch_since(root: &Path, paths: &[&str], base: &str, more: &[&str]) -> Result<Vec<u8>, String> {
+    for path in paths {
+        files::join(root, path)?;
+    }
     let index = Index::copy(root)?;
-    let untracked = listed(root, &index, &["--others", "--", path])?;
+    let untracked = listed(root, &index, &[&["--others", "--"], paths].concat())?;
     if untracked.iter().any(|path| !is_small(root, path)) {
         return Ok(Vec::new());
     }
     index.announce(root, &untracked)?;
-    run(root, Some(&index), &with_diff(&[base, "--", path]), b"")
+    run(root, Some(&index), &with_diff(&[more, &[base, "--"], paths].concat()), b"")
 }
 
 /// Nothing for one that nobody would read.
@@ -422,18 +445,20 @@ fn kind_of(status: &str) -> Kind {
     }
 }
 
-/// `:<modes and names> M` and the path, then `<added>\t<removed>\t<path>`.
+/// `:<modes and names> M` and the path, then `<added>\t<removed>\t<path>`. A renamed file
+/// has both names after an `R` with a number, and after counts without a path.
 pub(super) fn read_changes(output: &[u8]) -> Vec<Change> {
     let mut changes: Vec<Change> = Vec::new();
     let mut words = words(output);
     while let Some(word) = words.next() {
         if word.starts_with(':') {
-            let kind = kind_of(word.rsplit(' ').next().unwrap_or_default());
+            let status = word.rsplit(' ').next().unwrap_or_default();
+            let from = if status.starts_with('R') { words.next() } else { None };
             let Some(path) = words.next() else { break };
-            changes.push(Change { path, kind, added: None, removed: None });
-        } else if let [added, removed, path] = word.splitn(3, '\t').collect::<Vec<_>>()[..]
-            && let Some(change) = changes.iter_mut().find(|change| change.path == path)
-        {
+            changes.push(Change { path, from, kind: kind_of(status), added: None, removed: None });
+        } else if let [added, removed, path] = word.splitn(3, '\t').collect::<Vec<_>>()[..] {
+            let path = if path.is_empty() { words.nth(1).unwrap_or_default() } else { path.to_owned() };
+            let Some(change) = changes.iter_mut().find(|change| change.path == path) else { continue };
             // A file that is not text has a `-`.
             (change.added, change.removed) = (added.parse().ok(), removed.parse().ok());
         }
@@ -580,7 +605,7 @@ pub(super) mod tests {
     }
 
     fn change(path: &str, kind: Kind, added: u32, removed: u32) -> Change {
-        Change { path: path.into(), kind, added: Some(added), removed: Some(removed) }
+        Change { path: path.into(), from: None, kind, added: Some(added), removed: Some(removed) }
     }
 
     #[test]
@@ -622,7 +647,7 @@ pub(super) mod tests {
         let base = Scope::Base { base: "main".into() };
         let expected = vec![change("a.txt", Kind::Changed, 1, 1), change("new.txt", Kind::Added, 1, 0)];
         assert_eq!(changes_in(&root, Some(&base)).unwrap(), Some(expected));
-        assert!(patch_in(&root, "a.txt", Some(&base)).unwrap().contains("+2"));
+        assert!(patch_in(&root, "a.txt", None, Some(&base), Look::default()).unwrap().contains("+2"));
         assert!(changes_in(&root, Some(&Scope::Base { base: "--output=x".into() })).is_err());
 
         let all = commits(&root).unwrap();
@@ -630,7 +655,7 @@ pub(super) mod tests {
         let of = |i: usize| Scope::Commit { commit: all[i].name.clone() };
         assert_eq!(changes_in(&root, Some(&of(0))).unwrap(), Some(vec![change("a.txt", Kind::Changed, 1, 1)]));
         assert_eq!(changes_in(&root, Some(&of(1))).unwrap().unwrap().len(), 3, "the first commit");
-        assert!(patch_in(&root, "a.txt", Some(&of(0))).unwrap().contains("-two\n+2"));
+        assert!(patch_in(&root, "a.txt", None, Some(&of(0)), Look::default()).unwrap().contains("-two\n+2"));
 
         // The project is a folder of the repository, so a commit elsewhere says nothing about it.
         repo.commit();
@@ -638,6 +663,29 @@ pub(super) mod tests {
         repo.commit();
         assert_eq!(commits(&root).unwrap().len(), 3);
         assert_eq!(commits(&repo.0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_renamed_file_is_one_entry() {
+        let repo = Repo::new("renames");
+        let root = repo.root();
+        let text = (1..20).map(|n| format!("line {n}\n")).collect::<String>();
+        repo.write("app/a.txt", &text);
+        repo.commit();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::rename(root.join("a.txt"), root.join("src/ü.txt")).unwrap();
+        repo.write("app/src/ü.txt", &text.replace("line 5", "  line 5").replace("line 9", "nine"));
+        let renamed = Change { from: Some("a.txt".into()), ..change("src/ü.txt", Kind::Changed, 2, 2) };
+        assert_eq!(changes_in(&root, None).unwrap().unwrap(), [renamed]);
+        assert_eq!(changes(&root).unwrap().unwrap().len(), 2, "a commit needs both names");
+        let shown = |ignores_space| patch_in(&root, "src/ü.txt", Some("a.txt"), None, Look { ignores_space }).unwrap();
+        assert!(shown(false).contains("+  line 5\n") && shown(false).contains("-line 9\n"));
+        assert!(!shown(true).contains("+  line 5\n") && shown(true).contains("+nine\n"));
+        assert!(patch_in(&root, "src/ü.txt", Some("../outside.txt"), None, Look::default()).is_err());
+        repo.commit();
+        let last = Scope::Commit { commit: commits(&root).unwrap()[0].name.clone() };
+        assert_eq!(changes_in(&root, Some(&last)).unwrap().unwrap().len(), 1);
+        assert!(patch_in(&root, "src/ü.txt", Some("a.txt"), Some(&last), Look::default()).unwrap().contains("+nine"));
     }
 
     #[test]
@@ -701,7 +749,7 @@ pub(super) mod tests {
         repo.git(&["init", "-q", "app/inner"]);
         assert_eq!(snapshot(&repo.root()).unwrap(), before);
         let listed = changes(&repo.root()).unwrap().unwrap();
-        assert_eq!(listed, [Change { path: "video".into(), kind: Kind::Added, added: None, removed: None }]);
+        assert_eq!(listed, [Change { path: "video".into(), from: None, kind: Kind::Added, added: None, removed: None }]);
         assert_eq!(patch(&repo.root(), "video").unwrap(), "");
     }
 

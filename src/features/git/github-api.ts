@@ -21,6 +21,8 @@ export interface PullRequest {
   hasConflicts: boolean;
   /** The rules of the repository do not allow a merge yet. */
   isBlocked: boolean;
+  /** GitHub merges it when its rules allow that. */
+  mergesItself: boolean;
   /** The last commit that is in it. */
   commit: string;
   checks: Check[];
@@ -41,6 +43,9 @@ export interface Listed {
   author: string;
   url: string;
 }
+
+/** `wait` takes back that GitHub merges it by itself. */
+export type PullRequestStep = "ready" | "draft" | "close" | "reopen" | "wait";
 
 export type MergeMethod = "squash" | "merge" | "rebase";
 
@@ -65,9 +70,10 @@ export function githubOf(project: string) {
       invoke<PullRequest>("github_create", { project, branch, pullRequest }),
     /** Those that the repository allows, the preferred one first. */
     methods: () => invoke<MergeMethod[]>("github_methods", { project }),
-    /** Fails when somebody pushed after `commit`. */
-    merge: (number: number, method: MergeMethod, commit: string) =>
-      invoke<void>("github_merge", { project, number, method, commit }),
+    /** Fails when somebody pushed after `commit`. `later` leaves it to GitHub, when its rules allow it. */
+    merge: (number: number, method: MergeMethod, commit: string, later: boolean) =>
+      invoke<void>("github_merge", { project, number, method, commit, later }),
+    change: (number: number, step: PullRequestStep) => invoke<void>("github_change", { project, number, step }),
     /** The checks that failed, as a message for an agent. */
     failures: () => invoke<string>("github_failures", { project }),
     /** What the reviewers wrote and nobody marked as done, as a message for an agent. */
