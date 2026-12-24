@@ -26,10 +26,10 @@ const KEY = "kraken-splash-at";
 const isReload = Date.now() - Number(sessionStorage.getItem(KEY) ?? 0) < 10_000;
 if (!isReload) sessionStorage.setItem(KEY, String(Date.now()));
 
-/** Long enough to see the metal move once. Without movement there is nothing to wait for. */
-const LEAST_TIME = 1800;
+/** The time that the user wants to watch it. A key or a click ends it. Without movement there is nothing to wait for. */
+const LEAST_TIME = 5000;
 /** For a start that hangs. The app behind it says what is wrong. */
-const MOST_TIME = 4800;
+const MOST_TIME = 8000;
 
 const isShown = shallowRef(!isReload && settings.splash);
 const wasSeen = shallowRef(isMotionOff());
