@@ -6,4 +6,5 @@ export const BUILT_IN: readonly Agent[] = [
   localAgent("claude", "Claude"),
   localAgent("codex", "Codex"),
   localAgent("opencode", "OpenCode"),
+  localAgent("antigravity", "Antigravity"),
 ];

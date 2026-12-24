@@ -1,5 +1,5 @@
 //! What differs between the agents. A new one is a file like `codex.rs`, or like
-//! `opencode.rs` when it speaks ACP, and an entry in `built_in`.
+//! `antigravity.rs` when it speaks ACP, and an entry in `built_in`.
 
 use std::{
     path::Path,
@@ -7,15 +7,15 @@ use std::{
 };
 
 use super::{
-    claude, codex,
+    antigravity, claude, codex,
     credit::Credit,
     environment, opencode,
     protocol::{Listing, Offer, Protocol},
 };
 
 /// Those that come with the app. The user can add others, see `added.rs`.
-pub fn built_in() -> [Driver; 3] {
-    [claude::driver(), codex::driver(), opencode::driver()]
+pub fn built_in() -> [Driver; 4] {
+    [claude::driver(), codex::driver(), opencode::driver(), antigravity::driver()]
 }
 
 pub struct Driver {
@@ -95,7 +95,8 @@ mod tests {
     fn installed_agents_tell_what_they_offer() {
         let root = std::env::temp_dir();
         std::thread::scope(|scope| {
-            for agent in built_in() {
+            // Antigravity is not on this machine.
+            for agent in built_in().into_iter().filter(|agent| agent.id != "antigravity") {
                 let root = &root;
                 scope.spawn(move || {
                     let listing = agent.list(root).unwrap();

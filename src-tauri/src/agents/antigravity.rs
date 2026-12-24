@@ -1,0 +1,105 @@
+//! Google Antigravity, through the Agent Client Protocol.
+//! <https://antigravity.google/docs/ide/extensions/acp/>
+
+use super::{
+    acp::{self, Acp, Dialect},
+    credit::Credit,
+    driver::Driver,
+};
+
+pub fn driver() -> Driver {
+    Driver {
+        id: "antigravity".to_owned(),
+        name: "Antigravity".to_owned(),
+        program: "agy".to_owned(),
+        args: vec!["acp".to_owned()],
+        // An update while it runs would end the chat.
+        environment: vec![("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned())],
+        hidden_environment: &[],
+        // It tells when a session is opened.
+        login: None,
+        install_url: Some("https://antigravity.google/docs/getting-started".to_owned()),
+        credit: Credit::Note,
+        protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(Antigravity))),
+        listing: acp::listing,
+        offer: acp::offer,
+    }
+}
+
+struct Antigravity;
+
+impl Dialect for Antigravity {
+    fn commands_outlive_prompt(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+
+    use super::{
+        super::protocol::{Event, Output, Prompt, Protocol, ToolKind},
+        *,
+    };
+
+    /// The shapes are from the tests of T3 Code, because it was never run here.
+    fn running() -> Acp {
+        let mut agent = Acp::new(Path::new("/app"), "Antigravity", Box::new(Antigravity));
+        let mut out = Output::default();
+        agent.start(&mut out);
+        agent.prompt(Prompt { model: Some("high".into()), ..Prompt::default() }, &mut out);
+        let version = json!({ "name": "Antigravity ACP Server", "version": "1.5.11" });
+        receive(&mut agent, json!({ "id": 1, "result": { "protocolVersion": 1, "agentInfo": version } }));
+        let model = receive(&mut agent, json!({ "id": 2, "result": { "sessionId": "S",
+            "modes": { "currentModeId": "default", "availableModes": [{ "id": "default", "name": "Default" }, { "id": "plan", "name": "Plan" }] },
+            "models": { "currentModelId": "low", "availableModels": [{ "modelId": "low", "name": "Low" }, { "modelId": "high", "name": "High" }] },
+            "configOptions": [{ "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "low",
+                "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] }] } }));
+        assert_eq!(model.messages[0]["params"]["configId"], "model");
+        assert_eq!(receive(&mut agent, json!({ "id": 3, "result": {} })).messages[0]["method"], "session/prompt");
+        agent
+    }
+
+    fn receive(agent: &mut Acp, message: Value) -> Output {
+        let mut out = Output::default();
+        agent.receive(&message, &mut out);
+        out
+    }
+
+    fn update(update: Value) -> Value {
+        json!({ "method": "session/update", "params": { "sessionId": "S", "update": update } })
+    }
+
+    fn command(input: Value) -> Value {
+        update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Run command", "kind": "execute",
+            "status": "in_progress", "rawInput": input }))
+    }
+
+    const ANSWERED: &str = r#"{ "id": 4, "result": { "stopReason": "end_turn" } }"#;
+
+    #[test]
+    fn a_command_outlives_the_answer_to_the_prompt() {
+        let mut agent = running();
+        let start = Event::ToolStart { id: "t".into(), kind: ToolKind::Run, target: "make".into() };
+        assert_eq!(receive(&mut agent, command(json!({ "CommandLine": "make", "Cwd": "/app" }))).events, [start]);
+        let usage = || update(json!({ "sessionUpdate": "usage_update", "used": 9000, "size": 1048576 }));
+        assert!(receive(&mut agent, serde_json::from_str(ANSWERED).unwrap()).events.is_empty());
+        assert!(receive(&mut agent, usage()).events.is_empty(), "the command still runs");
+        assert_eq!(agent.patience(), None);
+        let end = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" });
+        assert_eq!(receive(&mut agent, update(end)).events.len(), 1);
+        let text = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Built." } });
+        assert_eq!(receive(&mut agent, update(text)).events, [Event::Text { text: "Built.".into() }]);
+        assert_eq!(receive(&mut agent, usage()).events, [Event::Done]);
+    }
+
+    #[test]
+    fn a_server_does_not_keep_the_reply_open() {
+        let mut agent = running();
+        receive(&mut agent, command(json!({ "CommandLine": "serve", "IsDaemon": true })));
+        assert_eq!(receive(&mut agent, serde_json::from_str(ANSWERED).unwrap()).events, [Event::Done]);
+    }
+}
