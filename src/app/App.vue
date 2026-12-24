@@ -22,7 +22,6 @@ import type { UserMessage } from "../features/chat/conversation";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
 import FileTree from "../features/project/FileTree.vue";
-import OpenProject from "../features/project/OpenProject.vue";
 import ProjectSearch from "../features/project/ProjectSearch.vue";
 import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
@@ -200,7 +199,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
             <WelcomeBanner />
           </template>
         </ChatView>
-        <OpenProject v-else text="An agent works in a folder of yours." />
+        <div v-else class="empty-agent">
+          <WelcomeBanner />
+        </div>
       </template>
       <EditorView v-else-if="activeView === 'editor'" ref="editor" />
       <ChangesView
@@ -270,5 +271,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none; /* Lets the title bar behind it drag the window. */
+}
+
+.empty-agent {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  padding: var(--space-6);
 }
 </style>
