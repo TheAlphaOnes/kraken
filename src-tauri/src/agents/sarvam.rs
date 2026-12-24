@@ -18,6 +18,7 @@ pub fn driver() -> Driver {
         hidden_environment: &[],
         login: Some(Login { check: &["login", "status"], command: "sarvam-code login" }),
         install_url: Some("https://www.sarvam.ai/products/coding-agents".to_owned()),
+        install_command: None,
         credit: Credit::Note,
         protocol: acp::protocol,
         listing: acp::listing,

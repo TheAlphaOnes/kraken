@@ -103,3 +103,42 @@ fn listen(session: &Weak<Session>, received: &Receiver<Received>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use super::{super::driver::built_in, *};
+
+    /// One short turn of a real agent, which uses the plan of the user:
+    /// `KRAKEN_AGENT=antigravity KRAKEN_EFFORT=low cargo test real_turn -- --ignored --nocapture`
+    #[test]
+    #[ignore = "asks a real model"]
+    fn a_real_turn() {
+        let wanted = std::env::var("KRAKEN_AGENT").expect("KRAKEN_AGENT names the agent");
+        let driver = built_in().into_iter().find(|driver| driver.id == wanted).expect("no such agent");
+        let root = std::env::temp_dir().join("kraken-real-turn");
+        std::fs::create_dir_all(&root).unwrap();
+        let (sender, events) = channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let session = Session::open(&driver, &root, false, report).unwrap();
+        session
+            .prompt(Prompt {
+                text: "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.".into(),
+                model: std::env::var("KRAKEN_MODEL").ok(),
+                effort: std::env::var("KRAKEN_EFFORT").ok(),
+                ..Prompt::default()
+            })
+            .unwrap();
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(60)).expect("the agent went silent");
+            println!("{event:?}");
+            match event {
+                Event::Approval(approval) => session.answer(&approval.id, Choice::Once).unwrap(),
+                Event::Done => break,
+                Event::Failed { message } | Event::Exited { message } => panic!("{message}"),
+                _ => {}
+            }
+        }
+    }
+}

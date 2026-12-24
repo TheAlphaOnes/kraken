@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { shallowRef } from "vue";
 import Button from "../../ui/Button.vue";
+import { useTerminalsStore } from "../terminal/terminals-store";
 import type { Agent } from "./agents/agent";
 import { useAgentsStore, type Listing } from "./agents/agents-store";
 import ExternalLink from "./markdown/ExternalLink.vue";
@@ -12,6 +13,7 @@ const { agent, listing } = defineProps<{
 }>();
 
 const agents = useAgentsStore();
+const terminals = useTerminalsStore();
 const isSigningIn = shallowRef(false);
 const problem = shallowRef("");
 
@@ -29,8 +31,11 @@ async function signIn(method: string) {
 </script>
 
 <template>
-  <span v-if="listing.type === 'missing'">
+  <span v-if="listing.type === 'missing'" class="missing">
     {{ agent.name }} is not installed.
+    <Button v-if="listing.installCommand" class="terminal" @click.prevent="terminals.request(listing.installCommand)">
+      Install
+    </Button>
     <ExternalLink v-if="listing.installUrl" class="link" :href="listing.installUrl">How to install it</ExternalLink>
   </span>
   <span v-else class="signed-out">
@@ -38,6 +43,7 @@ async function signIn(method: string) {
       {{ agent.name }} is not signed in.
       <template v-if="listing.command">
         Run <code class="command">{{ listing.command }}</code> in a terminal, then open this again.
+        <Button class="terminal" @click.prevent="terminals.request(listing.command)">Open in a terminal</Button>
       </template>
     </span>
     <span v-if="isSigningIn" role="status">Sign in with the page that opens in your browser.</span>
@@ -49,6 +55,13 @@ async function signIn(method: string) {
 </template>
 
 <style scoped>
+.missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .signed-out {
   display: grid;
   gap: var(--space-2);
@@ -69,6 +82,7 @@ async function signIn(method: string) {
 
 /* In the settings, an input covers the row. */
 .link,
+.terminal,
 .methods,
 .command {
   position: relative;

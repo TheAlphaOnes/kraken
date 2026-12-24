@@ -30,6 +30,8 @@ pub struct Driver {
     /// `None` if no login is needed, or if the listing tells.
     pub login: Option<Login>,
     pub install_url: Option<String>,
+    /// From its maker, for the terminals of macOS and Linux. Only shown to the user, who runs it.
+    pub install_command: Option<&'static str>,
     pub credit: Credit,
     pub protocol: fn(&Driver, &Path) -> Box<dyn Protocol>,
     /// Only asked when the program is there.
@@ -54,7 +56,10 @@ impl Driver {
 
     pub fn list(&self, root: &Path) -> Result<Listing, String> {
         if !self.is_installed() {
-            return Ok(Listing::Missing { install_url: self.install_url.clone() });
+            return Ok(Listing::Missing {
+                install_url: self.install_url.clone(),
+                install_command: self.install_command.filter(|_| cfg!(unix)),
+            });
         }
         if let Some(login) = &self.login {
             let status = self

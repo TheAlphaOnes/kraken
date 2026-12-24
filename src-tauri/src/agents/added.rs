@@ -89,6 +89,7 @@ impl Added {
             hidden_environment: &[],
             login: None,
             install_url: self.website,
+            install_command: None,
             credit: Credit::Note,
             protocol: acp::protocol,
             listing: acp::listing,
