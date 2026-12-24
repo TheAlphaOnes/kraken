@@ -57,6 +57,7 @@ The user's current request comes before these.
 
 **Work**
 - Before you build anything, check if T3 Code has it (`.context/t3code/`). Learn from how it works, its commands and the problems that it solved, so that we do not reinvent it. The design stays ours.
+- Research (T3 Code, the web, how an agent or a tool works) is done only by a subagent with Sonnet 5.6, because it uses fewer tokens. It reports, and does not change files.
 - Write the least code that solves the problem. Every changed line traces to the request.
 - Search for an existing function, component or token before you add one. Give a reason for each new dependency.
 - Never swallow an error. Tell the user what went wrong and how to fix it.
