@@ -163,8 +163,12 @@ mod tests {
             println!("{event:?}");
             match event {
                 Event::Approval(approval) => {
-                    if !team.answer(&approval.id, &Choice::Once).unwrap() {
-                        session.answer(&approval.id, Choice::Once).unwrap();
+                    // The first option of every question.
+                    let answers = approval.questions.iter();
+                    let answers = answers.map(|asked| (asked.id.clone(), vec![asked.options[0].name.clone()])).collect();
+                    let choice = if approval.questions.is_empty() { Choice::Once } else { Choice::Answers(answers) };
+                    if !team.answer(&approval.id, &choice).unwrap() {
+                        session.answer(&approval.id, choice).unwrap();
                     }
                 }
                 Event::Done => break,

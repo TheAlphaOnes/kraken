@@ -18,7 +18,7 @@ use super::{
     preview::{marked, short_path},
     process,
     protocol::{
-        Approval, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Asked, AskedOption, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
     rpc::{self, Calls, Incoming},
@@ -237,6 +237,10 @@ struct Codex {
     /// The changes of each edit, which a question about it does not repeat.
     edits: HashMap<String, (String, Option<Preview>)>,
     questions: HashMap<String, Question>,
+    /// What Codex wants to know when its turn is over, and the message that says it.
+    asked: Vec<Asked>,
+    asked_item: Option<String>,
+    last_asked: u32,
     /// The last problem, which a failed turn does not always repeat.
     problem: String,
     /// Subagents by the id of their thread.
@@ -268,6 +272,9 @@ impl Codex {
             text_item: None,
             edits: HashMap::new(),
             questions: HashMap::new(),
+            asked: Vec::new(),
+            asked_item: None,
+            last_asked: 0,
             problem: String::new(),
             subagents: HashMap::new(),
             ended: HashSet::new(),
@@ -283,6 +290,8 @@ impl Codex {
         self.turn = None;
         self.edits.clear();
         self.questions.clear();
+        self.asked.clear();
+        self.asked_item = None;
         self.outcome = None;
         let failed = matches!(event, Event::Failed { .. });
         for (id, subagent) in std::mem::take(&mut self.subagents) {
@@ -343,6 +352,25 @@ impl Codex {
             "summary": "auto",
         });
         out.send(self.calls.call(Call::StartTurn, "turn/start", params));
+    }
+
+    /// Codex takes the answers as the next message.
+    fn answer_asked(&mut self, choice: Choice, out: &mut Output) {
+        let (Choice::Answers(answers), Some(thread)) = (choice, self.thread.clone()) else {
+            self.finish(Event::Done, out);
+            return;
+        };
+        let asked = std::mem::take(&mut self.asked);
+        let lines = asked.iter().filter_map(|question| Some(format!("{}\n{}", question.text, answers.get(&question.id)?.join(", "))));
+        let text = lines.collect::<Vec<_>>().join("\n\n");
+        // So that the reply shows what was answered.
+        self.last_asked += 1;
+        let id = format!("{ASKED}-{}", self.last_asked);
+        out.emit(Event::ToolStart { id: id.clone(), kind: ToolKind::Ask, target: words_of(&asked) });
+        out.emit(Event::ToolEnd { id, failed: false, output: Preview::plain(&text) });
+        self.outcome = None;
+        let prompt = Prompt { text, ..std::mem::take(&mut self.wake) };
+        self.start_turn(&thread, prompt, out);
     }
 
     fn interrupt(&mut self, out: &mut Output) {
@@ -455,6 +483,13 @@ impl Codex {
                     out.emit(Event::Context { used, size: params["tokenUsage"]["modelContextWindow"].as_u64() });
                 }
             }
+            // Not a part of the text, see `answer_asked`.
+            "item/started" if !list(item, "/questions").is_empty() => {
+                self.asked.extend(list(item, "/questions").iter().map(asked));
+                self.asked_item = Some(text(item, "/id").to_owned());
+            }
+            "item/agentMessage/delta" | "item/completed"
+                if self.asked_item.as_deref().is_some_and(|id| [text(params, "/itemId"), text(item, "/id")].contains(&id)) => {}
             "item/agentMessage/delta" => {
                 self.add_text(text(params, "/itemId"), text(params, "/delta"), out);
             }
@@ -522,6 +557,19 @@ impl Codex {
                 if event == Event::Done && !self.is_stopping && !self.subagents.is_empty() {
                     self.outcome = Some(event);
                     self.turn = None;
+                } else if event == Event::Done && !self.is_stopping && !self.asked.is_empty() {
+                    self.outcome = Some(event);
+                    self.turn = None;
+                    out.emit(Event::Approval(Approval {
+                        id: ASKED.to_owned(),
+                        agent: None,
+                        kind: ToolKind::Ask,
+                        target: words_of(&self.asked),
+                        preview: None,
+                        always: None,
+                        options: Vec::new(),
+                        questions: self.asked.clone(),
+                    }));
                 } else {
                     self.finish(event, out);
                 }
@@ -751,7 +799,7 @@ impl Codex {
         let approval = id.to_string();
         self.questions.insert(approval.clone(), question);
         let always = always.map(str::to_owned);
-        out.emit(Event::Approval(Approval { id: approval, agent: None, kind, target, preview, always, options: Vec::new() }));
+        out.emit(Event::Approval(Approval { id: approval, agent: None, kind, target, preview, always, options: Vec::new(), questions: Vec::new() }));
     }
 }
 
@@ -811,7 +859,7 @@ impl Protocol for Codex {
             "tool_timeout_sec": PATIENCE.as_secs(),
         });
         // Next to the servers of the user, not in place of them.
-        self.settings = json!({ format!("mcp_servers.{}", bridge::SERVER): server });
+        self.settings[format!("mcp_servers.{}", bridge::SERVER)] = server;
     }
 
     fn start(&mut self, out: &mut Output) {
@@ -843,12 +891,16 @@ impl Protocol for Codex {
     }
 
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output) {
+        if approval == ASKED && !self.asked.is_empty() {
+            self.answer_asked(choice, out);
+            return;
+        }
         match self.questions.remove(approval) {
             Some(Question::Action { id }) => {
                 let decision = match choice {
                     Choice::Once => "accept",
                     Choice::Always => "acceptForSession",
-                    Choice::Deny | Choice::Option(_) => "decline",
+                    Choice::Deny | Choice::Option(_) | Choice::Answers(_) => "decline",
                 };
                 out.send(rpc::reply(&id, json!({ "decision": decision })));
             }
@@ -882,6 +934,24 @@ impl Protocol for Codex {
 
 /// `/bin/zsh -lc 'ls -a'` as `ls -a`. Anything less simple stays as it is, so
 /// that the user always sees what really runs.
+/// Names the questions that come at the end of a turn. There is one set at a time.
+const ASKED: &str = "asked";
+
+fn asked(question: &Value) -> Asked {
+    let options = list(question, "/options").iter().filter_map(Value::as_str);
+    let title = text(question, "/title").to_owned();
+    Asked {
+        id: title.clone(),
+        text: title,
+        options: options.map(|name| AskedOption { name: name.to_owned(), description: String::new() }).collect(),
+        takes_many: false,
+    }
+}
+
+fn words_of(asked: &[Asked]) -> String {
+    asked.iter().map(|question| question.text.as_str()).collect::<Vec<_>>().join(" ")
+}
+
 fn unwrap_shell(command: &str) -> &str {
     let Some((shell, script)) = command.split_once(" -lc ") else { return command };
     if shell.contains(' ') {
@@ -1028,6 +1098,38 @@ mod tests {
             "error": { "message": "Offline" } } }));
         let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "failed", "error": null } } });
         assert_eq!(receive(&mut codex, end).events, [Event::Failed { message: "Offline".into() }]);
+    }
+
+    #[test]
+    fn an_answer_goes_on_with_the_same_reply() {
+        let asked = |codex: &mut Codex| {
+            let item = json!({ "type": "agentMessage", "id": "q", "text": "Tea?", "questions": [{ "title": "Tea?", "options": ["Yes", "No"] }] });
+            let notice = |method: &str, params: Value| json!({ "method": method, "params": params });
+            let delta = json!({ "threadId": "T", "itemId": "q", "delta": "Tea?" });
+            for (method, params) in [
+                ("item/started", json!({ "threadId": "T", "item": item })),
+                ("item/agentMessage/delta", delta),
+                ("item/completed", json!({ "threadId": "T", "item": item })),
+            ] {
+                assert!(receive(codex, notice(method, params)).events.is_empty(), "the question has a place of its own");
+            }
+            receive(codex, notice("turn/completed", json!({ "threadId": "T", "turn": { "status": "completed" } }))).events
+        };
+        let mut codex = running();
+        let events = asked(&mut codex);
+        let [Event::Approval(approval)] = &events[..] else { panic!("asks: {events:?}") };
+        assert_eq!(approval.questions[0].options[1].name, "No");
+        let mut out = Output::default();
+        codex.answer(&approval.id, Choice::Answers(HashMap::from([("Tea?".into(), vec!["No".into()])])), &mut out);
+        assert_eq!(out.messages[0]["method"], "turn/start");
+        assert_eq!(out.messages[0]["params"]["input"][0]["text"], "Tea?\nNo");
+        assert!(matches!(&out.events[1], Event::ToolEnd { output: Some(shown), .. } if shown.output == "Tea?\nNo"));
+
+        let mut codex = running();
+        asked(&mut codex);
+        let mut out = Output::default();
+        codex.answer(ASKED, Choice::Deny, &mut out);
+        assert_eq!(out.events, [Event::Done]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! What every agent has in common. Keep in step with `src/features/chat/agents/api.ts`.
 
-use std::{process::Command as Program, time::Duration};
+use std::{collections::HashMap, process::Command as Program, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,6 +79,8 @@ pub enum ToolKind {
     Edit,
     Search,
     Run,
+    /// Asks the user something.
+    Ask,
 }
 
 /// Text to look at, such as the changes of an edit.
@@ -107,6 +109,41 @@ pub struct Approval {
     /// answer. Empty for the usual ones.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ApprovalOption>,
+    /// Not a wish but questions. The answer to them is `Choice::Answers`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<Asked>,
+}
+
+/// The user chooses one of the options, or answers in their own words.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asked {
+    pub id: String,
+    pub text: String,
+    pub options: Vec<AskedOption>,
+    /// More than one option can be right.
+    pub takes_many: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AskedOption {
+    pub name: String,
+    pub description: String,
+}
+
+impl Asked {
+    pub fn new(id: &str, question: &Value) -> Self {
+        let options = list(question, "/options").iter().map(|option| AskedOption {
+            name: text(option, "/label").to_owned(),
+            description: text(option, "/description").to_owned(),
+        });
+        Self {
+            id: id.to_owned(),
+            text: text(question, "/question").to_owned(),
+            options: options.collect(),
+            takes_many: question["multiSelect"] == true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -123,6 +160,8 @@ pub enum Choice {
     Deny,
     /// The id of an `ApprovalOption`.
     Option(String),
+    /// What the user answered, by the id of the question.
+    Answers(HashMap<String, Vec<String>>),
 }
 
 impl Choice {

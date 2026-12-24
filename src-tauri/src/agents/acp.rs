@@ -1024,6 +1024,7 @@ impl Acp {
             preview: output,
             always: always.filter(|_| is_usual).map(|option| text(option, "/name").to_owned()),
             options: if is_usual { Vec::new() } else { own.collect() },
+            questions: Vec::new(),
         }));
     }
 }
@@ -1127,7 +1128,7 @@ impl Protocol for Acp {
         let (field, wanted) = match &choice {
             Choice::Once => ("/kind", "allow_once"),
             Choice::Always => ("/kind", "allow_always"),
-            Choice::Deny => ("/kind", "reject_once"),
+            Choice::Deny | Choice::Answers(_) => ("/kind", "reject_once"),
             Choice::Option(option) => ("/optionId", option.as_str()),
         };
         out.send(match options.iter().find(|option| text(option, field) == wanted) {

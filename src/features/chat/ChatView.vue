@@ -12,11 +12,12 @@ import AgentMessage from "./AgentMessage.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
-import type { Mention } from "./conversation";
+import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
 import EarlierSessions from "./EarlierSessions.vue";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentView from "./SubagentView.vue";
 import UserMessage from "./UserMessage.vue";
+import WaitingMessages from "./WaitingMessages.vue";
 
 /** Give it a key per chat. */
 const { chat, actions, findMentions, readMention } = defineProps<{
@@ -63,8 +64,19 @@ async function send(draft: Draft) {
   follow();
 }
 
+/** Back in the message box. What was there waits in its place. */
+function editWaiting(message: Question) {
+  chats.replaceWaiting(chat.id, message.id, composer.value?.take() ?? null);
+  composer.value?.restore(message);
+}
+
 /** The subagent whose work is shown instead of the chat. */
 const subagent = computed(() => chats.subagentsOf(chat).find(({ id }) => id === chats.shownSubagent) ?? null);
+
+function answer(approval: Approval, choice: Choice) {
+  chats.answerApproval(chat.id, approval, choice);
+  composer.value?.focus();
+}
 
 /** Shows the earlier sessions, in a chat that is still empty. */
 function resume() {
@@ -120,7 +132,7 @@ function startNew() {
             :is-last="i === chat.messages.length - 1"
             @retry="chats.retry(chat.id)"
             @stop="chats.stop(chat.id)"
-            @answer="(approval, choice) => chats.answerApproval(chat.id, approval, choice)"
+            @answer="answer"
             @reply="composer?.reply({ agent: message.agent, text: $event })"
             @branch="chats.branch(chat.id, message.id)"
             @open-subagent="chats.showSubagent(chat, $event)"
@@ -153,7 +165,16 @@ function startNew() {
         @clear="startNew"
         @set-up="chats.setUp(chat.id, $event)"
         @open-usage="emit('openUsage')"
-      />
+      >
+        <WaitingMessages
+          v-if="chat.queue.length > 0"
+          :messages="chat.queue"
+          :is-working="chat.isWorking"
+          @send="chats.sendNow(chat.id, $event)"
+          @edit="editWaiting"
+          @remove="chats.replaceWaiting(chat.id, $event, null)"
+        />
+      </Composer>
     </div>
   </section>
 </template>

@@ -31,6 +31,10 @@ const ROWS = {
     title: "Send messages with",
     description: "The other keys start a new line.",
   },
+  notifies: {
+    title: "Notifications",
+    description: "When an agent is done or needs you, while you are in another app.",
+  },
   editorFontSize: { title: "Text size", description: "In pixels, for every open file." },
   wrap: { title: "Wrap long lines", description: "Shows a long line on several lines. The file stays as it is." },
   fontSize: { title: "Text size", description: "In pixels, for every terminal." },
@@ -63,6 +67,7 @@ const shown = computed(() => ({
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
+  notifies: showsRow("notifies", "Chat"),
   editorFontSize: showsRow("editorFontSize", "Editor"),
   wrap: showsRow("wrap", "Editor"),
   fontSize: showsRow("fontSize", "Terminal"),
@@ -154,11 +159,14 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send" class="section">
+      <section v-if="shown.send || shown.notifies" class="section">
         <h2 class="section-title">Chat</h2>
         <div class="rows">
-          <SettingRow v-bind="ROWS.send">
+          <SettingRow v-if="shown.send" v-bind="ROWS.send">
             <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.notifies" v-bind="ROWS.notifies">
+            <Switch v-model="settings.notifies" :aria-label="ROWS.notifies.title" />
           </SettingRow>
         </div>
       </section>
