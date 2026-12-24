@@ -49,13 +49,14 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 
 ## T3 Code
 
-`.context/t3code/` is an open-source app (MIT) that runs the same agents. Look there first when an agent behaves in an unexpected way.
+`.context/t3code/` is an open-source app (MIT) that runs the same agents. Look there first when an agent behaves in an unexpected way. Not all of its files are in the folder: `git -C .context/t3code show HEAD:<path>` reads the others.
 
 ## Rules
 
 The user's current request comes before these.
 
 **Work**
+- Before you build anything, check if T3 Code has it (`.context/t3code/`). Learn from how it works, its commands and the problems that it solved, so that we do not reinvent it. The design stays ours.
 - Write the least code that solves the problem. Every changed line traces to the request.
 - Search for an existing function, component or token before you add one. Give a reason for each new dependency.
 - Never swallow an error. Tell the user what went wrong and how to fix it.
