@@ -13,3 +13,12 @@ export function shortAge(time: number, now: number): string {
   const [, size, unit] = UNITS.find(([limit]) => age < limit) ?? UNITS[UNITS.length - 1];
   return `${Math.floor(age / size)}${unit}`;
 }
+
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+/** Such as "2:14 PM", with the day when that was not today. */
+export function clockTime(time: number): string {
+  const isToday = new Date(time).toDateString() === new Date().toDateString();
+  return (isToday ? clock : day).format(time);
+}

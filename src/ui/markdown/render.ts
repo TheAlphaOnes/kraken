@@ -2,6 +2,7 @@ import { h, type VNodeChild } from "vue";
 import MarkdownIt, { type Token } from "markdown-it";
 import CodeBlock from "./CodeBlock.vue";
 import ExternalLink from "./ExternalLink.vue";
+import { isFileName } from "./local-links";
 import LocalPicture from "./LocalPicture.vue";
 
 // Raw HTML stays text. Everything becomes Vue nodes, so no markup is injected.
@@ -32,6 +33,15 @@ export function renderPage(source: string, page: PageActions): VNodeChild[] {
   tokens.forEach((token, i) => {
     const next = tokens[i + 1];
     if (token.type === "heading_open") token.attrSet("data-heading", headingName(next.content, names));
+  });
+  markTasks(tokens);
+  const body = renderTokens(tokens, page);
+  return front ? [h(CodeBlock, { code: front[1], language: "yaml" }), ...body] : body;
+}
+
+/** Notes on each list item that starts with a box whether it is done. */
+function markTasks(tokens: Token[]): void {
+  tokens.forEach((token, i) => {
     // A list item, its paragraph and then its words.
     const item = tokens[i - 2];
     const box = token.type === "inline" && item?.type === "list_item_open" && /^\[([ xX])\]\s/.exec(token.content);
@@ -40,8 +50,6 @@ export function renderPage(source: string, page: PageActions): VNodeChild[] {
     first.content = first.content.slice(box[0].length);
     item.meta = { isChecked: box[1] !== " ", line: item.map?.[0] ?? 0 };
   });
-  const body = renderTokens(tokens, page);
-  return front ? [h(CodeBlock, { code: front[1], language: "yaml" }), ...body] : body;
 }
 
 /** The names that GitHub gives to headings, so that links to them work. */
@@ -108,7 +116,9 @@ export function splitBlocks(source: string): string[] {
 }
 
 export function renderBlock(source: string): VNodeChild[] {
-  return renderTokens(parser.parse(source, {}));
+  const tokens = parser.parse(source, {});
+  markTasks(tokens);
+  return renderTokens(tokens);
 }
 
 const VOID_TAGS = new Set(["hr", "br"]);
@@ -142,15 +152,16 @@ function renderElement(token: Token, children: VNodeChild[], page?: PageActions)
   if (start !== null) attributes.start = start;
   const heading = token.attrGet("data-heading");
   if (heading !== null) attributes["data-heading"] = heading;
-  if (token.type === "list_item_open" && token.meta && page) {
+  if (token.type === "list_item_open" && token.meta) {
     const { isChecked, line } = token.meta as { isChecked: boolean; line: number };
     const box = h("input", {
       type: "checkbox",
       class: "check",
       checked: isChecked,
       "aria-label": "Done",
-      // The file decides, and shows it again.
-      onClick: (event: Event) => (event.preventDefault(), page.check(line)),
+      // A message only shows it. A file decides, and shows it again.
+      disabled: !page,
+      onClick: (event: Event) => (event.preventDefault(), page?.check(line)),
     });
     return h("li", { class: "task" }, [box, h("div", children)]);
   }
@@ -175,7 +186,9 @@ function renderLeaf(token: Token, page?: PageActions): VNodeChild {
         language: token.info.trim().split(/\s+/)[0] || undefined,
       });
     case "code_inline":
-      return h("code", token.content);
+      return !page && isFileName(token.content)
+        ? h(ExternalLink, { href: token.content }, () => h("code", token.content))
+        : h("code", token.content);
     case "softbreak":
       return "\n";
     case "image":
