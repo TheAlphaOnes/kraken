@@ -8,15 +8,17 @@ import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Fragment, Slice, type ResolvedPos } from "@tiptap/pm/model";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
-import { Add, ArrowUp, X } from "reicon-vue";
+import { Add, ArrowUp, FileText, Folder, X } from "reicon-vue";
+import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
+import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
 import { useProjectStore } from "../../project/project-store";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import AttachmentList from "../AttachmentList.vue";
-import { attachmentFromFile, attachmentFromPath, releasePreview } from "../attachments";
+import { attachmentFromFile, attachmentFromFolder, attachmentFromPath, releasePreview } from "../attachments";
 import type { Context, Draft } from "../chats-store";
 import type { Mention, Reply, UserMessage } from "../conversation";
 import QuotedReply from "../QuotedReply.vue";
@@ -214,7 +216,12 @@ function attachFiles(files: FileList | null | undefined): boolean {
 
 async function attachPaths(paths: string[]) {
   const known = new Set(attachments.value.map(({ path }) => path));
-  const added = await Promise.all(paths.filter((path) => !known.has(path)).map(attachmentFromPath));
+  const folders = new Set(await droppedFolders(paths));
+  const added = await Promise.all(
+    paths
+      .filter((path) => !known.has(path))
+      .map((path) => (folders.has(path) ? attachmentFromFolder(path) : attachmentFromPath(path))),
+  );
   attachments.value = [...attachments.value, ...added];
   focus();
 }
@@ -230,6 +237,28 @@ function pickFiles(event: Event) {
   attachFiles(input.files);
   input.value = ""; // The same file can be picked again.
   focus();
+}
+
+async function pickFolder() {
+  const path = await chooseFolder();
+  if (path && !attachments.value.some((item) => item.path === path))
+    attachments.value = [...attachments.value, attachmentFromFolder(path)];
+  focus();
+}
+
+/** Where the menu of the button is. Null while it is closed. */
+const attachMenu = shallowRef<{ x: number; y: number } | null>(null);
+const ATTACH_ITEMS = [
+  { label: "Files…", icon: FileText, run: () => picker.value?.click() },
+  { label: "Folder…", icon: Folder, run: () => void pickFolder() },
+];
+function openAttachMenu(event: MouseEvent) {
+  const { left, top } = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  attachMenu.value = { x: left, y: top - 4 };
+}
+function closeAttachMenu(isCancelled: boolean) {
+  attachMenu.value = null;
+  if (isCancelled) focus();
 }
 
 /** The agent still knows the whole reply, so the start of a long one is enough. */
@@ -281,7 +310,15 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
     />
     <EditorContent class="editor" :editor="editor" />
     <div class="row">
-      <IconButton :icon="Add" label="Attach files" @click="picker?.click()" />
+      <IconButton :icon="Add" label="Attach" aria-haspopup="menu" @click="openAttachMenu" />
+      <ContextMenu
+        v-if="attachMenu"
+        v-bind="attachMenu"
+        is-above
+        :items="ATTACH_ITEMS"
+        label="Attach"
+        @close="closeAttachMenu"
+      />
       <input
         ref="picker"
         class="file-picker"

@@ -27,6 +27,7 @@ import ProjectSearch from "../features/project/ProjectSearch.vue";
 import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
+import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
@@ -47,7 +48,7 @@ const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vu
 const ChangesView = defineAsyncComponent(() => import("../features/changes/ChangesView.vue"));
 const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
 
-const InboxView = defineAsyncComponent(() => import("../features/inbox/InboxView.vue"));
+const GithubView = defineAsyncComponent(() => import("../features/github/GithubView.vue"));
 const Scratchpad = defineAsyncComponent(() => import("../features/scratchpad/Scratchpad.vue"));
 const DrawingSessions = defineAsyncComponent(() => import("../features/diagrams/DrawingSessions.vue"));
 const TerminalSessions = defineAsyncComponent(() => import("../features/terminal/TerminalSessions.vue"));
@@ -57,7 +58,8 @@ const chatActions = useChatActions(activeView);
 
 const shell = useTemplateRef("shell");
 const tree = useTemplateRef("tree");
-const { openPath, folder, isCloning } = storeToRefs(useProjectStore());
+const projects = useProjectStore();
+const { openPath, folder, isCloning } = storeToRefs(projects);
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();
@@ -114,6 +116,15 @@ onMounted(() => ["focus", "blur"].forEach((name) => window.addEventListener(name
 onBeforeUnmount(() => ["focus", "blur"].forEach((name) => window.removeEventListener(name, lookAgain)));
 watchEffect(() => {
   chats.seenId = isInFront.value && activeView.value === "agent" ? (chat.value?.id ?? null) : null;
+});
+
+void onNotificationOpened(async (id) => {
+  const clicked = chats.allChats().find((chat) => chat.id === id);
+  if (!clicked) return;
+  await projects.open(clicked.project);
+  if (openPath.value !== clicked.project) return; // The project says why.
+  chats.open(clicked.id);
+  showChat();
 });
 
 /** Some views belong to no project. The other views show the one that is open. */
@@ -196,7 +207,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
-      <InboxView v-else-if="activeView === 'inbox'" @chat="showChat" />
+      <GithubView v-else-if="activeView === 'github'" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" @open="openFile" />
       <SettingsView v-else />

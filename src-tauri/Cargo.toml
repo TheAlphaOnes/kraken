@@ -61,6 +61,8 @@ rustix = { version = "1", default-features = false, features = ["std", "process"
 
 # Hides the window buttons with the left sidebar. Tauri has no API for it.
 [target.'cfg(target_os = "macos")'.dependencies]
+# Tells when the user clicks a notification, which the plugin of Tauri does not. The plugin builds with it already.
+mac-notification-sys = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
 # Turns off the accent menu, so held keys repeat.
 objc2 = "0.6"

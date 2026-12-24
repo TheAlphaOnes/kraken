@@ -18,14 +18,17 @@ export async function readDroppedPicture(path: string): Promise<File | null> {
   return new File([await invoke<ArrayBuffer>("dropped_file_read", { path })], name, { type });
 }
 
+/** Those of the dropped paths that are folders. */
+export const droppedFolders = (paths: string[]) => invoke<string[]>("dropped_folders", { paths });
+
+/** Asks for a folder. Null after a cancel. */
+export const chooseFolder = () => invoke<string | null>("folder_choose");
+
 /**
  * Reports the paths of files dropped on an element. The system hands file
  * drops to the window, not to the page, so DOM drop events never come.
  */
-export function useFileDrop(
-  element: Readonly<Ref<HTMLElement | null>>,
-  onDrop: (paths: string[]) => void,
-) {
+export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: (paths: string[]) => void) {
   const isOver = shallowRef(false);
   let stop: (() => void) | undefined;
   let isGone = false;

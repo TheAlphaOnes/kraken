@@ -29,12 +29,16 @@ export async function attachmentFromPath(path: string): Promise<Attachment> {
     // The agent can still open it by its path.
     console.error("Could not read the picture.", reason);
   }
-  return {
-    id: crypto.randomUUID(),
-    name: path.split(/[\\/]/).pop() || path,
-    path,
-  };
+  return byPath(path);
 }
+
+export const attachmentFromFolder = (path: string): Attachment => ({ ...byPath(path), isFolder: true });
+
+const byPath = (path: string): Attachment => ({
+  id: crypto.randomUUID(),
+  name: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+  path,
+});
 
 /** Frees the memory behind a thumbnail that is no longer shown. */
 export function releasePreview({ previewUrl }: Attachment): void {

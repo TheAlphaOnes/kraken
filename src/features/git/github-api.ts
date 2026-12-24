@@ -44,11 +44,38 @@ export interface Listed {
   url: string;
 }
 
-/** Something that waits for the user: a review, a problem with their own pull request, or their issue. */
-export interface Waiting extends Listed {
-  why: "review" | "failed" | "conflicts" | "changes" | "issue";
+export type ItemKind = "pullRequest" | "issue";
+/** `mine` are open ones that have to do with the user. */
+export type Which = "mine" | "open" | "closed";
+
+export interface Item extends Listed {
+  kind: ItemKind;
+  state: "open" | "draft" | "merged" | "closed";
+  labels: string[];
+  /** Why it waits for the user. Only known for `mine`. */
+  why: "review" | "failed" | "conflicts" | "changes" | null;
   /** As GitHub writes it. */
   updatedAt: string;
+}
+
+/** What somebody wrote under it. */
+export interface Remark {
+  author: string;
+  body: string;
+  verdict: "approved" | "changesRequested" | null;
+  writtenAt: string;
+}
+
+export interface ItemDetails extends Item {
+  body: string;
+  /** The oldest first. */
+  remarks: Remark[];
+  /** Only for a pull request, as are the branch and the counts. */
+  pullRequest: PullRequest | null;
+  branch: string;
+  additions: number;
+  deletions: number;
+  files: number;
 }
 
 /** `wait` takes back that GitHub merges it by itself. */
@@ -89,7 +116,11 @@ export function githubOf(project: string) {
     /** Empty when the repository is not on GitHub. */
     issues: () => invoke<Listed[]>("github_issues", { project }),
     /** Empty when the repository is not on GitHub. */
-    waiting: () => invoke<Waiting[]>("github_waiting", { project }),
+    items: (kind: ItemKind, which: Which) => invoke<Item[]>("github_items", { project, kind, which }),
+    read: (kind: ItemKind, number: number) => invoke<ItemDetails>("github_read", { project, kind, number }),
+    /** In the name of the user. */
+    comment: (kind: ItemKind, number: number, body: string) =>
+      invoke<void>("github_comment", { project, kind, number, body }),
     /** Makes a worktree with the branch of the pull request. */
     checkOut: (number: number) => invoke<Worktree>("github_check_out", { project, number }),
     /** Makes a repository on GitHub and pushes the open branch to it. */

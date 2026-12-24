@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { shallowRef } from "vue";
-import { FileText, X } from "reicon-vue";
+import { FileText, Folder, X } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import ImageViewer from "../../ui/ImageViewer.vue";
 import type { Attachment } from "./conversation";
@@ -44,7 +44,7 @@ const enlarged = shallowRef<{ name: string; source: string } | null>(null);
         </button>
       </template>
       <template v-else>
-        <FileText class="icon" :size="16" aria-hidden="true" />
+        <component :is="item.isFolder ? Folder : FileText" class="icon" :size="16" aria-hidden="true" />
         <span class="name">{{ item.name }}</span>
         <IconButton v-if="removable" :icon="X" :label="`Remove ${item.name}`" @click="emit('remove', item.id)" />
       </template>

@@ -42,6 +42,7 @@ interface SavedAttachment {
   id: string;
   name: string;
   path?: string;
+  isFolder?: boolean;
   type?: string;
   /** Base64. */
   data?: string;
@@ -82,8 +83,8 @@ async function toSaved(message: Message): Promise<object> {
 /** A chat is saved many times, and its files never change. */
 const encoded = new WeakMap<File, Promise<string>>();
 
-async function saveAttachment({ id, name, path, file }: Attachment): Promise<SavedAttachment> {
-  if (!file || file.size > LARGEST_FILE) return { id, name, path };
+async function saveAttachment({ id, name, path, isFolder, file }: Attachment): Promise<SavedAttachment> {
+  if (!file || file.size > LARGEST_FILE) return { id, name, path, isFolder };
   let data = encoded.get(file);
   if (!data) {
     data = toBase64(file);
@@ -153,8 +154,8 @@ function fromSaved(message: Message, endedAt: number): Message {
   throw new Error("The file of this chat is damaged.");
 }
 
-function loadAttachment({ id, name, path, type, data }: SavedAttachment): Attachment {
-  if (data === undefined) return { id, name, path };
+function loadAttachment({ id, name, path, isFolder, type, data }: SavedAttachment): Attachment {
+  if (data === undefined) return { id, name, path, isFolder };
   const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
   return { ...attachmentFromFile(new File([bytes], name, { type })), id, path };
 }

@@ -1,7 +1,8 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
-import { notify } from "../../lib/notify";
+import { notify, showCount } from "../../lib/notify";
+import { useSettingsStore } from "../../lib/settings";
 import { krakenOf } from "../project/kraken-api";
 import { gitOf, type Earlier } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
@@ -144,6 +145,13 @@ export const useChatsStore = defineStore("chats", () => {
     const last = messages[messages.length - 1];
     return last?.role === "agent" && last.approvals.length > 0;
   };
+
+  /** What the user has to look at, as a number on the icon of the app. */
+  const waitingCount = computed(() => {
+    const { notifiesOfAnswers, notifiesOfEnds } = useSettingsStore();
+    return allChats().filter((chat) => (isWaiting(chat) ? notifiesOfAnswers : notifiesOfEnds && chat.unseen)).length;
+  });
+  watch(waitingCount, showCount, { immediate: true });
 
   // Files
 
@@ -602,7 +610,7 @@ export const useChatsStore = defineStore("chats", () => {
         }
         applyEvent(message, event, Date.now());
         saveSoon(chat.id);
-        if (event.type === "approval") void notify("answer", `${event.agent ?? agent} needs your answer`, chat.title);
+        if (event.type === "approval") void notify("answer", `${event.agent ?? agent} needs your answer`, chat);
       }
       message.status = "done";
     } catch (reason) {
@@ -627,7 +635,7 @@ export const useChatsStore = defineStore("chats", () => {
     else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
     else if (message.status === "done" || message.status === "failed") {
       if (seenId.value !== chat.id) chat.unseen = message.status;
-      void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat.title);
+      void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat);
     }
   }
 
