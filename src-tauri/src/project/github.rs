@@ -72,13 +72,25 @@ pub struct Check {
 }
 
 /// One of the list.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
     number: u64,
     title: String,
     author: String,
     url: String,
+}
+
+/// Something on GitHub that waits for the user.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiting {
+    #[serde(flatten)]
+    item: Listed,
+    /// `review`, `failed`, `changes`, `conflicts` or `issue`.
+    why: &'static str,
+    /// As GitHub writes it, such as `2026-01-02T03:04:05Z`.
+    updated_at: String,
 }
 
 /// What a new pull request can begin with.
@@ -259,6 +271,30 @@ impl Gh {
         Ok(found.as_array().into_iter().flatten().map(read_listed).collect())
     }
 
+    /// What waits for the user here: reviews, their own pull requests with a problem, and their issues.
+    fn waiting(&self) -> Result<Vec<Waiting>, String> {
+        const FIELDS: &str = "number,title,author,url,updatedAt";
+        let mine = format!("{FIELDS},statusCheckRollup,reviewDecision,mergeable");
+        let asked: [&[&str]; 3] = [
+            &["pr", "list", "--limit", "50", "--search", "review-requested:@me draft:false", "--json", FIELDS],
+            &["pr", "list", "--limit", "50", "--author", "@me", "--json", &mine],
+            &["issue", "list", "--limit", "50", "--assignee", "@me", "--json", FIELDS],
+        ];
+        // At the same time, because each one takes a second.
+        let [reviews, mine, issues] = std::thread::scope(|scope| {
+            asked.map(|args| scope.spawn(|| self.json(args))).map(|answer| {
+                answer.join().unwrap_or_else(|_| Err("GitHub could not be asked.".to_owned()))
+            })
+        });
+        // A repository can have no issues at all.
+        let issues = issues.or_else(|error| if error.contains("disabled issues") { Ok(Value::Null) } else { Err(error) })?;
+        let all = |found: Value, why: fn(&Value) -> Option<&'static str>| -> Vec<Waiting> {
+            let read = |found: &Value| Some(Waiting { item: read_listed(found), why: why(found)?, updated_at: words_of(found, "updatedAt").to_owned() });
+            found.as_array().into_iter().flatten().filter_map(read).collect()
+        };
+        Ok([all(reviews?, |_| Some("review")), all(mine?, problem_of), all(issues, |_| Some("issue"))].concat())
+    }
+
     /// `gh` knows how to get the branch, also from a fork.
     fn check_out(&self, number: u64) -> Result<(), String> {
         self.run_for(None, &["pr", "checkout", &number.to_string()], b"").map(drop)
@@ -329,6 +365,18 @@ fn read_check(check: &Value) -> Check {
     };
     let named = |a, b| [words_of(check, a), words_of(check, b)].into_iter().find(|text| !text.is_empty()).unwrap_or_default().to_owned();
     Check { name: named("name", "context"), state, url: named("detailsUrl", "targetUrl") }
+}
+
+/// The first thing that the author has to do. `None` when others have to act.
+fn problem_of(found: &Value) -> Option<&'static str> {
+    let read = read_pull_request(found);
+    if read.checks.iter().any(|check| check.state == "failed") {
+        return Some("failed");
+    }
+    if read.has_conflicts {
+        return Some("conflicts");
+    }
+    read.review.filter(|review| *review == "changesRequested").map(|_| "changes")
 }
 
 fn read_listed(found: &Value) -> Listed {
@@ -691,6 +739,16 @@ pub async fn github_issues(projects: State<'_, Projects>, project: String) -> Re
     .await
 }
 
+/// Empty when the repository is not on GitHub.
+#[tauri::command]
+pub async fn github_waiting(projects: State<'_, Projects>, project: String) -> Result<Vec<Waiting>, String> {
+    with_root(projects, project, |root| match host_of(root, None)? {
+        Some(_) => Gh::find(root)?.waiting(),
+        None => Ok(Vec::new()),
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn github_check_out(
     app: AppHandle,
@@ -764,6 +822,26 @@ mod tests {
         assert!(read.is_blocked && !read.has_conflicts);
         let states: Vec<_> = read.checks.iter().map(|check| (check.name.as_str(), check.state)).collect();
         assert_eq!(states, [("test", "failed"), ("lint", "running"), ("deploy", "passed")]);
+    }
+
+    #[test]
+    fn finds_what_waits_for_the_user() {
+        let pair = Pair::new("gh-waiting");
+        let gh = fake(&pair, r#"case "$*" in
+            *review-requested*) echo '[{"number":1,"title":"Look","author":{"login":"ann"},"url":"u","updatedAt":"t"}]';;
+            *--author*) cat mine;;
+            *) echo "the 'o/r' repository has disabled issues" >&2; exit 1;;
+        esac"#);
+        let mut fine = found();
+        (fine["statusCheckRollup"], fine["reviewDecision"]) = (json!([]), json!("REVIEW_REQUIRED"));
+        let mut conflicts = fine.clone();
+        conflicts["mergeable"] = json!("CONFLICTING");
+        let mut changes = fine.clone();
+        changes["reviewDecision"] = json!("CHANGES_REQUESTED");
+        fs::write(pair.server.join("mine"), json!([found(), fine, conflicts, changes]).to_string()).unwrap();
+        let waiting = gh.waiting().unwrap();
+        let whys: Vec<_> = waiting.iter().map(|one| (one.item.number, one.why)).collect();
+        assert_eq!(whys, [(1, "review"), (12, "failed"), (12, "conflicts"), (12, "changes")]);
     }
 
     #[test]

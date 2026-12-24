@@ -67,6 +67,8 @@ export interface Chat {
   context?: Context;
   /** What its agents left running, and what ended a moment ago. Not saved, because they end with the app. */
   tasks: BackgroundTask[];
+  /** Its last reply ended while the user looked at something else. Not saved. */
+  unseen?: "done" | "failed";
   /** The port with the picture of its browser, while that is open. Not saved. */
   browser?: number;
 }
@@ -125,6 +127,13 @@ export const useChatsStore = defineStore("chats", () => {
     open(chat.id);
     shownSubagent.value = id;
   }
+
+  /** The chat that the user looks at now, while the app is in front. The app tells it. */
+  const seenId = shallowRef<string | null>(null);
+  watch(seenId, (id) => {
+    const chat = id && all.get(id);
+    if (chat) chat.unseen = undefined;
+  });
 
   /** The open chat shows its browser. */
   const isBrowserShown = shallowRef(false);
@@ -593,7 +602,7 @@ export const useChatsStore = defineStore("chats", () => {
         }
         applyEvent(message, event, Date.now());
         saveSoon(chat.id);
-        if (event.type === "approval") void notify(`${event.agent ?? agent} needs your answer`, chat.title);
+        if (event.type === "approval") void notify("answer", `${event.agent ?? agent} needs your answer`, chat.title);
       }
       message.status = "done";
     } catch (reason) {
@@ -616,8 +625,10 @@ export const useChatsStore = defineStore("chats", () => {
     const goesOn = hurried.delete(chat.id) || message.status === "done";
     if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
     else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
-    else if (message.status === "done") void notify(`${agent} is done`, chat.title);
-    else if (message.status === "failed") void notify(`${agent} could not finish`, chat.title);
+    else if (message.status === "done" || message.status === "failed") {
+      if (seenId.value !== chat.id) chat.unseen = message.status;
+      void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat.title);
+    }
   }
 
   function sendNext(chat: Chat): void {
@@ -736,6 +747,7 @@ export const useChatsStore = defineStore("chats", () => {
     runningTasks,
     shownSubagent,
     isBrowserShown,
+    seenId,
     showSubagent,
     isResuming,
     hasSession,

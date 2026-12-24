@@ -63,6 +63,18 @@ export interface FoundServer {
   isKnown: boolean;
 }
 
+/** For the browsers of new chats. */
+export interface BrowserSettings {
+  showsWindow: boolean;
+  keepsLogins: boolean;
+}
+
+export const browserApi = {
+  settings: () => invoke<BrowserSettings>("browser_settings"),
+  /** Without `keepsLogins`, those that were kept are removed. */
+  change: (settings: BrowserSettings) => invoke<void>("browser_change", { settings }),
+};
+
 export const serversApi = {
   list: (project: string) => invoke<Server[]>("server_list", { project }),
   /** Asks the user in a dialog of the system when it would run something new. False after a cancel. */
