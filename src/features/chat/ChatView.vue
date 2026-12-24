@@ -31,7 +31,7 @@ const { chat, actions, findMentions, readMention } = defineProps<{
   readMention: (mention: Mention) => Promise<Mention>;
 }>();
 
-const emit = defineEmits<{ openUsage: [] }>();
+const emit = defineEmits<{ openUsage: []; openChanges: [] }>();
 
 const { project } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
@@ -141,7 +141,7 @@ function startNew() {
         {{ chats.error }}
       </p>
       <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
-      <WorkspaceRow v-if="chat.isLoaded" :chat="chat" @close="composer?.focus()" />
+      <WorkspaceRow v-if="chat.isLoaded" :chat="chat" @close="composer?.focus()" @open-changes="emit('openChanges')" />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-if="chat.isLoaded"

@@ -231,7 +231,11 @@ fn tracked(root: &Path) -> Result<HashSet<String>, String> {
 }
 
 /// The Git of the user, as in their terminal, but nobody can answer it.
-fn run(root: &Path, patience: Option<Duration>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn run(root: &Path, patience: Option<Duration>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+    program::run("Git", command(root).args(args), patience, input)
+}
+
+pub(super) fn command(root: &Path) -> Command {
     let mut command = Command::new(environment::find("git").unwrap_or_else(|| "git".into()));
     command
         .current_dir(root)
@@ -243,9 +247,8 @@ fn run(root: &Path, patience: Option<Duration>, args: &[&str], input: &[u8]) -> 
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
         .env("NO_COLOR", "1")
-        .arg("--literal-pathspecs")
-        .args(args);
-    program::run("Git", &mut command, patience, input)
+        .arg("--literal-pathspecs");
+    command
 }
 
 #[tauri::command]
@@ -270,12 +273,12 @@ pub async fn git_discard(projects: State<'_, Projects>, project: String, paths: 
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::{super::git::tests::Repo, *};
 
-    fn ready(name: &str) -> Repo {
+    pub fn ready(name: &str) -> Repo {
         let repo = Repo::new(name);
         repo.git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
         repo.git(&["config", "user.name", "t"]);

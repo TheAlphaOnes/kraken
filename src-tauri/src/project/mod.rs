@@ -5,6 +5,7 @@ mod git;
 mod kraken;
 mod program;
 pub mod publish;
+pub mod remote;
 
 use std::{
     fs,

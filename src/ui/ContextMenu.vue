@@ -8,6 +8,8 @@ export interface MenuItem {
   shortcut?: string;
   /** It removes or deletes something. */
   isDanger?: boolean;
+  /** Why it cannot be chosen now. */
+  reason?: string;
   run: () => void;
 }
 
@@ -30,6 +32,7 @@ const place = shallowRef({ left: x, top: y });
 const options = () => [...(menu.value?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
 
 function choose(item: MenuItem) {
+  if (item.reason) return;
   emit("close", false);
   item.run();
 }
@@ -91,14 +94,17 @@ onBeforeUnmount(() => {
         :key="item.label"
         type="button"
         class="item"
-        :class="{ danger: item.isDanger }"
+        :class="{ danger: item.isDanger, off: item.reason }"
+        :aria-disabled="item.reason ? 'true' : undefined"
         role="menuitem"
         tabindex="-1"
         @mouseenter="($event.currentTarget as HTMLElement).focus()"
         @click="choose(item)"
       >
         <component :is="item.icon" v-if="item.icon" class="icon" :size="15" aria-hidden="true" />
-        <span class="label">{{ item.label }}</span>
+        <span class="label"
+          >{{ item.label }}<span v-if="item.reason" class="reason">{{ item.reason }}</span></span
+        >
         <kbd v-if="item.shortcut" class="shortcut">{{ item.shortcut }}</kbd>
       </button>
     </div>
@@ -130,7 +136,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  height: 28px;
+  min-height: 28px;
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-small);
@@ -175,5 +181,16 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: 12px;
   letter-spacing: 0.04em;
+}
+
+.item.off,
+.item.off:focus {
+  color: var(--text-tertiary);
+}
+
+.reason {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: 12px;
 }
 </style>

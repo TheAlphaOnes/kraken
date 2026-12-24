@@ -85,7 +85,7 @@ pub struct Head {
     /// `None` when a commit without a branch is open.
     pub(super) branch: Option<String>,
     /// The short name of the commit. `None` before the first one.
-    commit: Option<String>,
+    pub(super) commit: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

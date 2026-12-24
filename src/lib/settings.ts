@@ -37,6 +37,8 @@ export interface Settings {
   notifies: boolean;
   /** Names KrakenCode in the commits and pull requests that the agents write. */
   creditsKraken: boolean;
+  /** The button for a commit also pushes. The last choice of the user. */
+  pushesCommits: boolean;
   /** The name of a theme. One that does not exist shows the first theme. */
   theme: string;
   /** Off makes every movement happen at once, except what shows that work goes on. */
@@ -63,6 +65,7 @@ const DEFAULTS: Settings = {
   starredModels: {},
   notifies: true,
   creditsKraken: true,
+  pushesCommits: false,
   theme: "Kraken",
   animations: true,
   splash: true,
@@ -92,6 +95,7 @@ function load(): Settings {
     starredModels: asIdLists(saved.starredModels),
     notifies: asBoolean(saved.notifies, DEFAULTS.notifies),
     creditsKraken: asBoolean(saved.creditsKraken, DEFAULTS.creditsKraken),
+    pushesCommits: asBoolean(saved.pushesCommits, DEFAULTS.pushesCommits),
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     splash: asBoolean(saved.splash, DEFAULTS.splash),
