@@ -4,7 +4,7 @@ import { Check } from "reicon-vue";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import { effortLabel } from "../agents/effort";
 import PickerButton from "./PickerButton.vue";
-import { usePopup } from "./use-popup";
+import { usePopup } from "../../../ui/use-popup";
 
 const { setup } = defineProps<{ setup: Setup }>();
 const emit = defineEmits<{ close: []; change: [setup: Setup] }>();

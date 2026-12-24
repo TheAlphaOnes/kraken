@@ -5,7 +5,7 @@ import type { Agent } from "../agents/agent";
 import { NEARLY_USED, useLimitsStore } from "../agents/limits-store";
 import type { Context } from "../chats-store";
 import LimitMeter from "../LimitMeter.vue";
-import { usePopup } from "./use-popup";
+import { usePopup } from "../../../ui/use-popup";
 
 const { agent, context } = defineProps<{ agent: Agent; context?: Context }>();
 const emit = defineEmits<{ close: []; openUsage: [] }>();

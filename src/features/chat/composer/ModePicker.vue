@@ -4,7 +4,7 @@ import { Check, ShieldCheck, TriangleWarning } from "reicon-vue";
 import type { Mode } from "../agents/agent";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import PickerButton from "./PickerButton.vue";
-import { usePopup } from "./use-popup";
+import { usePopup } from "../../../ui/use-popup";
 
 /** How much the agent may do without asking. The modes are those of the agent. */
 const { setup } = defineProps<{ setup: Setup }>();

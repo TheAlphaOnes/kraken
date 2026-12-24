@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, shallowRef, useTemplateRef } from "vue";
-import { ArrowDown, ArrowUp, Check, ChevronDown, CircleArrowUp, PenSparkle } from "reicon-vue";
+import { ArrowDown, ArrowUp, Check, ChevronDown, CircleArrowUp, Github, PenSparkle } from "reicon-vue";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ContextMenu from "../../ui/ContextMenu.vue";
 import { useGitStore } from "../project/git-store";
-import { actionsFor, nextAction, type ActionId, type State } from "./next-step";
+import CreatePullRequest from "./CreatePullRequest.vue";
+import { useGithubStore } from "./github-store";
+import { actionsFor, nextAction, openPullRequest, type ActionId, type State } from "./next-step";
 import { usePublishStore } from "./publish-store";
+import PublishRepository from "./PublishRepository.vue";
 import PushDialog from "./PushDialog.vue";
 import { useSyncStore } from "./sync-store";
 
@@ -19,18 +22,29 @@ const { paths, agent } = defineProps<{
   agent?: string;
 }>();
 
-const ICONS = { commit: Check, commitAndPush: CircleArrowUp, push: ArrowUp, pull: ArrowDown };
+const ICONS = {
+  commit: Check,
+  commitAndPush: CircleArrowUp,
+  push: ArrowUp,
+  pull: ArrowDown,
+  pullRequest: Github,
+  publishRepository: Github,
+  setUpGithub: Github,
+};
 
 const publish = usePublishStore();
 const { work } = storeToRefs(publish);
 const { head } = storeToRefs(useGitStore());
 const { sync } = storeToRefs(useSyncStore());
+const github = useGithubStore();
+const { hub } = storeToRefs(github);
 const settings = useSettingsStore();
 const field = useTemplateRef<HTMLTextAreaElement>("field");
 
 const state = computed<State>(() => ({
   head: head.value,
   sync: sync.value,
+  hub: hub.value,
   picked: paths.length,
   hasMessage: work.value.message.trim() !== "",
 }));
@@ -38,12 +52,17 @@ const next = computed(() => nextAction(state.value, settings.pushesCommits));
 
 /** Waits for a yes, because it goes to the main branch. */
 const asked = shallowRef<ActionId | null>(null);
+const dialog = shallowRef<"pullRequest" | "publishRepository" | null>(null);
 
 function start(id: ActionId) {
   const branch = head.value?.branch;
   const sends = id === "push" || id === "commitAndPush";
   // The first branch of an empty server is nobody else's.
-  if (sends && branch && branch === sync.value?.defaultBranch) asked.value = id;
+  const open = openPullRequest(hub.value);
+  if (id === "pullRequest" && open) void github.openPage(open.url);
+  else if (id === "pullRequest" || id === "publishRepository") dialog.value = id;
+  else if (id === "setUpGithub") void github.setUp();
+  else if (sends && branch && branch === sync.value?.defaultBranch) asked.value = id;
   else void run(id);
 }
 
@@ -108,6 +127,9 @@ function handleKey(event: KeyboardEvent) {
     <p v-else-if="work.notice" class="text done" role="status">
       <span class="words">{{ work.notice.text }}</span>
       <button v-if="work.notice.undo" type="button" class="link" @click="publish.undo()">Undo</button>
+      <button v-if="work.notice.url" type="button" class="link" @click="github.openPage(work.notice.url)">
+        Open on GitHub
+      </button>
     </p>
     <textarea
       v-if="paths.length > 0 || work.message"
@@ -158,6 +180,8 @@ function handleKey(event: KeyboardEvent) {
       @push="(newBranch) => asked && run(asked, newBranch)"
       @cancel="asked = null"
     />
+    <CreatePullRequest v-if="dialog === 'pullRequest'" :agent="agent" @close="dialog = null" />
+    <PublishRepository v-if="dialog === 'publishRepository'" @close="dialog = null" />
   </section>
 </template>
 

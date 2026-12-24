@@ -238,11 +238,17 @@ export const useChatsStore = defineStore("chats", () => {
   /** Opens an empty chat. One that was never used is taken again. */
   function create(project: string): void {
     const unused = [...all.values()].find(
-      (chat) => chat.project === project && chat.isLoaded && !chat.isSaved && chat.messages.length === 0,
+      (chat) =>
+        chat.project === project && chat.isLoaded && !chat.isSaved && !chat.worktree && chat.messages.length === 0,
     );
     // An empty chat takes the last choices, also one that waited.
     if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
     open((unused ?? add(project)).id);
+  }
+
+  /** Opens an empty chat that works in a worktree which is already there. */
+  function createIn(project: string, worktree: string): void {
+    open(add(project, { worktree }).id);
   }
 
   /** The open chat is empty, and shows the sessions that the agents already have. */
@@ -615,6 +621,7 @@ export const useChatsStore = defineStore("chats", () => {
     load,
     open,
     create,
+    createIn,
     branch,
     rename,
     remove,

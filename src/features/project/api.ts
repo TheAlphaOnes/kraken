@@ -29,6 +29,8 @@ export const projectApi = {
   list: () => invoke<{ projects: ProjectInfo[]; open: string | null }>("project_list"),
   /** Asks for a folder and adds it to the list. Null after a cancel. */
   choose: () => invoke<ProjectInfo | null>("project_choose"),
+  /** Asks where, and gets a repository of the internet there. Null after a cancel. */
+  clone: (address: string) => invoke<ProjectInfo | null>("project_clone", { address }),
   open: (project: string) => invoke<void>("project_open", { project }),
   /** Watches the worktree of the chat in front too, or none. */
   enter: (worktree: string | null) => invoke<void>("project_enter", { worktree }),

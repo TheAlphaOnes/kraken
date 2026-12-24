@@ -1,0 +1,82 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/** Mirrors `src-tauri/src/project/github.rs`. */
+
+export interface Check {
+  name: string;
+  state: "passed" | "failed" | "running" | "skipped";
+  url: string;
+}
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  url: string;
+  state: "open" | "merged" | "closed";
+  isDraft: boolean;
+  base: string;
+  /** Null when nobody has to look. */
+  review: "approved" | "changesRequested" | "needed" | null;
+  hasConflicts: boolean;
+  /** The rules of the repository do not allow a merge yet. */
+  isBlocked: boolean;
+  /** The last commit that is in it. */
+  commit: string;
+  checks: Check[];
+}
+
+/** Whether the user can work with GitHub in a folder. */
+export type Hub =
+  | { type: "elsewhere" }
+  /** The commands are for a terminal. */
+  | { type: "missing"; command: string | null; url: string }
+  | { type: "signedOut"; command: string }
+  | { type: "ready"; pullRequest: PullRequest | null };
+
+/** A pull request or an issue in a list. */
+export interface Listed {
+  number: number;
+  title: string;
+  author: string;
+  url: string;
+}
+
+export type MergeMethod = "squash" | "merge" | "rebase";
+
+export interface NewPullRequest {
+  title: string;
+  body: string;
+  base: string;
+  isDraft: boolean;
+}
+
+/** Takes the path of a project or of a worktree. */
+export function githubOf(project: string) {
+  return {
+    look: () => invoke<Hub>("github_look", { project }),
+    /** What a new pull request can begin with. Without a base, the main branch. */
+    draft: (base?: string) => invoke<{ title: string; body: string; base: string }>("github_draft", { project, base }),
+    /** An agent writes the title and the text, with a small model. */
+    write: (agent: string, base: string, credits: boolean) =>
+      invoke<{ title: string; body: string }>("agent_write_pull_request", { project, agent, base, credits }),
+    /** Returns the open one when the branch already has it. */
+    create: (branch: string, pullRequest: NewPullRequest) =>
+      invoke<PullRequest>("github_create", { project, branch, pullRequest }),
+    /** Those that the repository allows, the preferred one first. */
+    methods: () => invoke<MergeMethod[]>("github_methods", { project }),
+    /** Fails when somebody pushed after `commit`. */
+    merge: (number: number, method: MergeMethod, commit: string) =>
+      invoke<void>("github_merge", { project, number, method, commit }),
+    /** The checks that failed, as a message for an agent. */
+    failures: () => invoke<string>("github_failures", { project }),
+    /** What the reviewers wrote and nobody marked as done, as a message for an agent. */
+    comments: () => invoke<string>("github_comments", { project }),
+    pullRequests: () => invoke<Listed[]>("github_pull_requests", { project }),
+    /** Empty when the repository is not on GitHub. */
+    issues: () => invoke<Listed[]>("github_issues", { project }),
+    /** Makes a worktree with the branch of the pull request. */
+    checkOut: (number: number) => invoke<{ path: string; branch: string }>("github_check_out", { project, number }),
+    /** Makes a repository on GitHub and pushes the open branch to it. */
+    publish: (name: string, isPrivate: boolean) => invoke<void>("github_publish", { project, name, isPrivate }),
+  };
+}

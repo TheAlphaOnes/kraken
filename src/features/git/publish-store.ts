@@ -4,11 +4,16 @@ import { useSettingsStore } from "../../lib/settings";
 import { gitOf } from "../project/git-api";
 import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
+import { githubOf, type NewPullRequest } from "./github-api";
+import { useGithubStore } from "./github-store";
 import { publishOf } from "./publish-api";
+import { useSyncStore } from "./sync-store";
 
 export interface Notice {
   text: string;
   undo?: () => Promise<void>;
+  /** A page to open. */
+  url?: string;
 }
 
 /** What goes on in one folder. It stays when the user opens another chat meanwhile. */
@@ -26,6 +31,8 @@ export const usePublishStore = defineStore("publish", () => {
   const { folder } = storeToRefs(useProjectStore());
   const git = useGitStore();
   const settings = useSettingsStore();
+  const github = useGithubStore();
+  const sync = useSyncStore();
 
   const byFolder = reactive(new Map<string, Work>());
   function workOf(place: string): Work {
@@ -35,7 +42,8 @@ export const usePublishStore = defineStore("publish", () => {
   }
   const work = computed(() => workOf(folder.value ?? ""));
 
-  const textOf = (reason: unknown) => String(reason).replace(/^Git: ((error|fatal): )?/, "");
+  /** Without the name of the program, which says nothing to the user. */
+  const textOf = (reason: unknown) => String(reason).replace(/^(Git|GitHub): ((error|fatal): )?/, "");
 
   /** One thing at a time in a folder. True when it went well. */
   async function run(doing: string, task: (place: string, work: Work) => Promise<Notice | null>): Promise<boolean> {
@@ -78,6 +86,24 @@ export const usePublishStore = defineStore("publish", () => {
         .push(branch)
         .catch((reason) => Promise.reject(`Committed, but not pushed. ${textOf(reason)}`));
       return { text: `Committed and pushed “${branch}”` };
+    });
+  }
+
+  /** Pushes first when there is something to push. */
+  function createPullRequest(pullRequest: NewPullRequest): Promise<boolean> {
+    return run("Creating…", async (place) => {
+      const branch = git.head?.branch ?? "";
+      if (!sync.sync?.isPublished || sync.sync.ahead > 0) await publishOf(place).push(branch);
+      const { number, url } = await githubOf(place).create(branch, pullRequest);
+      void github.look();
+      return { text: `Pull request #${number} is open`, url };
+    });
+  }
+
+  function publishRepository(name: string, isPrivate: boolean): Promise<boolean> {
+    return run("Publishing…", async (place) => {
+      await githubOf(place).publish(name, isPrivate);
+      return { text: `“${name}” is on GitHub` };
     });
   }
 
@@ -139,5 +165,17 @@ export const usePublishStore = defineStore("publish", () => {
     return null;
   }
 
-  return { work, commit, commitAndPush, push, pull, discard, undo, writeMessage };
+  return {
+    work,
+    commit,
+    commitAndPush,
+    push,
+    pull,
+    createPullRequest,
+    publishRepository,
+    textOf,
+    discard,
+    undo,
+    writeMessage,
+  };
 });

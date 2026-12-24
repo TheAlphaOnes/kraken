@@ -189,6 +189,13 @@ function restore(message: UserMessage) {
   focus();
 }
 
+/** Adds to what is there. */
+function append(content: UserMessage["content"]) {
+  drafts.append(chatId, content);
+  editor.value?.commands.setContent(savedDocument.value, { emitUpdate: true });
+  focus();
+}
+
 function attachFiles(files: FileList | null | undefined): boolean {
   if (!files?.length) return false;
   attachments.value = [...attachments.value, ...Array.from(files, attachmentFromFile)];
@@ -233,7 +240,7 @@ function focus() {
 }
 
 onMounted(() => editor.value?.commands.focus("end"));
-defineExpose({ focus, attachPaths, reply, take, restore });
+defineExpose({ focus, attachPaths, reply, take, restore, append });
 </script>
 
 <template>

@@ -1,8 +1,8 @@
 /** What a chat holds. Free of Vue and of any agent, so both can change. */
 
 export interface Mention {
-  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path. */
-  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill";
+  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path, for an issue its page. */
+  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill" | "issue";
   id: string;
   label: string;
   /** What a terminal showed when the message was sent. */

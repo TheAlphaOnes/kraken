@@ -17,8 +17,8 @@ use crate::agents::environment;
 /// A hook can run all tests of the project.
 const COMMIT_TIME: Duration = Duration::from_secs(600);
 /// What an agent reads to write a message. In bytes.
-const LARGEST_SUMMARY: usize = 8_000;
-const LARGEST_DIFF: usize = 50_000;
+pub(super) const LARGEST_SUMMARY: usize = 8_000;
+pub(super) const LARGEST_DIFF: usize = 50_000;
 
 /// What the user began and did not finish, often because of conflicts.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -188,7 +188,7 @@ pub fn outline(root: &Path, paths: &[String]) -> Result<Outline, String> {
     })
 }
 
-fn cut(mut text: String, most: usize) -> String {
+pub(super) fn cut(mut text: String, most: usize) -> String {
     if text.len() > most {
         let end = (0..=most).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
         text.truncate(end);
@@ -236,7 +236,15 @@ pub(super) fn run(root: &Path, patience: Option<Duration>, args: &[&str], input:
 }
 
 pub(super) fn command(root: &Path) -> Command {
-    let mut command = Command::new(environment::find("git").unwrap_or_else(|| "git".into()));
+    let program = environment::find("git").unwrap_or_else(|| "git".into());
+    let mut command = plain_command(&program, root);
+    command.arg("--literal-pathspecs");
+    command
+}
+
+/// Also for a program that starts Git by itself.
+pub(super) fn plain_command(program: &Path, root: &Path) -> Command {
+    let mut command = Command::new(program);
     command
         .current_dir(root)
         .env_clear()
@@ -246,8 +254,7 @@ pub(super) fn command(root: &Path) -> Command {
         .env_remove("GIT_INDEX_FILE")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
-        .env("NO_COLOR", "1")
-        .arg("--literal-pathspecs");
+        .env("NO_COLOR", "1");
     command
 }
 

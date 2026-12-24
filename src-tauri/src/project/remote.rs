@@ -85,7 +85,10 @@ fn place_of(root: &Path, branch: &str) -> Result<Option<Place>, String> {
         Some(format!("refs/remotes/{remote}/{target}")).filter(|name| git::has_ref(root, name))
     };
     let format = "--format=%(upstream)%09%(upstream:remotename)%09%(upstream:remoteref)";
-    let upstream = first_line(&git::run(root, None, &["for-each-ref", format, &format!("refs/heads/{branch}")], b"")?);
+    let upstream = match branch {
+        "" => String::new(),
+        _ => first_line(&git::run(root, None, &["for-each-ref", format, &format!("refs/heads/{branch}")], b"")?),
+    };
     let upstream: Vec<_> = upstream.split('\t').collect();
     // `.` is a branch on this computer.
     let upstream = match upstream[..] {
@@ -97,8 +100,13 @@ fn place_of(root: &Path, branch: &str) -> Result<Option<Place>, String> {
     // Some get from one server and send to another, such as their fork.
     let sends_to = setting(&format!("branch.{branch}.pushRemote")).or_else(|| setting("remote.pushDefault"));
     if let Some(remote) = sends_to.filter(|to| upstream.is_none_or(|(_, remote, _)| remote != to)) {
-        let known = there(&remote, branch);
-        return Ok(Some(Place { remote, target: branch.to_owned(), known, is_new: false }));
+        // The branch of a fork can have another name here.
+        let target = setting(&format!("branch.{branch}.merge"))
+            .filter(|_| setting(&format!("branch.{branch}.remote")).is_some_and(|from| from == remote))
+            .and_then(|name| name.strip_prefix("refs/heads/").map(str::to_owned))
+            .unwrap_or_else(|| branch.to_owned());
+        let known = there(&remote, &target);
+        return Ok(Some(Place { remote, target, known, is_new: false }));
     }
     if let Some((known, remote, target)) = upstream
         // A branch made from the main one can track it, but does not belong there.
@@ -116,6 +124,20 @@ fn place_of(root: &Path, branch: &str) -> Result<Option<Place>, String> {
         known: there(remote, branch),
         is_new: true,
     }))
+}
+
+/// The server where a branch goes, or the one of the repository.
+pub fn remote_of(root: &Path, branch: &str) -> Result<Option<String>, String> {
+    Ok(place_of(root, branch)?.map(|place| place.remote))
+}
+
+/// What a branch is compared with: the one on the server, because the one here can be old.
+pub fn base_of(root: &Path, base: &str) -> Result<String, String> {
+    git::check_branch(root, base)?;
+    let branch = git::head(root)?.and_then(|head| head.branch).unwrap_or_default();
+    let remote = remote_of(root, &branch)?.map(|remote| format!("refs/remotes/{remote}/{base}"));
+    let all = [remote, Some(format!("refs/heads/{base}")), Some(format!("refs/remotes/{base}"))];
+    all.into_iter().flatten().find(|name| git::has_ref(root, name)).ok_or_else(|| format!("There is no branch “{base}”."))
 }
 
 pub fn default_branch(root: &Path, remote: &str) -> Option<String> {

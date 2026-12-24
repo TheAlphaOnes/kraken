@@ -2,20 +2,23 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, shallowRef, useId, useTemplateRef } from "vue";
 import { ArrowDown, ArrowUp, Check, Folder, FolderConnection } from "reicon-vue";
+import { useGithubStore } from "../git/github-store";
+import PullRequestChip from "../git/PullRequestChip.vue";
 import { useSyncStore } from "../git/sync-store";
 import { useGitStore } from "../project/git-store";
 import BranchPicker from "./BranchPicker.vue";
 import { useChatsStore, type Chat } from "./chats-store";
-import { usePopup } from "./composer/use-popup";
+import { usePopup } from "../../ui/use-popup";
 
 /** Where the agent works: the folder of the project or a worktree, and the branch. */
 const { chat } = defineProps<{ chat: Chat }>();
-const emit = defineEmits<{ close: []; openChanges: [] }>();
+const emit = defineEmits<{ close: []; openChanges: []; add: [text: string] }>();
 
 const chats = useChatsStore();
 const git = useGitStore();
 const { head } = storeToRefs(git);
 const { sync } = storeToRefs(useSyncStore());
+const { pullRequest } = storeToRefs(useGithubStore());
 
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
@@ -115,6 +118,13 @@ function handleKey(event: KeyboardEvent) {
       </Transition>
     </div>
 
+    <PullRequestChip
+      v-if="pullRequest && !chat.worktreeFrom"
+      class="pull-request"
+      :pull-request="pullRequest"
+      @add="emit('add', $event)"
+      @close="emit('close')"
+    />
     <button
       v-if="apartText"
       type="button"
@@ -128,6 +138,7 @@ function handleKey(event: KeyboardEvent) {
     </button>
     <BranchPicker
       v-if="start"
+      :project="chat.project"
       :folder="folder"
       :branch="chat.worktreeFrom ?? start"
       :is-base="chat.worktreeFrom !== undefined"
@@ -148,13 +159,16 @@ function handleKey(event: KeyboardEvent) {
   padding: 0 var(--space-2) var(--space-1);
 }
 
+.pull-request,
 .apart {
   flex: none;
   gap: var(--space-1);
   margin-left: auto;
 }
 
-/* They belong together, so the space between the two is their padding. */
+/* They belong together, so the space between them is their padding. */
+.pull-request + .apart,
+.pull-request + .picker,
 .apart + .picker {
   margin-left: calc(-1 * var(--space-3));
 }
