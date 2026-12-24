@@ -81,16 +81,73 @@ pub struct Listed {
     url: String,
 }
 
-/// Something on GitHub that waits for the user.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    PullRequest,
+    Issue,
+}
+
+impl Kind {
+    /// The command of `gh`.
+    fn word(self) -> &'static str {
+        match self {
+            Self::PullRequest => "pr",
+            Self::Issue => "issue",
+        }
+    }
+}
+
+/// Which ones a list has. `Mine` are open ones that have to do with the user.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Which {
+    Mine,
+    Open,
+    Closed,
+}
+
+/// A pull request or an issue, as a list shows it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Waiting {
+pub struct Item {
     #[serde(flatten)]
-    item: Listed,
-    /// `review`, `failed`, `changes`, `conflicts` or `issue`.
-    why: &'static str,
+    listed: Listed,
+    kind: &'static str,
+    /// `open`, `draft`, `merged` or `closed`.
+    state: String,
+    labels: Vec<String>,
+    /// Why it waits for the user: `review`, `failed`, `changes` or `conflicts`.
+    why: Option<&'static str>,
     /// As GitHub writes it, such as `2026-01-02T03:04:05Z`.
     updated_at: String,
+}
+
+/// One with everything that its page shows.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Details {
+    #[serde(flatten)]
+    item: Item,
+    body: String,
+    /// What people wrote under it, the oldest first.
+    remarks: Vec<Remark>,
+    /// Only for a pull request.
+    pull_request: Option<PullRequest>,
+    branch: String,
+    additions: u64,
+    deletions: u64,
+    files: u64,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remark {
+    author: String,
+    body: String,
+    /// `approved` or `changesRequested`, for a review that says so.
+    verdict: Option<&'static str>,
+    written_at: String,
 }
 
 /// What a new pull request can begin with.
@@ -149,8 +206,7 @@ impl Gh {
     }
 
     fn pull_request(&self) -> Result<Option<PullRequest>, String> {
-        const FIELDS: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,autoMergeRequest,statusCheckRollup";
-        match self.json(&["pr", "view", "--json", FIELDS]) {
+        match self.json(&["pr", "view", "--json", PULL_REQUEST]) {
             Ok(found) => Ok(Some(read_pull_request(&found))),
             Err(error) if error.contains("no pull requests found") => Ok(None),
             Err(error) => Err(error),
@@ -271,28 +327,53 @@ impl Gh {
         Ok(found.as_array().into_iter().flatten().map(read_listed).collect())
     }
 
-    /// What waits for the user here: reviews, their own pull requests with a problem, and their issues.
-    fn waiting(&self) -> Result<Vec<Waiting>, String> {
-        const FIELDS: &str = "number,title,author,url,updatedAt";
-        let mine = format!("{FIELDS},statusCheckRollup,reviewDecision,mergeable");
-        let asked: [&[&str]; 3] = [
-            &["pr", "list", "--limit", "50", "--search", "review-requested:@me draft:false", "--json", FIELDS],
-            &["pr", "list", "--limit", "50", "--author", "@me", "--json", &mine],
-            &["issue", "list", "--limit", "50", "--assignee", "@me", "--json", FIELDS],
-        ];
-        // At the same time, because each one takes a second.
-        let [reviews, mine, issues] = std::thread::scope(|scope| {
-            asked.map(|args| scope.spawn(|| self.json(args))).map(|answer| {
-                answer.join().unwrap_or_else(|_| Err("GitHub could not be asked.".to_owned()))
-            })
-        });
-        // A repository can have no issues at all.
-        let issues = issues.or_else(|error| if error.contains("disabled issues") { Ok(Value::Null) } else { Err(error) })?;
-        let all = |found: Value, why: fn(&Value) -> Option<&'static str>| -> Vec<Waiting> {
-            let read = |found: &Value| Some(Waiting { item: read_listed(found), why: why(found)?, updated_at: words_of(found, "updatedAt").to_owned() });
-            found.as_array().into_iter().flatten().filter_map(read).collect()
+    fn items(&self, kind: Kind, which: Which) -> Result<Vec<Item>, String> {
+        const FIELDS: &str = "number,title,author,url,state,labels,updatedAt";
+        let pulls = format!("{FIELDS},isDraft");
+        // The checks make the answer slow, so only those of the user have them.
+        let checked = format!("{pulls},statusCheckRollup,reviewDecision,mergeable");
+        let list = |fields: &str, more: &[&str]| {
+            self.json(&[&[kind.word(), "list", "--limit", "50", "--json", fields], more].concat())
         };
-        Ok([all(reviews?, |_| Some("review")), all(mine?, problem_of), all(issues, |_| Some("issue"))].concat())
+        let read = |found: &Value, why: fn(&Value) -> Option<&'static str>| -> Vec<Item> {
+            found.as_array().into_iter().flatten().map(|one| read_item(one, kind, why(one))).collect()
+        };
+        let state = if which == Which::Closed { "closed" } else { "open" };
+        match (kind, which) {
+            (Kind::PullRequest, Which::Mine) => {
+                // At the same time, because each one takes a second.
+                let (reviews, mine) = std::thread::scope(|scope| {
+                    let reviews = scope.spawn(|| list(&pulls, &["--search", "review-requested:@me draft:false"]));
+                    let mine = list(&checked, &["--author", "@me"]);
+                    (reviews.join().unwrap_or_else(|_| Err("GitHub could not be asked.".to_owned())), mine)
+                });
+                Ok([read(&reviews?, |_| Some("review")), read(&mine?, problem_of)].concat())
+            }
+            (Kind::PullRequest, _) => Ok(read(&list(&pulls, &["--state", state])?, |_| None)),
+            (Kind::Issue, _) => {
+                let more: &[&str] = if which == Which::Mine { &["--search", "involves:@me"] } else { &["--state", state] };
+                match list(FIELDS, more) {
+                    // A repository can have no issues at all.
+                    Err(error) if error.contains("disabled issues") => Ok(Vec::new()),
+                    found => Ok(read(&found?, |_| None)),
+                }
+            }
+        }
+    }
+
+    fn read(&self, kind: Kind, number: u64) -> Result<Details, String> {
+        let fields = match kind {
+            Kind::PullRequest => format!("{PULL_REQUEST},author,labels,updatedAt,body,comments,reviews,headRefName,additions,deletions,changedFiles"),
+            Kind::Issue => "number,title,author,url,state,labels,updatedAt,body,comments".to_owned(),
+        };
+        self.json(&[kind.word(), "view", &number.to_string(), "--json", &fields]).map(|found| read_details(&found, kind))
+    }
+
+    fn comment(&self, kind: Kind, number: u64, body: &str) -> Result<(), String> {
+        if body.trim().is_empty() {
+            return Err("Write something first.".to_owned());
+        }
+        self.run(&[kind.word(), "comment", &number.to_string(), "--body-file", "-"], body.as_bytes()).map(drop)
     }
 
     /// `gh` knows how to get the branch, also from a fork.
@@ -310,6 +391,9 @@ impl Gh {
         self.run_for(None, &["repo", "create", name, who, "--source", ".", "--remote", "origin", "--push"], b"").map(drop)
     }
 }
+
+/// What `read_pull_request` needs.
+const PULL_REQUEST: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,autoMergeRequest,statusCheckRollup";
 
 const NO_PULL_REQUEST: &str = "This branch has no pull request.";
 
@@ -385,6 +469,52 @@ fn read_listed(found: &Value) -> Listed {
         title: words_of(found, "title").to_owned(),
         author: words_of(&found["author"], "login").to_owned(),
         url: words_of(found, "url").to_owned(),
+    }
+}
+
+fn read_item(found: &Value, kind: Kind, why: Option<&'static str>) -> Item {
+    let state = if found["isDraft"] == true && found["state"] == "OPEN" { "draft".to_owned() } else { words_of(found, "state").to_lowercase() };
+    Item {
+        listed: read_listed(found),
+        kind: if kind == Kind::Issue { "issue" } else { "pullRequest" },
+        state,
+        labels: found["labels"].as_array().into_iter().flatten().map(|label| words_of(label, "name").to_owned()).collect(),
+        why,
+        updated_at: words_of(found, "updatedAt").to_owned(),
+    }
+}
+
+fn read_details(found: &Value, kind: Kind) -> Details {
+    let all = |name: &str| found[name].as_array().cloned().unwrap_or_default();
+    let mut remarks: Vec<_> = [all("comments"), all("reviews")].concat().iter().map(read_remark).collect();
+    // A review often has only comments on lines, and no words of its own.
+    remarks.retain(|remark| !remark.body.is_empty() || remark.verdict.is_some());
+    // GitHub writes all times in the same way, so their order is that of the letters.
+    remarks.sort_by(|a, b| a.written_at.cmp(&b.written_at));
+    let count = |name: &str| found[name].as_u64().unwrap_or_default();
+    Details {
+        item: read_item(found, kind, None),
+        body: words_of(found, "body").trim().to_owned(),
+        remarks,
+        pull_request: (kind == Kind::PullRequest).then(|| read_pull_request(found)),
+        branch: words_of(found, "headRefName").to_owned(),
+        additions: count("additions"),
+        deletions: count("deletions"),
+        files: count("changedFiles"),
+    }
+}
+
+/// A comment or a review.
+fn read_remark(found: &Value) -> Remark {
+    Remark {
+        author: words_of(&found["author"], "login").to_owned(),
+        body: words_of(found, "body").trim().to_owned(),
+        verdict: match words_of(found, "state") {
+            "APPROVED" => Some("approved"),
+            "CHANGES_REQUESTED" => Some("changesRequested"),
+            _ => None,
+        },
+        written_at: [words_of(found, "createdAt"), words_of(found, "submittedAt")].concat(),
     }
 }
 
@@ -741,12 +871,29 @@ pub async fn github_issues(projects: State<'_, Projects>, project: String) -> Re
 
 /// Empty when the repository is not on GitHub.
 #[tauri::command]
-pub async fn github_waiting(projects: State<'_, Projects>, project: String) -> Result<Vec<Waiting>, String> {
-    with_root(projects, project, |root| match host_of(root, None)? {
-        Some(_) => Gh::find(root)?.waiting(),
+pub async fn github_items(projects: State<'_, Projects>, project: String, kind: Kind, which: Which) -> Result<Vec<Item>, String> {
+    with_root(projects, project, move |root| match host_of(root, None)? {
+        Some(_) => Gh::find(root)?.items(kind, which),
         None => Ok(Vec::new()),
     })
     .await
+}
+
+#[tauri::command]
+pub async fn github_read(projects: State<'_, Projects>, project: String, kind: Kind, number: u64) -> Result<Details, String> {
+    with_root(projects, project, move |root| Gh::find(root)?.read(kind, number)).await
+}
+
+/// In the name of the user, at their click.
+#[tauri::command]
+pub async fn github_comment(
+    projects: State<'_, Projects>,
+    project: String,
+    kind: Kind,
+    number: u64,
+    body: String,
+) -> Result<(), String> {
+    with_root(projects, project, move |root| Gh::find(root)?.comment(kind, number, &body)).await
 }
 
 #[tauri::command]
@@ -825,11 +972,12 @@ mod tests {
     }
 
     #[test]
-    fn finds_what_waits_for_the_user() {
-        let pair = Pair::new("gh-waiting");
+    fn lists_what_waits_for_the_user() {
+        let pair = Pair::new("gh-items");
         let gh = fake(&pair, r#"case "$*" in
-            *review-requested*) echo '[{"number":1,"title":"Look","author":{"login":"ann"},"url":"u","updatedAt":"t"}]';;
-            *--author*) cat mine;;
+            *review-requested*) echo '[{"number":1,"title":"Look","author":{"login":"ann"},"url":"u","state":"OPEN","updatedAt":"t"}]';;
+            pr*--author*) cat mine;;
+            pr*) echo '[{"number":2,"state":"OPEN","isDraft":true,"labels":[{"name":"bug"}]},{"number":3,"state":"MERGED"}]';;
             *) echo "the 'o/r' repository has disabled issues" >&2; exit 1;;
         esac"#);
         let mut fine = found();
@@ -839,9 +987,36 @@ mod tests {
         let mut changes = fine.clone();
         changes["reviewDecision"] = json!("CHANGES_REQUESTED");
         fs::write(pair.server.join("mine"), json!([found(), fine, conflicts, changes]).to_string()).unwrap();
-        let waiting = gh.waiting().unwrap();
-        let whys: Vec<_> = waiting.iter().map(|one| (one.item.number, one.why)).collect();
-        assert_eq!(whys, [(1, "review"), (12, "failed"), (12, "conflicts"), (12, "changes")]);
+        let whys: Vec<_> = gh.items(Kind::PullRequest, Which::Mine).unwrap().iter().map(|one| (one.listed.number, one.why)).collect();
+        assert_eq!(whys, [(1, Some("review")), (12, Some("failed")), (12, None), (12, Some("conflicts")), (12, Some("changes"))]);
+        let closed = gh.items(Kind::PullRequest, Which::Closed).unwrap();
+        assert_eq!((closed[0].state.as_str(), closed[0].labels[0].as_str(), closed[1].state.as_str()), ("draft", "bug", "merged"));
+        assert!(asked(&pair).contains("--state closed"));
+        assert_eq!(gh.items(Kind::Issue, Which::Mine), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn reads_one_with_its_remarks_and_comments_on_it() {
+        let pair = Pair::new("gh-read");
+        let mut one = found();
+        (one["body"], one["headRefName"], one["additions"]) = (json!("Why\r\n"), json!("port"), json!(5));
+        one["comments"] = json!([{ "author": { "login": "bo" }, "body": "Later", "createdAt": "2026-01-03T00:00:00Z" }]);
+        one["reviews"] = json!([
+            { "author": { "login": "ann" }, "body": "", "state": "APPROVED", "submittedAt": "2026-01-02T00:00:00Z" },
+            { "author": { "login": "ann" }, "body": "", "state": "COMMENTED", "submittedAt": "2026-01-01T00:00:00Z" },
+        ]);
+        fs::write(pair.server.join("one"), one.to_string()).unwrap();
+        let gh = fake(&pair, r#"case "$2" in view) cat one;; comment) cat > said;; esac"#);
+        let read = gh.read(Kind::PullRequest, 12).unwrap();
+        assert_eq!((read.body.as_str(), read.branch.as_str(), read.additions), ("Why", "port", 5));
+        let remarks: Vec<_> = read.remarks.iter().map(|remark| (remark.author.as_str(), remark.verdict)).collect();
+        assert_eq!(remarks, [("ann", Some("approved")), ("bo", None)]);
+        assert!(gh.read(Kind::Issue, 12).unwrap().pull_request.is_none());
+
+        assert!(gh.comment(Kind::Issue, 7, " \n").is_err());
+        gh.comment(Kind::Issue, 7, "--web `x`").unwrap();
+        assert_eq!(fs::read_to_string(pair.server.join("said")).unwrap(), "--web `x`");
+        assert!(asked(&pair).ends_with("issue comment 7 --body-file -\n"));
     }
 
     #[test]

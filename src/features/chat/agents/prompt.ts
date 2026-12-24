@@ -14,7 +14,9 @@ export async function toPrompt(
   const last = messages[messages.length - 1];
   if (last?.role !== "user") throw new Error("There is no message to answer.");
 
-  const paths = last.attachments.flatMap(({ path, file }) => (path && !file ? [`Attached file: ${path}`] : []));
+  const paths = last.attachments.flatMap(({ path, isFolder, file }) =>
+    path && !file ? [`Attached ${isFolder ? "folder" : "file"}: ${path}`] : [],
+  );
   const contents = await Promise.all(last.attachments.filter(({ file }) => file).map(readAttachment));
   const texts = contents.flatMap((content) => (content.type === "text" ? [content.text] : []));
   const images = contents.flatMap((content) => (content.type === "image" ? [content] : []));
