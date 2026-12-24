@@ -180,11 +180,16 @@ pub fn worktree_of(root: &Path, home: &Path, branch: &str) -> Result<Option<Work
     Ok(Some(Worktree { path: project_in(root, &folder, branch)?, branch: branch.to_owned() }))
 }
 
-/// A new branch and a new folder of that name.
-fn free_place(root: &Path, home: &Path, name: &str) -> Result<(String, PathBuf), String> {
+/// The folder with the worktrees of one project.
+pub fn home_of_worktrees(root: &Path, home: &Path) -> PathBuf {
     let project = slug(&root.file_name().unwrap_or_default().to_string_lossy(), "project");
     // Two projects can have the same name.
-    let home = home.join(format!("{project}-{:08x}", hash(root) as u32));
+    home.join(format!("{project}-{:08x}", hash(root) as u32))
+}
+
+/// A new branch and a new folder of that name.
+fn free_place(root: &Path, home: &Path, name: &str) -> Result<(String, PathBuf), String> {
+    let home = home_of_worktrees(root, home);
     fs::create_dir_all(&home).map_err(|error| format!("Could not make the folder of the worktrees: {error}"))?;
     (1..)
         .map(|count| if count == 1 { name.to_owned() } else { format!("{name}-{count}") })

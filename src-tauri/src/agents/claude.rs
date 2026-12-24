@@ -601,16 +601,18 @@ impl Protocol for Claude {
 
     fn connect(&mut self, bridge: &Bridge, program: &mut Program) {
         let environment = bridge.add_to_environment(program);
-        let server = json!({
+        let mut server = json!({
             "type": "stdio",
             "command": bridge.program,
             "args": [bridge::ARGUMENT],
             "env": environment,
-            "timeout": u64::try_from(PATIENCE.as_millis()).unwrap_or(u64::MAX),
         });
+        if bridge.is_own() {
+            server["timeout"] = json!(u64::try_from(PATIENCE.as_millis()).unwrap_or(u64::MAX));
+            program.arg(format!("--allowedTools=mcp__{}", bridge::SERVER));
+        }
         // Next to the servers of the user, not in place of them.
-        program.arg("--mcp-config").arg(json!({ "mcpServers": { bridge::SERVER: server } }).to_string());
-        program.arg(format!("--allowedTools=mcp__{}", bridge::SERVER));
+        program.arg("--mcp-config").arg(json!({ "mcpServers": { (bridge.name.as_str()): server } }).to_string());
     }
 
     fn start(&mut self, out: &mut Output) {

@@ -868,14 +868,19 @@ impl Protocol for Codex {
     }
 
     fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {
-        let server = json!({
+        let mut server = json!({
             "command": bridge.program,
             "args": [bridge::ARGUMENT],
             "env": Map::from_iter(bridge.environment().map(|(name, value)| (name.to_owned(), json!(value)))),
-            "tool_timeout_sec": PATIENCE.as_secs(),
         });
+        if bridge.is_own() {
+            server["tool_timeout_sec"] = json!(PATIENCE.as_secs());
+        } else {
+            // The first start of a server can load it from the web.
+            server["startup_timeout_sec"] = json!(bridge::START_TIME.as_secs());
+        }
         // Next to the servers of the user, not in place of them.
-        self.settings[format!("mcp_servers.{}", bridge::SERVER)] = server;
+        self.settings[format!("mcp_servers.{}", bridge.name)] = server;
     }
 
     fn start(&mut self, out: &mut Output) {

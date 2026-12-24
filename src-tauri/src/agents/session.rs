@@ -28,7 +28,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(driver: &Driver, root: &Path, credits: bool, earlier: Option<&str>, bridge: Option<&Bridge>, report: Report) -> Result<Arc<Self>, String> {
+    pub fn open(driver: &Driver, root: &Path, credits: bool, earlier: Option<&str>, bridges: &[Bridge], report: Report) -> Result<Arc<Self>, String> {
         let credit = credits.then_some(driver.credit);
         let mut command = driver.command(root)?;
         if let Some(credit) = credit {
@@ -39,7 +39,7 @@ impl Session {
             check_id(session)?;
             protocol.resume(session, &mut command);
         }
-        if let Some(bridge) = bridge {
+        for bridge in bridges {
             protocol.connect(bridge, &mut command);
         }
         let (process, received) = Process::spawn(&mut command)
@@ -147,7 +147,7 @@ mod tests {
         bridge.program = folder.join("kraken-code").to_string_lossy().into_owned();
         let listener = team.clone();
         let report = Box::new(move |event| listener.pass_on(event));
-        let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), has_team.then_some(&bridge), report).unwrap();
+        let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_team { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
         team.begin_reply(&Prompt::default());
         session

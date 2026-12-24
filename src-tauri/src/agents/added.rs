@@ -14,10 +14,12 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use super::{
     accounts,
-    acp::{self, quote},
+    acp,
     credit::Credit,
     driver::{Driver, built_in},
 };
+
+pub use super::acp::quote;
 
 const FILE: &str = "agents.json";
 const LONGEST_NAME: usize = 60;
@@ -107,7 +109,7 @@ impl Added {
 
 /// Control characters and those that change the direction of text could make the
 /// dialog show another command than the one that runs.
-fn is_hidden(letter: char) -> bool {
+pub fn is_hidden(letter: char) -> bool {
     letter.is_control() || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
@@ -188,6 +190,14 @@ pub async fn add(app: AppHandle, agent: Added, note: &str) -> Result<bool, Strin
     .map_err(|error| error.to_string())?
 }
 
+/// Puts the folder of the user in the place of `~`. No shell looks at it, so nothing else would do this.
+pub fn with_home(program: &str) -> String {
+    match (program.strip_prefix("~/"), env::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
+        _ => program.to_owned(),
+    }
+}
+
 /// Such as `custom-my-agent`. Counts on when it is taken.
 fn new_id(name: &str, taken: &[Added]) -> String {
     let letters = name.to_lowercase().chars().map(|letter| if letter.is_alphanumeric() { letter } else { '-' }).collect::<String>();
@@ -212,12 +222,7 @@ pub async fn agent_add(
     args: Vec<String>,
     environment: Vec<(String, String)>,
 ) -> Result<bool, String> {
-    let program = program.trim();
-    // No shell looks at it, so nothing else would do this.
-    let program = match (program.strip_prefix("~/"), env::home_dir()) {
-        (Some(rest), Some(home)) => home.join(rest).to_string_lossy().into_owned(),
-        _ => program.to_owned(),
-    };
+    let program = with_home(program.trim());
     let name = name.trim().to_owned();
     let id = new_id(&name, &list(&app)?);
     add(app, Added { id, name, program, args, environment, website: None, icon: None }, "").await

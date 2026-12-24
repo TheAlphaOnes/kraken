@@ -11,7 +11,7 @@ mod claude;
 mod codex;
 mod credit;
 mod cursor;
-mod driver;
+pub mod driver;
 pub mod environment;
 mod grok;
 mod history;
@@ -19,14 +19,14 @@ mod iso_time;
 mod opencode;
 mod past;
 mod preview;
-mod process;
-mod protocol;
+pub mod process;
+pub mod protocol;
 pub mod registry;
 mod sarvam;
-mod rpc;
-mod session;
-mod team;
-mod tool_server;
+pub mod rpc;
+pub mod session;
+pub mod team;
+pub mod tool_server;
 pub mod writer;
 
 use std::{
@@ -39,17 +39,21 @@ use std::{
     time::Duration,
 };
 
-pub use bridge::run_if_asked as ran_as_bridge;
-use driver::Driver;
+pub use bridge::{SERVER as OWN_NAME, run_if_asked as ran_as_bridge};
+pub use driver::Driver;
 use history::{Day, Spent};
 use past::{PastSession, Said};
 use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
 use team::Team;
+pub use team::is_own_tool;
 use tool_server::ToolServer;
 use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
 
-use crate::project::Projects;
+use crate::{
+    project::Projects,
+    servers::{self, Servers},
+};
 
 /// The app waits this long for each agent when it quits.
 const QUIT_TIME: Duration = Duration::from_millis(300);
@@ -220,6 +224,7 @@ pub async fn agent_open(
     app: AppHandle,
     agents: State<'_, Agents>,
     projects: State<'_, Projects>,
+    servers: State<'_, Servers>,
     project: String,
     agent: String,
     credits: bool,
@@ -230,6 +235,7 @@ pub async fn agent_open(
     // One that was removed meanwhile is left out.
     let others: Vec<_> = accounts::others_of(&agent, &others).filter_map(|other| added::find(&app, other).ok()).collect();
     let tools = agents.tools.clone();
+    let offered = servers.offered(&app, projects.owner(&projects.root(&project)?)?)?;
     let running = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {
             if let Err(error) = events.send(event) {
@@ -239,10 +245,18 @@ pub async fn agent_open(
         let others: Vec<_> = others.into_iter().filter(Driver::is_installed).collect();
         let has_others = !others.is_empty();
         let team = Team::new(root.clone(), credits, others, driver.tool_time, Box::new(report));
-        let bridge = if has_others { Some(tools.bridge(&team)?) } else { None };
+        let (server, folder) = (tools.clone(), root.clone());
+        team.connect(Box::new(move |team, driver| {
+            let bridges = offered.relays(driver, &folder).into_iter().map(|(name, relay)| server.bridge_to(team, name, relay));
+            bridges.filter_map(|bridge| bridge.inspect_err(|error| eprintln!("could not offer a tool server: {error}")).ok()).collect()
+        }));
+        let mut bridges = team.bridges(driver);
+        if has_others && !servers::is_managed(driver) {
+            bridges.push(tools.bridge(&team)?);
+        }
         let listener = team.clone();
         let session =
-            Session::open(driver, &root, credits, earlier.as_deref(), bridge.as_ref(), Box::new(move |event| listener.pass_on(event)))?;
+            Session::open(driver, &root, credits, earlier.as_deref(), &bridges, Box::new(move |event| listener.pass_on(event)))?;
         Ok(Arc::new(Running { session, team }))
     })
     .await?;
