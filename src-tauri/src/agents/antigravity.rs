@@ -23,6 +23,8 @@ pub fn driver() -> Driver {
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(Antigravity))),
         listing: acp::listing,
         offer: acp::offer,
+        limits: None,
+        history: None,
     }
 }
 
@@ -87,13 +89,14 @@ mod tests {
         assert_eq!(receive(&mut agent, command(json!({ "CommandLine": "make", "Cwd": "/app" }))).events, [start]);
         let usage = || update(json!({ "sessionUpdate": "usage_update", "used": 9000, "size": 1048576 }));
         assert!(receive(&mut agent, serde_json::from_str(ANSWERED).unwrap()).events.is_empty());
-        assert!(receive(&mut agent, usage()).events.is_empty(), "the command still runs");
+        assert!(!receive(&mut agent, usage()).events.contains(&Event::Done), "the command still runs");
         assert_eq!(agent.patience(), None);
         let end = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed" });
         assert_eq!(receive(&mut agent, update(end)).events.len(), 1);
         let text = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Built." } });
         assert_eq!(receive(&mut agent, update(text)).events, [Event::Text { text: "Built.".into() }]);
-        assert_eq!(receive(&mut agent, usage()).events, [Event::Done]);
+        let context = Event::Context { used: 9000, size: Some(1_048_576) };
+        assert_eq!(receive(&mut agent, usage()).events, [context, Event::Done]);
     }
 
     #[test]

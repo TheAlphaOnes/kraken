@@ -2010,6 +2010,7 @@ dependencies = [
  "image",
  "libghostty-vt",
  "libghostty-vt-sys",
+ "memchr",
  "notify",
  "objc2",
  "objc2-app-kit",

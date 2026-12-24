@@ -80,6 +80,8 @@ pub fn run() {
             agents::agent_listing,
             agents::agent_sign_in,
             agents::agent_offer,
+            agents::agent_limits,
+            agents::agent_history,
             agents::agent_open,
             agents::agent_prompt,
             agents::agent_answer,

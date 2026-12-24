@@ -19,6 +19,7 @@ import type { ViewId } from "./views";
 const DiagramView = defineAsyncComponent(() => import("../features/diagrams/DiagramView.vue"));
 const TerminalView = defineAsyncComponent(() => import("../features/terminal/TerminalView.vue"));
 const SettingsView = defineAsyncComponent(() => import("../features/settings/SettingsView.vue"));
+const UsageView = defineAsyncComponent(() => import("../features/usage/UsageView.vue"));
 const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vue"));
 const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
 
@@ -44,9 +45,9 @@ function openFile(path: string) {
   void open(path);
 }
 
-/** The settings belong to no project. The other views show the one that is open. */
+/** The settings and the usage belong to no project. The other views show the one that is open. */
 function showProject() {
-  if (activeView.value === "settings") activeView.value = "agent";
+  if (activeView.value === "settings" || activeView.value === "usage") activeView.value = "agent";
 }
 
 async function findFile() {
@@ -87,6 +88,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
           :actions="chatActions"
           :find-mentions="findMentions"
           :read-mention="readMention"
+          @open-usage="activeView = 'usage'"
         >
           <template #empty>
             <WelcomeBanner />
@@ -97,6 +99,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <EditorView v-else-if="activeView === 'editor'" />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="openPath ?? ''" />
+      <UsageView v-else-if="activeView === 'usage'" />
       <SettingsView v-else />
     </ViewStage>
 
