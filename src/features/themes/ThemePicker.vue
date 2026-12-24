@@ -45,7 +45,7 @@ function confirmRemoval() {
           @change="choose(theme)"
         />
         <!-- The attribute and the style give the picture the theme's own colors. -->
-        <span class="picture" :data-theme="theme.base" :style="tokens(theme)" aria-hidden="true">
+        <span class="picture" :data-base="theme.base" :style="tokens(theme)" aria-hidden="true">
           <span class="page">
             <span class="line strong" />
             <span class="line" />
