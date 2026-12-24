@@ -3,7 +3,7 @@ import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { notify } from "../../lib/notify";
 import { krakenOf } from "../project/kraken-api";
-import { gitOf } from "../project/git-api";
+import { gitOf, type Earlier } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, Connection, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
@@ -20,6 +20,7 @@ import {
   closeReply,
   type AgentMessage,
   type Approval,
+  type ChangedFiles,
   type Choice,
   type Message,
   type Subagent,
@@ -58,6 +59,8 @@ export interface Chat {
   worktreeFrom?: string;
   /** Of the agent that answered last. It goes on there, also after a restart. */
   session?: AgentSession;
+  /** An earlier message that is in the message box again, and what was in the box before. Not saved. */
+  editing?: { id: string; before: Draft | null };
   /** How full the memory of the agent is. Not saved, because the agent tells it again. */
   context?: Context;
 }
@@ -284,8 +287,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /**
    * Goes on in a new chat, up to and with one message, or with all of them. The
-   * two chats share nothing after that. A message of the user goes back to the
-   * message box, to ask it in another way.
+   * two chats share nothing after that.
    */
   async function branch(id: string, from?: string): Promise<void> {
     const chat = all.get(id);
@@ -298,13 +300,9 @@ export const useChatsStore = defineStore("chats", () => {
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
       const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
-      const last = messages[messages.length - 1];
-      const asked = from && last?.role === "user" ? last : null;
-      if (asked) messages.pop();
       // One without messages gets its name from the first one.
       const known = messages.length > 0 ? { ...header, messages, branchOf: title } : {};
       const created = add(project, { ...known, worktree, setup: { ...setup } });
-      if (asked) drafts.restore(created.id, asked);
       open(created.id);
       await save(created.id);
     } catch (reason) {
@@ -449,6 +447,27 @@ export const useChatsStore = defineStore("chats", () => {
     waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
   }
 
+  /** An agent can work without it, so a failure only takes the undo away. */
+  async function remember(place: string): Promise<ChangedFiles | undefined> {
+    try {
+      const before = await gitOf(place).snapshot();
+      return before ? { place, before, paths: [] } : undefined;
+    } catch (reason) {
+      console.error("Could not remember the files before the reply.", reason);
+    }
+  }
+
+  /** Nothing for a reply that changed no files. */
+  async function compare({ place, before }: ChangedFiles): Promise<ChangedFiles | undefined> {
+    try {
+      const after = (await gitOf(place).snapshot()) ?? undefined;
+      const touched = await gitOf(place).touched([{ before, after }]);
+      return touched.length > 0 ? { place, before, after, paths: touched.map(({ path }) => path) } : undefined;
+    } catch (reason) {
+      console.error("Could not tell which files the reply changed.", reason);
+    }
+  }
+
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
     const { id: agentId, name: agent } = agents.agentOf(chat.setup);
@@ -476,6 +495,7 @@ export const useChatsStore = defineStore("chats", () => {
         chat.worktree = (await gitOf(chat.project).addWorktree(chat.title, chat.worktreeFrom)).path;
         chat.worktreeFrom = undefined;
       }
+      message.files = await remember(chat.worktree ?? chat.project);
       // Stopped before the agent began.
       const events = abort.signal.aborted
         ? []
@@ -513,6 +533,7 @@ export const useChatsStore = defineStore("chats", () => {
       if (abort.signal.aborted) message.status = "stopped";
       message.endedAt = Date.now();
       closeReply(message, message.endedAt);
+      if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
       chat.updatedAt = Date.now();
@@ -546,6 +567,25 @@ export const useChatsStore = defineStore("chats", () => {
     chat.title ||= chatTitle(chat.messages);
     chat.updatedAt = Date.now();
     void reply(chat);
+  }
+
+  /** Sends a message in place of an earlier one. What came after that goes, and `files` become as they were. */
+  async function sendInstead(id: string, earlier: string, draft: Draft, files: Earlier[]): Promise<void> {
+    const chat = all.get(id);
+    const index = chat?.messages.findIndex((message) => message.id === earlier) ?? -1;
+    if (!chat || chat.isWorking || index < 0) return;
+    if (files.length > 0) await gitOf(chat.worktree ?? chat.project).putBack(files);
+    chat.editing = undefined;
+    const removed = chat.messages.splice(index);
+    for (const message of removed) {
+      if (message.role !== "user") continue;
+      message.attachments.filter(({ id }) => !draft.attachments.some((kept) => kept.id === id)).forEach(releasePreview);
+    }
+    // The agent still knows what went. A new session gets only the messages that stay.
+    disconnect(id);
+    chat.session = undefined;
+    chat.context = undefined;
+    send(id, draft);
   }
 
   /** Sends a waiting message at once. A reply that is not done stops there. */
@@ -635,6 +675,7 @@ export const useChatsStore = defineStore("chats", () => {
     remove,
     closeAll,
     send,
+    sendInstead,
     sendNow,
     replaceWaiting,
     ownWorktree,
