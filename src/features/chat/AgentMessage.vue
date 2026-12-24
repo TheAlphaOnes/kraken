@@ -8,6 +8,7 @@ import ApprovalCard from "./ApprovalCard.vue";
 import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
 import CopyButton from "./CopyButton.vue";
 import MarkdownText from "./markdown/MarkdownText.vue";
+import QuestionCard from "./QuestionCard.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
 import WorkBlock from "./WorkBlock.vue";
 import WorkStatus from "./WorkStatus.vue";
@@ -57,13 +58,21 @@ function reply() {
       <WorkBlock v-else :steps="block.steps" :is-running="isWorking && i === blocks.length - 1" />
     </template>
 
-    <ApprovalCard
-      v-for="approval in message.approvals"
-      :key="approval.id"
-      :agent="approval.agent ?? message.agent"
-      :approval="approval"
-      @answer="emit('answer', approval, $event)"
-    />
+    <template v-for="approval in message.approvals" :key="approval.id">
+      <QuestionCard
+        v-if="approval.questions"
+        :agent="approval.agent ?? message.agent"
+        :questions="approval.questions"
+        @answer="emit('answer', approval, { answers: $event })"
+        @skip="emit('answer', approval, 'deny')"
+      />
+      <ApprovalCard
+        v-else
+        :agent="approval.agent ?? message.agent"
+        :approval="approval"
+        @answer="emit('answer', approval, $event)"
+      />
+    </template>
     <WorkStatus v-if="isWorking" class="status" :message="message" @stop="emit('stop')" />
     <p v-if="message.status === 'stopped'" class="note">You stopped this reply.</p>
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">

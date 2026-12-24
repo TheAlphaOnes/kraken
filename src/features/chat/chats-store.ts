@@ -1,6 +1,7 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
+import { notify } from "../../lib/notify";
 import { krakenOf } from "../project/kraken-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, Connection, PastSession } from "./agents/agent";
@@ -35,6 +36,8 @@ export interface Chat {
   createdAt: number;
   updatedAt: number;
   messages: Message[];
+  /** Sent while the agent worked. Each one goes out when the reply before it is done. */
+  queue: UserMessage[];
   /** Who answers, with which model, effort and mode. */
   setup: Setup;
   /** Those of the file, until its messages are read. */
@@ -132,7 +135,10 @@ export const useChatsStore = defineStore("chats", () => {
     return inOrder(async () => {
       const chat = all.get(id);
       if (!chat || !chat.isLoaded || chat.messages.length === 0) return;
-      await filesOf(chat.project).write(id, await writeChat({ ...chat, archived: chat.isArchived }, chat.messages));
+      await filesOf(chat.project).write(
+        id,
+        await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
+      );
       chat.isSaved = true;
       error.value = null;
     });
@@ -181,9 +187,10 @@ export const useChatsStore = defineStore("chats", () => {
 
   async function loadMessages(chat: Chat): Promise<void> {
     if (chat.isLoaded) return;
-    const messages = readMessages((await filesOf(chat.project).read(chat.id)).text);
+    const { messages, queue } = readMessages((await filesOf(chat.project).read(chat.id)).text);
     if (chat.isLoaded) return; // Asked for twice.
     chat.messages = messages;
+    chat.queue = queue;
     chat.isLoaded = true;
   }
 
@@ -199,6 +206,7 @@ export const useChatsStore = defineStore("chats", () => {
       createdAt: now,
       updatedAt: now,
       messages: [],
+      queue: [],
       setup: agents.newSetup(),
       savedSubagents: [],
       isLoaded: true,
@@ -272,7 +280,7 @@ export const useChatsStore = defineStore("chats", () => {
       const { title, project, setup } = chat;
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
-      const messages = readMessages(await writeChat(header, chat.messages.slice(0, end)));
+      const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
       const last = messages[messages.length - 1];
       const asked = from && last?.role === "user" ? last : null;
       if (asked) messages.pop();
@@ -331,11 +339,13 @@ export const useChatsStore = defineStore("chats", () => {
     disconnect(id);
     release(chat);
     chat.messages = [];
+    chat.queue = [];
     chat.isLoaded = false;
     if (activeIds.get(chat.project) === id) create(chat.project);
   }
 
-  /** Ends the work on a chat and takes it out of the app. Its file stays. */ function forget(chat: Chat): void {
+  /** Ends the work on a chat and takes it out of the app. Its file stays. */
+  function forget(chat: Chat): void {
     stop(chat.id);
     disconnect(chat.id);
     release(chat);
@@ -371,6 +381,8 @@ export const useChatsStore = defineStore("chats", () => {
   // Replies
 
   const running = new Map<string, AbortController>();
+  /** Chats whose reply was stopped to send the next message at once. */
+  const hurried = new Set<string>();
   /** Who answers in each chat, the last used at the end. */
   const connections = new Map<string, { agent: string; connection: Connection }>();
 
@@ -446,6 +458,7 @@ export const useChatsStore = defineStore("chats", () => {
         }
         applyEvent(message, event, Date.now());
         saveSoon(chat.id);
+        if (event.type === "approval") void notify(`${event.agent ?? agent} needs your answer`, chat.title);
       }
       message.status = abort.signal.aborted ? "stopped" : "done";
     } catch (reason) {
@@ -459,15 +472,54 @@ export const useChatsStore = defineStore("chats", () => {
       void save(chat.id);
       closeOldest();
     }
+    const goesOn = hurried.delete(chat.id) || message.status === "done";
+    if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
+    else if (message.status === "done") void notify(`${agent} is done`, chat.title);
+    else if (message.status === "failed") void notify(`${agent} could not finish`, chat.title);
+  }
+
+  function sendNext(chat: Chat): void {
+    const next = chat.queue.shift();
+    if (!next) return;
+    chat.messages.push(next);
+    chat.updatedAt = Date.now();
+    void reply(chat);
   }
 
   function send(id: string, draft: Draft): void {
     const chat = all.get(id);
-    if (!chat || chat.isWorking || !chat.isLoaded) return;
-    chat.messages.push({ id: crypto.randomUUID(), role: "user", ...draft });
+    if (!chat?.isLoaded) return;
+    const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft };
+    if (chat.isWorking) {
+      chat.queue.push(message);
+      void save(id);
+      return;
+    }
+    chat.messages.push(message);
     chat.title ||= chatTitle(chat.messages);
     chat.updatedAt = Date.now();
     void reply(chat);
+  }
+
+  /** Sends a waiting message at once. A reply that is not done stops there. */
+  function sendNow(id: string, waiting: string): void {
+    const chat = all.get(id);
+    const message = chat?.queue.find((message) => message.id === waiting);
+    if (!chat || !message) return;
+    chat.queue = [message, ...chat.queue.filter((other) => other !== message)];
+    if (!chat.isWorking) return sendNext(chat);
+    hurried.add(id);
+    stop(id);
+  }
+
+  /** Takes a waiting message out, or puts another one in its place. */
+  function replaceWaiting(id: string, waiting: string, draft: Draft | null): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    chat.queue = chat.queue.flatMap((message) =>
+      message.id !== waiting ? [message] : draft ? [{ id: crypto.randomUUID(), role: "user" as const, ...draft }] : [],
+    );
+    void save(id);
   }
 
   /** Answers the last message again. */
@@ -490,8 +542,8 @@ export const useChatsStore = defineStore("chats", () => {
     answer(choice);
   }
 
-  function release({ messages }: Chat): void {
-    for (const message of messages) {
+  function release({ messages, queue }: Chat): void {
+    for (const message of [...messages, ...queue]) {
       if (message.role === "user") message.attachments.forEach(releasePreview);
     }
   }
@@ -528,6 +580,8 @@ export const useChatsStore = defineStore("chats", () => {
     remove,
     closeAll,
     send,
+    sendNow,
+    replaceWaiting,
     retry,
     stop,
     answerApproval,

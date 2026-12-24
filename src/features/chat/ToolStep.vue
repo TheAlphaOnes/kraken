@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { FileText, Magnifier, Pen, TerminalSquare, type IconComponent } from "reicon-vue";
+import { FileText, Magnifier, MessageQuestion, Pen, TerminalSquare, type IconComponent } from "reicon-vue";
 import { TOOL_LABELS, type ToolPart } from "./conversation";
 import CodeBlock from "./markdown/CodeBlock.vue";
 import StepRow from "./StepRow.vue";
@@ -12,6 +12,7 @@ const ICONS: Record<ToolPart["kind"], IconComponent> = {
   edit: Pen,
   search: Magnifier,
   run: TerminalSquare,
+  ask: MessageQuestion,
 };
 
 const labels = computed(() => TOOL_LABELS[tool.kind]);

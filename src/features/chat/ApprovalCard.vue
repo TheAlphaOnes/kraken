@@ -15,6 +15,7 @@ const WISHES: Record<Approval["kind"], string> = {
   edit: "change",
   search: "search for",
   run: "run",
+  ask: "ask",
 };
 
 const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wants to ${WISHES[approval.kind]}`));

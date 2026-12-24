@@ -1,10 +1,17 @@
 import { attachmentFromFile, toBase64 } from "./attachments";
 import type { Setup } from "./agents/agents-store";
-import { chatSubagents, closeReply, type Attachment, type Message, type Subagent } from "./conversation";
+import {
+  chatSubagents,
+  closeReply,
+  type Attachment,
+  type Message,
+  type Subagent,
+  type UserMessage,
+} from "./conversation";
 
 /**
  * A chat on disk: one line about the chat, then one line per message. The first
- * line is enough to list a chat.
+ * line is enough to list a chat. Messages that wait for their turn come last.
  */
 
 /** Where an agent keeps what was said in a chat. */
@@ -44,11 +51,13 @@ const LARGEST_FILE = 10 * 1024 * 1024;
 export async function writeChat(
   { title, createdAt, updatedAt, setup, archived, branchOf, session }: Omit<ChatHeader, "subagents">,
   messages: readonly Message[],
+  queue: readonly UserMessage[] = [],
 ): Promise<string> {
   // Only what the list shows. The work is in the messages.
   const subagents = chatSubagents(messages).map(({ parts: _, ...subagent }) => subagent);
   const header = { version: 1, title, createdAt, updatedAt, setup, archived, branchOf, session, subagents };
-  const lines = [header, ...(await Promise.all(messages.map(toSaved)))];
+  const waiting = (await Promise.all(queue.map(toSaved))).map((message) => ({ ...message, isWaiting: true }));
+  const lines = [header, ...(await Promise.all(messages.map(toSaved))), ...waiting];
   return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
 }
 
@@ -113,11 +122,19 @@ function isSubagent(value: unknown): value is Subagent {
   return [id, agent, task, status].every((field) => typeof field === "string");
 }
 
-export function readMessages(text: string): Message[] {
+export function readMessages(text: string): { messages: Message[]; queue: UserMessage[] } {
   const [first, ...lines] = text.split("\n").filter(Boolean);
   const header = readHeader(first ?? null);
   if (!header) throw new Error("The file of this chat is damaged.");
-  return lines.map((line) => fromSaved(JSON.parse(line) as Message, header.updatedAt));
+  const messages: Message[] = [];
+  const queue: UserMessage[] = [];
+  for (const line of lines) {
+    const { isWaiting, ...saved } = JSON.parse(line) as Message & { isWaiting?: boolean };
+    const message = fromSaved(saved as Message, header.updatedAt);
+    if (isWaiting && message.role === "user") queue.push(message);
+    else messages.push(message);
+  }
+  return { messages, queue };
 }
 
 function fromSaved(message: Message, endedAt: number): Message {

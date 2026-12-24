@@ -18,7 +18,7 @@ import { useAgentsStore, type Setup } from "../agents/agents-store";
 import AttachmentList from "../AttachmentList.vue";
 import { attachmentFromFile, attachmentFromPath, releasePreview } from "../attachments";
 import type { Context, Draft } from "../chats-store";
-import type { Mention, Reply } from "../conversation";
+import type { Mention, Reply, UserMessage } from "../conversation";
 import QuotedReply from "../QuotedReply.vue";
 import type { ChatAction } from "./commands";
 import { readContent } from "./content";
@@ -53,7 +53,8 @@ const emit = defineEmits<{
 const settings = useSettingsStore();
 const projects = useProjectStore();
 const agents = useAgentsStore();
-const { document: savedDocument, attachments, replyTo } = useDraftStore().draftOf(chatId);
+const drafts = useDraftStore();
+const { document: savedDocument, attachments, replyTo } = drafts.draftOf(chatId);
 
 const menuId = useId();
 const picker = useTemplateRef<HTMLInputElement>("picker");
@@ -128,7 +129,7 @@ const editor = useEditor({
   },
 });
 
-const canSend = computed(() => !isWorking && (!isEmpty.value || attachments.value.length > 0));
+const canSend = computed(() => !isEmpty.value || attachments.value.length > 0);
 
 // The focus stays in the editor, so it must name the highlighted option.
 watchEffect(() => {
@@ -164,13 +165,27 @@ function keepLines(text: string, { doc }: ResolvedPos): Slice {
 }
 
 function send() {
-  if (!canSend.value || !editor.value) return;
+  const draft = take();
+  if (draft) emit("send", draft);
+  focus();
+}
+
+/** Empties the box. Null when there was nothing in it. */
+function take(): Draft | null {
+  if (!canSend.value || !editor.value) return null;
   const { command, content } = readContent(editor.value.getJSON());
-  if (!command && content.length === 0 && attachments.value.length === 0) return;
-  emit("send", { command, content, attachments: attachments.value, replyTo: replyTo.value });
+  if (!command && content.length === 0 && attachments.value.length === 0) return null;
+  const draft = { command, content, attachments: attachments.value, replyTo: replyTo.value };
   replyTo.value = undefined;
   attachments.value = []; // The message owns them now.
   editor.value.commands.clearContent(true);
+  return draft;
+}
+
+/** Puts a message back in the box, in place of what is there. */
+function restore(message: UserMessage) {
+  drafts.restore(chatId, message);
+  editor.value?.commands.setContent(savedDocument.value, { emitUpdate: true });
   focus();
 }
 
@@ -218,7 +233,7 @@ function focus() {
 }
 
 onMounted(() => editor.value?.commands.focus("end"));
-defineExpose({ focus, attachPaths, reply });
+defineExpose({ focus, attachPaths, reply, take, restore });
 </script>
 
 <template>
@@ -236,6 +251,7 @@ defineExpose({ focus, attachPaths, reply });
         @point="activeIndex = $event"
       />
     </ComposerDrawer>
+    <slot />
     <QuotedReply v-if="replyTo" class="replying" :reply="replyTo">
       <IconButton small :icon="X" label="Remove the reply" @click="cancelReply" />
     </QuotedReply>
@@ -271,7 +287,15 @@ defineExpose({ focus, attachPaths, reply });
       <button v-if="isWorking" type="button" class="send" aria-label="Stop" title="Stop" @click="emit('stop')">
         <span class="stop-mark" />
       </button>
-      <button v-else type="button" class="send" aria-label="Send" title="Send" :disabled="!canSend" @click="send">
+      <button
+        v-if="!isWorking || canSend"
+        type="button"
+        class="send"
+        :aria-label="isWorking ? 'Send after this reply' : 'Send'"
+        :title="isWorking ? 'Send after this reply' : 'Send'"
+        :disabled="!canSend"
+        @click="send"
+      >
         <ArrowUp :size="18" aria-hidden="true" />
       </button>
     </div>

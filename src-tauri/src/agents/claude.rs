@@ -18,7 +18,7 @@ use super::{
     preview::{changes, short_path},
     process,
     protocol::{
-        Approval, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Asked, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
     team,
@@ -34,8 +34,8 @@ const ARGS: [&str; 9] = [
     "--permission-mode=default",
     // Only lets the user choose that mode later. It does not turn it on.
     "--allow-dangerously-skip-permissions",
-    // These need a dialog of their own. Without them Claude asks in its reply.
-    "--disallowedTools=AskUserQuestion,EnterPlanMode,ExitPlanMode",
+    // These need a dialog of their own. Without them Claude tells its plan in its reply.
+    "--disallowedTools=EnterPlanMode,ExitPlanMode",
 ];
 
 /// Longer than the app takes to answer.
@@ -82,6 +82,8 @@ pub fn driver() -> Driver {
     }
 }
 
+/// The tool that asks the user something.
+const ASK: &str = "AskUserQuestion";
 const DEFAULT_MODE: &str = "default";
 /// Those of `claude --permission-mode`.
 const MODES: [(&str, &str, &str); 6] = [
@@ -456,6 +458,24 @@ impl Claude {
 
     fn ask(&mut self, id: &str, request: &Value, out: &mut Output) {
         let (name, input) = (text(request, "/tool_name"), &request["input"]);
+        if name == ASK {
+            let questions = list(input, "/questions").iter();
+            // Claude finds an answer by the words of its question.
+            let questions = questions.map(|question| Asked::new(text(question, "/question"), question)).collect();
+            let (kind, target) = describe(&self.root, name, input);
+            out.emit(Event::Approval(Approval {
+                id: id.to_owned(),
+                agent: None,
+                kind,
+                target,
+                preview: None,
+                always: None,
+                options: Vec::new(),
+                questions,
+            }));
+            self.questions.insert(id.to_owned(), Question { input: input.clone(), suggestions: Vec::new() });
+            return;
+        }
         let is_once_only = request["suppress_always_allow_rule"].as_bool().unwrap_or(false);
         let suggestions = if is_once_only { &[] } else { list(request, "/permission_suggestions") };
         let (kind, target) = describe(&self.root, name, input);
@@ -467,6 +487,7 @@ impl Claude {
             preview: preview(name, input).or_else(|| explanation(name, request)),
             always: (!suggestions.is_empty()).then(|| "Allow for this chat".to_owned()),
             options: Vec::new(),
+            questions: Vec::new(),
         }));
         let question = Question { input: input.clone(), suggestions: suggestions.to_vec() };
         self.questions.insert(id.to_owned(), question);
@@ -661,7 +682,7 @@ impl Protocol for Claude {
     }
 
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output) {
-        let Some(Question { input, suggestions }) = self.questions.remove(approval) else { return };
+        let Some(Question { mut input, suggestions }) = self.questions.remove(approval) else { return };
         let answer = match choice {
             Choice::Once => json!({ "behavior": "allow", "updatedInput": input }),
             Choice::Always => {
@@ -674,6 +695,13 @@ impl Protocol for Claude {
                     })
                     .collect();
                 json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": rules })
+            }
+            Choice::Answers(answers) => {
+                input["answers"] = answers.into_iter().map(|(question, answer)| (question, json!(answer.join(", ")))).collect();
+                json!({ "behavior": "allow", "updatedInput": input })
+            }
+            Choice::Deny if input["questions"].is_array() => {
+                json!({ "behavior": "deny", "message": "The user does not want to answer. Go on without an answer." })
             }
             Choice::Deny | Choice::Option(_) => json!({ "behavior": "deny", "message": "The user denied this." }),
         };
@@ -716,6 +744,10 @@ fn describe(root: &Path, name: &str, input: &Value) -> (ToolKind, String) {
         "NotebookEdit" => (ToolKind::Edit, path("/notebook_path")),
         "Grep" | "Glob" => (ToolKind::Search, text(input, "/pattern").to_owned()),
         "WebSearch" => (ToolKind::Search, text(input, "/query").to_owned()),
+        ASK => {
+            let questions: Vec<&str> = list(input, "/questions").iter().map(|asked| text(asked, "/question")).collect();
+            (ToolKind::Ask, questions.join(" "))
+        }
         "Bash" => (ToolKind::Run, text(input, "/command").to_owned()),
         // "mcp__server__tool" is a tool of another program.
         _ => (ToolKind::Run, name.trim_start_matches("mcp__").replace("__", ": ")),
@@ -797,6 +829,26 @@ mod tests {
         let mut out = Output::default();
         claude.receive(&message, &mut out);
         out
+    }
+
+    #[test]
+    fn asks_the_user() {
+        let ask = json!({ "type": "control_request", "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": ASK,
+            "input": { "questions": [{ "question": "Which one?", "header": "Data", "multiSelect": true,
+                "options": [{ "label": "SQLite", "description": "One file" }, { "label": "Files", "description": "" }] }] } } });
+        let mut claude = claude();
+        let events = receive(&mut claude, ask.clone()).events;
+        let [Event::Approval(approval)] = &events[..] else { panic!("asks: {events:?}") };
+        assert!(approval.questions[0].takes_many && approval.target == "Which one?");
+        let mut answer = |choice| {
+            receive(&mut claude, ask.clone());
+            let mut out = Output::default();
+            claude.answer("r", choice, &mut out);
+            out.messages[0]["response"]["response"].clone()
+        };
+        let both = HashMap::from([("Which one?".to_owned(), vec!["SQLite".to_owned(), "Files".to_owned()])]);
+        assert_eq!(answer(Choice::Answers(both))["updatedInput"]["answers"], json!({ "Which one?": "SQLite, Files" }));
+        assert_eq!(answer(Choice::Deny)["behavior"], "deny");
     }
 
     #[test]
