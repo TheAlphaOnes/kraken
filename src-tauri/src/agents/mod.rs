@@ -23,6 +23,7 @@ mod process;
 mod protocol;
 pub mod registry;
 mod sarvam;
+mod tasks;
 mod rpc;
 mod session;
 mod team;
@@ -64,6 +65,14 @@ pub struct Agents {
 struct Running {
     session: Arc<Session>,
     team: Arc<Team>,
+}
+
+impl Running {
+    /// The session of the chat, or that of a subagent of another agent.
+    fn session_of(&self, child: Option<&str>) -> Result<Arc<Session>, String> {
+        let Some(child) = child else { return Ok(self.session.clone()) };
+        self.team.session_of(child).ok_or_else(|| "This subagent has ended.".to_owned())
+    }
 }
 
 impl Drop for Running {
@@ -297,6 +306,19 @@ pub fn agent_stop(agents: State<'_, Agents>, id: u32) -> Result<(), String> {
     let running = agents.get(id)?;
     running.team.stop();
     running.session.stop()
+}
+
+/// Stops one background task. The page only knows its id.
+#[tauri::command]
+pub fn agent_stop_task(agents: State<'_, Agents>, id: u32, of: Option<String>, task: String) -> Result<(), String> {
+    agents.get(id)?.session_of(of.as_deref())?.stop_task(&task)
+}
+
+/// The last lines that a background task printed.
+#[tauri::command]
+pub async fn agent_task_output(agents: State<'_, Agents>, id: u32, of: Option<String>, task: String) -> Result<String, String> {
+    let session = agents.get(id)?.session_of(of.as_deref())?;
+    spawn_blocking(move || session.task_output(&task)).await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

@@ -46,6 +46,13 @@ memchr = "2"
 regex = "1"
 # The hashes in skills-lock.json, which the `skills` program writes too. Tauri builds with it already.
 sha2 = "0.11"
+# What agents leave running in the background: the processes, and the ports that they listen on.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+listeners = "0.6"
+
+# Process groups, to stop a background task with everything that it started.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 
 # Hides the window buttons with the left sidebar. Tauri has no API for it.
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -11,6 +11,7 @@ import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
+import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
@@ -190,6 +191,7 @@ function startNew() {
             v-else
             :message="message"
             :is-last="start + i === chat.messages.length - 1"
+            :can-retry="start + i === chat.messages.length - 1 && shown[i - 1]?.role === 'user'"
             @retry="chats.retry(chat.id)"
             @stop="chats.stop(chat.id)"
             @answer="answer"
@@ -216,6 +218,7 @@ function startNew() {
           @open-changes="emit('openChanges')"
           @add="composer?.append([$event])"
         />
+        <BackgroundTasks v-if="chat.tasks.length > 0" :chat="chat" @close="composer?.focus()" />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
       <TrustQuestion v-if="doubts" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />
