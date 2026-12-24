@@ -5,6 +5,7 @@ import { Activity, ChevronDown, X } from "reicon-vue";
 import { shortAge } from "../../lib/age";
 import { useClock } from "../../lib/clock";
 import IconButton from "../../ui/IconButton.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import { usePopup } from "../../ui/use-popup";
 import AgentLogo from "./AgentLogo.vue";
 import type { BackgroundTask } from "./agents/agent";
@@ -22,7 +23,8 @@ const chats = useChatsStore();
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
 const list = useTemplateRef<HTMLElement>("list");
-const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close"));
+const pendingStop = shallowRef<BackgroundTask | null>(null);
+const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close"), () => pendingStop.value !== null);
 
 const running = computed(() => chats.runningTasks(chat));
 const summary = computed(() => {
@@ -54,10 +56,20 @@ async function act(work: Promise<unknown>) {
 }
 
 const openPage = ({ port }: BackgroundTask) => void act(openUrl(`http://localhost:${port}`));
-/** The button goes away, so the focus moves to the task itself. */
+/** Asks first, because a process that ends cannot be brought back. */
 function stop(task: BackgroundTask, event: MouseEvent) {
   (event.currentTarget as HTMLElement).closest(".task")?.querySelector<HTMLElement>(".name")?.focus();
-  void act(task.stop());
+  pendingStop.value = task;
+}
+
+function confirmStop() {
+  const task = pendingStop.value;
+  pendingStop.value = null;
+  if (task) void act(task.stop());
+}
+
+function cancelStop() {
+  pendingStop.value = null;
 }
 
 // The output
@@ -184,6 +196,16 @@ watch(
         <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
       </div>
     </Transition>
+    <ConfirmDialog
+      v-if="pendingStop"
+      title="Stop this background task?"
+      confirm-label="Stop task"
+      is-danger
+      @confirm="confirmStop"
+      @cancel="cancelStop"
+    >
+      <strong>{{ pendingStop.title }}</strong> ends, and anything it was doing stops.
+    </ConfirmDialog>
   </div>
 </template>
 

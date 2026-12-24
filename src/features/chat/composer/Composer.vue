@@ -338,11 +338,11 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
         @close="focus"
         @open-usage="emit('openUsage')"
       />
-      <button v-if="isWorking" type="button" class="send" aria-label="Stop" title="Stop" @click="emit('stop')">
+      <button v-if="isWorking && !canSend" type="button" class="send" aria-label="Stop" title="Stop" @click="emit('stop')">
         <span class="stop-mark" />
       </button>
       <button
-        v-if="!isWorking || canSend"
+        v-else
         type="button"
         class="send"
         :aria-label="isWorking ? 'Send after this reply' : 'Send'"
