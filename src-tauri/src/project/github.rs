@@ -663,6 +663,7 @@ pub async fn github_check_out(
     with_root(projects, project, move |root| {
         let mut made = check_out(Gh::find(root)?, &home, number)?;
         worktrees::prepare(root, &mut made, worktrees::setup_of(&config, root));
+        worktrees::hold_command(&mut made);
         Ok(made)
     })
     .await

@@ -247,6 +247,15 @@ pub fn prepare(root: &Path, worktree: &mut Worktree, setup: Result<Setup, String
     }
 }
 
+/// The branch can hold the work of somebody else, and a command such as `pnpm install` runs
+/// what its files say. So the user starts it, after a look at them.
+pub fn hold_command(worktree: &mut Worktree) {
+    let command = std::mem::take(&mut worktree.command);
+    if !command.is_empty() {
+        worktree.notes.push(format!("“{command}” did not run, because this can be the work of somebody else. Run it in a terminal if you trust it."));
+    }
+}
+
 fn add_submodules(folder: &Path) -> Result<(), String> {
     let top = git::top(folder)?;
     if !top.join(".gitmodules").is_file() {
@@ -467,6 +476,7 @@ pub async fn git_restore_worktree(
     with_root(projects, project, move |root| {
         let mut made = restore(root, &home, &worktree)?;
         prepare(root, &mut made, setup_of(&config, root));
+        hold_command(&mut made);
         Ok(made)
     })
     .await
@@ -644,6 +654,8 @@ mod tests {
         let there = |path: &str| fs::read_to_string(Path::new(&made.path).join(path)).ok();
         assert_eq!((there(".env").as_deref(), there("secret/key").as_deref()), (Some("KEY=1\n"), Some("k\n")));
         assert_eq!((there(".env.link"), made.notes.len(), made.command.as_str()), (None, 2, "pnpm install"), "{:?}", made.notes);
+        hold_command(&mut made);
+        assert!(made.command.is_empty() && made.notes[2].contains("pnpm install"));
         assert_eq!(changes(Path::new(&made.path)).unwrap(), Some(vec![]));
         assert!(copy(&root, Path::new(&made.path), "way-out/x").is_err());
 
