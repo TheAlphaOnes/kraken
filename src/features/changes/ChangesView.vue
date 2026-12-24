@@ -336,7 +336,7 @@ const SIGNS = { same: "", added: "+", removed: "−" };
 
 .start {
   padding: 0;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .link:hover {

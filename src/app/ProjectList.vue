@@ -673,7 +673,7 @@ button .project-name:hover {
 .rename {
   height: 20px;
   font-size: var(--text-small);
-  caret-color: var(--accent);
+  caret-color: var(--accent-text);
 }
 
 .rename::selection {
@@ -799,7 +799,7 @@ button .project-name:hover {
 /* States */
 
 .waiting {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
 

@@ -65,7 +65,7 @@ const emit = defineEmits<{ branch: [] }>();
 }
 
 .chip {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 </style>

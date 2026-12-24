@@ -325,6 +325,6 @@ onBeforeUnmount(() => {
 }
 
 .content :deep(a) {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 </style>

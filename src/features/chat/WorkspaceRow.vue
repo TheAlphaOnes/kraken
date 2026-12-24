@@ -178,7 +178,7 @@ function handleKey(event: KeyboardEvent) {
 
 /* Not the usual place, so it stands out a little. */
 .place.worktree {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .apart {

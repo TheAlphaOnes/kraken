@@ -242,7 +242,7 @@ defineExpose({ focus: () => search.value?.focus() });
 
 .check {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .star {
@@ -270,7 +270,7 @@ defineExpose({ focus: () => search.value?.focus() });
 }
 
 .star.starred {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .note {

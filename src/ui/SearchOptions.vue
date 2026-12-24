@@ -71,6 +71,6 @@ const OPTIONS = [
 
 .option[aria-pressed="true"] {
   background: var(--bg-selected);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 </style>

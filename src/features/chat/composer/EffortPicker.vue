@@ -170,7 +170,7 @@ function handleKey(event: KeyboardEvent) {
 }
 
 .check {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .note {

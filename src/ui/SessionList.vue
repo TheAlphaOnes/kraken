@@ -260,7 +260,7 @@ function finishRename(save: boolean) {
 
 .detail {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
 

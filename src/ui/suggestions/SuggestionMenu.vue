@@ -133,7 +133,7 @@ watch(
 }
 
 .match {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .description {

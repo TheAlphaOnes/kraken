@@ -1,8 +1,8 @@
 /* The only place raw values live. Names that a theme may change are listed in
    src/features/themes/theme-file.ts. */
 
-/* Brand colors come from the Kraken logo. Lavender marks what matters, so
-   quieter text is close to grey. */
+/* Brand colors come from the Kraken logo. The pink marks what matters, so
+   everything else is close to grey. */
 /* Also the base of every other theme, so that a preview of one inherits nothing
    from the theme in use. */
 :root,
@@ -27,9 +27,11 @@
   /* Soft, so that it guides and does not frame. */
   --focus-ring: color-mix(in srgb, var(--accent) 45%, transparent);
 
-  --accent: #c5c9f2;
-  --accent-hover: #d8dbf8;
-  --text-on-accent: #14162a;
+  --accent: #d31f6b;
+  --accent-hover: #da2a74;
+  --text-on-accent: #ffffff;
+  /* The accent as text and small icons, which need more contrast than a surface. */
+  --accent-text: #f07ba6;
 
   --text-danger: #ff95a5;
   --text-warning: #f2c57c;
@@ -64,7 +66,7 @@
 
   /* Solid #rrggbb values, because the terminal engine reads them. */
   --terminal-selection: #3f4268;
-  --terminal-cursor: #c5c9f2;
+  --terminal-cursor: #f07ba6;
   --terminal-black: #2c2d42;
   --terminal-red: #f07a8c;
   --terminal-green: #7fd1a0;
@@ -97,10 +99,16 @@
   --border-default: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.28);
 
+  --accent: #c5c9f2;
+  --accent-hover: #d8dbf8;
+  --text-on-accent: #14162a;
+  --accent-text: var(--accent);
+
   --code-token-comment: #7e7e87;
   --code-token-punctuation: #a0a0a8;
 
   --terminal-selection: #3a3a42;
+  --terminal-cursor: #c5c9f2;
   --terminal-black: #26262b;
   --terminal-bright-black: #7e7e87;
 }
