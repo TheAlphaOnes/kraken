@@ -140,14 +140,16 @@ function startNew() {
       <p v-if="chats.error" class="notice problem" role="alert">
         {{ chats.error }}
       </p>
-      <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
-      <WorkspaceRow
-        v-if="chat.isLoaded"
-        :chat="chat"
-        @close="composer?.focus()"
-        @open-changes="emit('openChanges')"
-        @add="composer?.append([$event])"
-      />
+      <div class="facts">
+        <WorkspaceRow
+          v-if="chat.isLoaded"
+          :chat="chat"
+          @close="composer?.focus()"
+          @open-changes="emit('openChanges')"
+          @add="composer?.append([$event])"
+        />
+        <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
+      </div>
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-if="chat.isLoaded"
@@ -279,6 +281,17 @@ function startNew() {
 
 .jump.jump:hover {
   background: var(--bg-panel);
+}
+
+/* One line: where the agent works, and how much of the limit is left. */
+.facts {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-2) var(--space-1);
+}
+
+.facts:empty {
+  display: none;
 }
 
 .notice {

@@ -34,6 +34,7 @@ const chosen = computed(() => OPTIONS[chat.worktreeFrom ? 1 : 0]);
 /** The first message decides it. */
 const isFixed = computed(() => chat.messages.length > 0 || chat.worktree !== undefined);
 const folder = computed(() => chat.worktree ?? chat.project);
+const fixedText = computed(() => `${chat.worktree ? "Worktree" : "Current checkout"}: ${folder.value}`);
 /** Where a worktree can begin. */
 const start = computed(() => head.value?.branch ?? head.value?.commit ?? "");
 
@@ -72,9 +73,9 @@ function handleKey(event: KeyboardEvent) {
 
 <template>
   <div v-if="head" class="workspace">
-    <span v-if="isFixed" class="quiet" :title="folder">
+    <!-- Nothing to choose any more, so the icon is enough. -->
+    <span v-if="isFixed" class="place" role="img" :aria-label="fixedText" :title="fixedText">
       <component :is="chat.worktree ? FolderConnection : Folder" :size="14" aria-hidden="true" />
-      {{ chat.worktree ? "Worktree" : "Current checkout" }}
     </span>
     <div v-else ref="root" class="picker" @focusout="handleFocusOut" @keydown.esc.prevent="leave">
       <button
@@ -118,11 +119,14 @@ function handleKey(event: KeyboardEvent) {
       </Transition>
     </div>
 
-    <PullRequestChip
-      v-if="pullRequest && !chat.worktreeFrom"
-      class="pull-request"
-      :pull-request="pullRequest"
-      @add="emit('add', $event)"
+    <BranchPicker
+      v-if="start"
+      :project="chat.project"
+      :folder="folder"
+      :branch="chat.worktreeFrom ?? start"
+      :is-base="chat.worktreeFrom !== undefined"
+      :is-busy="chats.isBusy(folder)"
+      @choose="chooseBranch"
       @close="emit('close')"
     />
     <button
@@ -136,14 +140,10 @@ function handleKey(event: KeyboardEvent) {
       <span v-if="apart?.ahead" class="count"><ArrowUp :size="12" aria-hidden="true" />{{ apart.ahead }}</span>
       <span v-if="apart?.behind" class="count"><ArrowDown :size="12" aria-hidden="true" />{{ apart.behind }}</span>
     </button>
-    <BranchPicker
-      v-if="start"
-      :project="chat.project"
-      :folder="folder"
-      :branch="chat.worktreeFrom ?? start"
-      :is-base="chat.worktreeFrom !== undefined"
-      :is-busy="chats.isBusy(folder)"
-      @choose="chooseBranch"
+    <PullRequestChip
+      v-if="pullRequest && !chat.worktreeFrom"
+      :pull-request="pullRequest"
+      @add="emit('add', $event)"
       @close="emit('close')"
     />
   </div>
@@ -153,24 +153,22 @@ function handleKey(event: KeyboardEvent) {
 <style scoped>
 .workspace {
   display: flex;
+  flex: 1;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: 0 var(--space-2) var(--space-1);
+  min-width: 0;
 }
 
-.pull-request,
+.place {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--text-tertiary);
+}
+
 .apart {
   flex: none;
-  gap: var(--space-1);
-  margin-left: auto;
-}
-
-/* They belong together, so the space between them is their padding. */
-.pull-request + .apart,
-.pull-request + .picker,
-.apart + .picker {
-  margin-left: calc(-1 * var(--space-3));
 }
 
 .count {
@@ -180,8 +178,7 @@ function handleKey(event: KeyboardEvent) {
   font-variant-numeric: tabular-nums;
 }
 
-.picker:first-child,
-span.quiet {
+.picker:first-child {
   flex: none;
 }
 
