@@ -210,7 +210,7 @@ onMounted(() => {
 }
 
 .row[aria-checked="true"] .mark {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .words {

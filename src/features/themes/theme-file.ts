@@ -186,7 +186,7 @@ const NAMES = new Set([
   ...SOLID,
   ...["bg-root", "bg-raised", "bg-hover", "bg-selected"],
   ...["text-secondary", "text-tertiary", "text-danger", "text-success", "text-running"],
-  ...["border-default", "border-strong", "focus-ring", "accent", "accent-hover", "text-on-accent"],
+  ...["border-default", "border-strong", "focus-ring", "accent", "accent-hover", "accent-text", "text-on-accent"],
   ...["constant", "string", "string-expression", "comment", "keyword", "parameter", "function"].map(codeToken),
   ...["punctuation", "link", "inserted", "deleted", "changed"].map(codeToken),
 ]);
@@ -211,17 +211,20 @@ export const MAIN_COLORS = [
 export type MainColor = (typeof MAIN_COLORS)[number]["token"];
 
 /** Those that only make sense together with the accent. */
-const FOLLOWS_ACCENT = ["accent-hover", "text-on-accent", "focus-ring"];
+const withAccent = (color: string) => ({
+  accent: color,
+  "accent-hover": lighter(color),
+  "accent-text": color,
+  "text-on-accent": readableOn(color),
+  "focus-ring": color,
+});
 
 /** Changes one color. Null gives back the color of the base. */
 export function withColor({ colors, ...theme }: Theme, token: MainColor, color: string | null): Theme {
-  const changed = token === "accent" ? ["accent", ...FOLLOWS_ACCENT] : [token];
+  const changed = token === "accent" ? Object.keys(withAccent("#000000")) : [token];
   const kept = Object.fromEntries(Object.entries(colors).filter(([name]) => !changed.includes(name)));
   if (color === null) return { ...theme, colors: kept };
-  const added =
-    token === "accent"
-      ? { accent: color, "accent-hover": lighter(color), "text-on-accent": readableOn(color), "focus-ring": color }
-      : { [token]: color };
+  const added = token === "accent" ? withAccent(color) : { [token]: color };
   return { ...theme, colors: { ...kept, ...added } };
 }
 
@@ -292,5 +295,6 @@ function parseTheme(name: string, theme: unknown): Theme {
     }
     valid[token] = value;
   }
-  return { name, base, colors: valid };
+  // A file can name only the accent. The rest of the base would not fit to it.
+  return { name, base, colors: valid.accent ? { ...withAccent(valid.accent), ...valid } : valid };
 }

@@ -179,7 +179,7 @@ function handleKey(event: KeyboardEvent) {
 
 .check {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .note {
