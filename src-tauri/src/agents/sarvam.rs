@@ -28,5 +28,6 @@ pub fn driver() -> Driver {
         history: Some(history::sarvam),
         past: acp::past_sessions,
         recall: acp::recall,
+        one_shot: None,
     }
 }

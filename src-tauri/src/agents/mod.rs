@@ -11,7 +11,7 @@ mod codex;
 mod credit;
 mod cursor;
 mod driver;
-mod environment;
+pub mod environment;
 mod grok;
 mod history;
 mod iso_time;
@@ -26,6 +26,7 @@ mod rpc;
 mod session;
 mod team;
 mod tool_server;
+pub mod writer;
 
 use std::{
     collections::BTreeMap,
