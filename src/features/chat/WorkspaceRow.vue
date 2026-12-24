@@ -74,7 +74,14 @@ function handleKey(event: KeyboardEvent) {
 <template>
   <div v-if="head" class="workspace">
     <!-- Nothing to choose any more, so the icon is enough. -->
-    <span v-if="isFixed" class="place" role="img" :aria-label="fixedText" :title="fixedText">
+    <span
+      v-if="isFixed"
+      class="place"
+      :class="{ worktree: chat.worktree }"
+      role="img"
+      :aria-label="fixedText"
+      :title="fixedText"
+    >
       <component :is="chat.worktree ? FolderConnection : Folder" :size="14" aria-hidden="true" />
     </span>
     <div v-else ref="root" class="picker" @focusout="handleFocusOut" @keydown.esc.prevent="leave">
@@ -137,8 +144,10 @@ function handleKey(event: KeyboardEvent) {
       :title="`Commits: ${apartText}`"
       @click="emit('openChanges')"
     >
-      <span v-if="apart?.ahead" class="count"><ArrowUp :size="12" aria-hidden="true" />{{ apart.ahead }}</span>
-      <span v-if="apart?.behind" class="count"><ArrowDown :size="12" aria-hidden="true" />{{ apart.behind }}</span>
+      <span v-if="apart?.ahead" class="count ahead"><ArrowUp :size="12" aria-hidden="true" />{{ apart.ahead }}</span>
+      <span v-if="apart?.behind" class="count behind"
+        ><ArrowDown :size="12" aria-hidden="true" />{{ apart.behind }}</span
+      >
     </button>
     <PullRequestChip
       v-if="pullRequest && !chat.worktreeFrom"
@@ -167,8 +176,21 @@ function handleKey(event: KeyboardEvent) {
   color: var(--text-tertiary);
 }
 
+/* Not the usual place, so it stands out a little. */
+.place.worktree {
+  color: var(--accent);
+}
+
 .apart {
   flex: none;
+}
+
+.ahead {
+  color: var(--text-success);
+}
+
+.behind {
+  color: var(--text-running);
 }
 
 .count {
