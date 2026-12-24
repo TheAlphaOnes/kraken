@@ -10,9 +10,12 @@ const work = computed(() => currentWork(message));
 
 <template>
   <div class="status">
-    <span class="spinner" data-progress aria-hidden="true" />
+    <svg class="spinner" viewBox="0 0 14 14" data-progress aria-hidden="true">
+      <circle class="track" cx="7" cy="7" r="5.75" />
+      <circle class="arc" cx="7" cy="7" r="5.75" pathLength="100" />
+    </svg>
     <span class="label" role="status">{{ work.label }}</span>
-    <span class="detail">{{ work.detail }}</span>
+    <span v-if="work.detail" class="detail">{{ work.detail }}</span>
     <button type="button" class="stop" @click="emit('stop')">Stop</button>
   </div>
 </template>
@@ -31,8 +34,18 @@ const work = computed(() => currentWork(message));
   flex: none;
   width: 14px;
   height: 14px;
-  border: 1.5px dashed currentColor;
-  border-radius: 50%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.track {
+  opacity: 0.25;
+}
+
+.arc {
+  stroke-dasharray: 28 72;
+  stroke-linecap: round;
 }
 
 .label {
@@ -70,7 +83,7 @@ const work = computed(() => currentWork(message));
 
 @media (prefers-reduced-motion: no-preference) {
   .spinner {
-    animation: turn 6s linear infinite;
+    animation: turn 1s linear infinite;
   }
 }
 
