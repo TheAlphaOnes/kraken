@@ -59,7 +59,7 @@ async function goOn({ agent, session }: Item) {
   opening.value = session.id;
   problem.value = "";
   try {
-    await chats.continueSession(project, agent, session);
+    await chats.resumeSession(project, agent, session);
   } catch (reason) {
     problem.value = `Could not open “${session.title}”: ${textOf(reason)}`;
   } finally {
@@ -76,7 +76,7 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
     <div class="page">
       <header class="header">
         <IconButton class="back" :icon="ArrowLeft" label="Back" @click="emit('close')" />
-        <h1 id="earlier-title" class="heading">Continue a session</h1>
+        <h1 id="earlier-title" class="heading">Resume a session</h1>
       </header>
 
       <label class="search">

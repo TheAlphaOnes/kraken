@@ -10,7 +10,7 @@ import { useAgentsStore } from "./agents/agents-store";
 import { resetText, useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
-import type { ChatAction } from "./composer/commands";
+import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Mention } from "./conversation";
 import EarlierSessions from "./EarlierSessions.vue";
@@ -66,6 +66,12 @@ async function send(draft: Draft) {
 /** The subagent whose work is shown instead of the chat. */
 const subagent = computed(() => chats.subagentsOf(chat).find(({ id }) => id === chats.shownSubagent) ?? null);
 
+/** Shows the earlier sessions, in a chat that is still empty. */
+function resume() {
+  if (chat.messages.length > 0) chats.create(chat.project);
+  chats.isResuming = true;
+}
+
 function startNew() {
   chats.create(chat.project);
   composer.value?.focus();
@@ -81,9 +87,9 @@ function startNew() {
     @close="chats.shownSubagent = null"
   />
   <EarlierSessions
-    v-else-if="chats.isContinuing && chat.messages.length === 0"
+    v-else-if="chats.isResuming && chat.messages.length === 0"
     :project="chat.project"
-    @close="chats.isContinuing = false"
+    @close="chats.isResuming = false"
   />
   <section v-else ref="view" class="chat" aria-label="Chat">
     <header v-if="chat.messages.length > 0" class="header" data-tauri-drag-region>
@@ -99,7 +105,6 @@ function startNew() {
     <div ref="scroller" class="scroller" @scroll.passive="onScroll">
       <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
         <slot name="empty" />
-        <button type="button" class="continue" @click="chats.isContinuing = true">Continue a session</button>
       </div>
       <div ref="content" class="messages" role="log">
         <template v-for="(message, i) in chat.messages" :key="message.id">
@@ -141,7 +146,7 @@ function startNew() {
         :context="chat.context"
         :is-working="chat.isWorking"
         :is-drop-target="isOver"
-        :actions="actions"
+        :actions="[{ ...RESUME_COMMAND, run: resume }, ...actions]"
         :find-mentions="findMentions"
         @send="send"
         @stop="chats.stop(chat.id)"
@@ -210,21 +215,6 @@ function startNew() {
   gap: var(--space-6);
   height: 100%;
   padding: var(--space-6);
-}
-
-.continue {
-  height: var(--control-size);
-  padding-inline: var(--space-3);
-  border: 0;
-  border-radius: var(--radius-medium);
-  background: none;
-  color: var(--text-tertiary);
-  font-size: var(--text-small);
-  transition: color var(--duration-fast) var(--ease-out);
-}
-
-.continue:hover {
-  color: var(--text-primary);
 }
 
 .messages {
