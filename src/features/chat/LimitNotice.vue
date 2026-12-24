@@ -19,43 +19,38 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
 
 <template>
   <div class="limit" :class="level" role="status">
-    <TriangleWarning class="icon" :size="16" aria-hidden="true" />
+    <TriangleWarning class="icon" :size="14" aria-hidden="true" />
     <p class="text">
       <strong class="lead">{{ isReached ? "Limit reached" : `${100 - used}% left` }}</strong>
       <span class="about">{{ agent }}, {{ window.name }}</span>
     </p>
     <span class="reset">{{ resetText(window) }}</span>
     <button type="button" class="usage" @click="emit('openUsage')">Show usage</button>
-    <span class="meter" :style="{ width: `${used}%` }" aria-hidden="true" />
   </div>
 </template>
 
 <style scoped>
 .limit {
   --tone: var(--text-warning);
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 36px;
-  margin-bottom: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  overflow: hidden;
+  height: 28px;
+  margin-bottom: var(--space-1);
+  padding-inline: var(--space-4);
   border-radius: var(--radius-medium);
-  background: color-mix(in srgb, var(--tone) 9%, transparent);
-  color: var(--text-secondary);
-  font-size: var(--text-small);
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
-.almost {
-  --tone: var(--text-danger);
-  background: color-mix(in srgb, var(--tone) 16%, transparent);
-}
-
+.almost,
 .reached {
-  --tone: var(--text-on-danger);
-  background: var(--bg-danger);
-  color: var(--text-on-danger);
+  --tone: var(--text-danger);
+}
+
+/* The only one that stops the work. */
+.reached {
+  background: color-mix(in srgb, var(--tone) 7%, transparent);
 }
 
 .icon {
@@ -74,7 +69,7 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
 
 .lead {
   color: var(--tone);
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -85,7 +80,6 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
 
 .reset {
   flex: none;
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -95,30 +89,12 @@ const used = computed(() => (isReached.value ? 100 : Math.min(99, Math.floor(win
   border: 0;
   border-radius: var(--radius-small);
   background: none;
-  color: inherit;
+  color: var(--text-secondary);
   font: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
 .usage:hover {
-  color: var(--tone);
-}
-
-.reached .usage:hover {
-  text-decoration: underline;
-}
-
-/* How much is used, along the lower edge. */
-.meter {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  height: 2px;
-  background: var(--tone);
-}
-
-.reached .meter {
-  display: none;
+  color: var(--text-primary);
 }
 </style>
