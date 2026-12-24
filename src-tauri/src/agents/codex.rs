@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command as Program,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value, json};
@@ -22,6 +22,7 @@ use super::{
         text,
     },
     rpc::{self, Calls, Incoming},
+    tasks::{Status, Told},
     team,
 };
 
@@ -112,7 +113,9 @@ enum Call {
 
 fn client_info() -> Value {
     let version = env!("CARGO_PKG_VERSION");
-    json!({ "clientInfo": { "name": "kraken_code", "title": "KrakenCode", "version": version } })
+    let client = json!({ "name": "kraken_code", "title": "KrakenCode", "version": version });
+    // Only for `thread/backgroundTerminals`, which stops a command that goes on after its turn.
+    json!({ "clientInfo": client, "capabilities": { "experimentalApi": true } })
 }
 
 fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
@@ -227,6 +230,19 @@ struct Subagent {
     turn: Option<String>,
 }
 
+/// A command that runs. Codex can go on without its end.
+struct Terminal {
+    thread: String,
+    /// What Codex calls it.
+    process: String,
+    title: String,
+    began: Instant,
+    is_told: bool,
+}
+
+/// Commands that Codex starts at once begin within this time.
+const SIDE_BY_SIDE: Duration = Duration::from_secs(2);
+
 /// What the main agent hears when its subagents ended after its own turn. Codex
 /// gives it their results, but does not wake it.
 const SUBAGENTS_ENDED: &str = "<krakencode_note>\nThis note is from the app, not from the user. \
@@ -250,6 +266,8 @@ struct Codex {
     /// The changes of each edit, which a question about it does not repeat.
     edits: HashMap<String, (String, Option<Preview>)>,
     questions: HashMap<String, Question>,
+    /// The commands that run, by the id of their item. They stay when a reply ends.
+    terminals: HashMap<String, Terminal>,
     /// What Codex wants to know when its turn is over, and the message that says it.
     asked: Vec<Asked>,
     asked_item: Option<String>,
@@ -285,6 +303,7 @@ impl Codex {
             text_item: None,
             edits: HashMap::new(),
             questions: HashMap::new(),
+            terminals: HashMap::new(),
             asked: Vec::new(),
             asked_item: None,
             last_asked: 0,
@@ -477,6 +496,11 @@ impl Codex {
         }
         // Subagents have threads of their own.
         let thread = text(params, "/threadId");
+        self.follow_terminals(thread, method, params, out);
+        // A command that ends after its reply has nothing to say there.
+        if !self.is_running && method.starts_with("item/") {
+            return;
+        }
         if self.thread.as_deref() != Some(thread) {
             if self.subagents.contains_key(thread) || self.child_threads.contains(thread) {
                 if !self.subagents.contains_key(thread) {
@@ -592,6 +616,52 @@ impl Codex {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A command is a background task as soon as Codex goes on without its end.
+    fn follow_terminals(&mut self, thread: &str, method: &str, params: &Value, out: &mut Output) {
+        let item = &params["item"];
+        let is_command = text(item, "/type") == "commandExecution";
+        match method {
+            "item/started" => {
+                self.leave_terminals(thread, SIDE_BY_SIDE, out);
+                let process = text(item, "/processId").to_owned();
+                if is_command && !process.is_empty() {
+                    let title = unwrap_shell(text(item, "/command")).to_owned();
+                    let terminal = Terminal { thread: thread.to_owned(), process, title, began: Instant::now(), is_told: false };
+                    self.terminals.insert(text(item, "/id").to_owned(), terminal);
+                }
+            }
+            "item/commandExecution/outputDelta" => {
+                let tool = text(params, "/itemId");
+                if self.terminals.contains_key(tool) {
+                    out.told.push(Told::Output { tool: tool.to_owned(), piece: text(params, "/delta").to_owned() });
+                }
+            }
+            "item/completed" if is_command => {
+                let task = text(item, "/id");
+                if self.terminals.remove(task).is_some_and(|terminal| terminal.is_told) {
+                    let status = if text(item, "/status") == "failed" { Status::Failed } else { Status::Ended };
+                    out.told.push(Told::Ended { task: task.to_owned(), status, output: None });
+                }
+            }
+            "turn/completed" => self.leave_terminals(thread, Duration::ZERO, out),
+            _ => {}
+        }
+    }
+
+    fn leave_terminals(&mut self, thread: &str, age: Duration, out: &mut Output) {
+        let is_main = self.thread.as_deref() == Some(thread);
+        for (id, terminal) in &mut self.terminals {
+            if terminal.is_told || terminal.thread != thread || terminal.began.elapsed() < age {
+                continue;
+            }
+            terminal.is_told = true;
+            // Its call is over, and did not fail.
+            let end = Event::ToolEnd { id: id.clone(), failed: false, output: None };
+            out.emit(if is_main { end } else { Event::SubagentWork { id: thread.to_owned(), work: Box::new(end) } });
+            out.told.push(Told::Detached { tool: id.clone(), task: id.clone(), title: terminal.title.clone() });
         }
     }
 
@@ -945,6 +1015,13 @@ impl Protocol for Codex {
         }
     }
 
+    fn stop_task(&mut self, task: &str, out: &mut Output) -> bool {
+        let Some(terminal) = self.terminals.get(task) else { return false };
+        let params = json!({ "threadId": terminal.thread, "processId": terminal.process });
+        out.send(self.calls.call(Call::Other, "thread/backgroundTerminals/terminate", params));
+        true
+    }
+
     fn stop(&mut self, out: &mut Output) {
         if self.waiting.take().is_some() {
             self.finish(Event::Done, out);
@@ -1057,6 +1134,30 @@ mod tests {
         assert_eq!(receive(&mut codex, delta("b")).events.len(), 2, "a gap between two texts");
         let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "completed" } } });
         assert_eq!(receive(&mut codex, end).events, [Event::Done]);
+    }
+
+    /// The shapes are from Codex 0.177.4.
+    #[test]
+    fn a_command_can_outlive_its_turn() {
+        let item = |method: &str, status: &str| json!({ "method": method, "params": { "threadId": "T", "item": { "type": "commandExecution",
+            "id": "x", "command": "/bin/zsh -lc 'npm run dev'", "processId": "17844", "source": "unifiedExecStartup", "status": status } } });
+        let mut codex = running();
+        assert_eq!(receive(&mut codex, item("item/started", "inProgress")).events.len(), 1);
+        let delta = json!({ "method": "item/commandExecution/outputDelta", "params": { "threadId": "T", "itemId": "x", "delta": "ready" } });
+        assert_eq!(receive(&mut codex, delta).told, [Told::Output { tool: "x".into(), piece: "ready".into() }]);
+
+        let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "completed" } } });
+        let out = receive(&mut codex, end);
+        assert_eq!(out.events, [Event::ToolEnd { id: "x".into(), failed: false, output: None }, Event::Done]);
+        assert_eq!(out.told, [Told::Detached { tool: "x".into(), task: "x".into(), title: "npm run dev".into() }]);
+
+        let mut out = Output::default();
+        assert!(codex.stop_task("x", &mut out) && !codex.stop_task("y", &mut out));
+        assert_eq!(out.messages[0]["method"], "thread/backgroundTerminals/terminate");
+        assert_eq!(out.messages[0]["params"], json!({ "threadId": "T", "processId": "17844" }));
+        let out = receive(&mut codex, item("item/completed", "failed"));
+        assert!(out.events.is_empty(), "its reply is over");
+        assert_eq!(out.told, [Told::Ended { task: "x".into(), status: Status::Failed, output: None }]);
     }
 
     #[test]

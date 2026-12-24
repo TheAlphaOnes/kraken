@@ -15,7 +15,7 @@ use std::{
 use serde_json::Value;
 
 /// How long a closed agent may take to save its work.
-const GRACE: Duration = Duration::from_secs(2);
+pub const GRACE: Duration = Duration::from_secs(2);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 const LONGEST_REASON: usize = 600;
 
@@ -29,6 +29,7 @@ pub struct Process {
     /// `None` after closing. The program sees the end of its input.
     input: Mutex<Option<Sender<Value>>>,
     child: SharedChild,
+    id: u32,
 }
 
 /// `None` once it has ended, so that its id is never used for another program.
@@ -49,9 +50,15 @@ impl Process {
         else {
             return Err("The program has no input or output.".to_owned());
         };
+        let id = child.id();
         let child = Arc::new(Mutex::new(Some(child)));
         let received = start_reader(output, errors, child.clone());
-        Ok((Self { input: Mutex::new(Some(start_writer(input))), child }, received))
+        Ok((Self { input: Mutex::new(Some(start_writer(input))), child, id }, received))
+    }
+
+    /// Also that of its group. It is used again after the program has ended.
+    pub fn id(&self) -> u32 {
+        self.id
     }
 
     pub fn send(&self, message: Value) {

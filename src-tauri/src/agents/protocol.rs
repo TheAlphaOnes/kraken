@@ -5,7 +5,7 @@ use std::{collections::HashMap, process::Command as Program, time::Duration};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bridge::Bridge;
+use super::{bridge::Bridge, tasks::{Task, Told}};
 
 /// One step of a reply, in the order it happens. Each prompt ends with exactly
 /// one of `Done`, `Failed` or `Exited`.
@@ -50,6 +50,15 @@ pub enum Event {
     Context { used: u64, size: Option<u64> },
     /// The limits that changed, not always all.
     Limits { windows: Vec<LimitWindow> },
+    /// Every background task there is, also those that ended a moment ago. `of` is the subagent
+    /// of another agent that they belong to. Also comes between two replies.
+    Tasks {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        of: Option<String>,
+        tasks: Vec<Task>,
+    },
+    /// The agent works although nobody asked, because a task of it ended. This has an end of its own.
+    Woke,
     Done,
     Failed { message: String },
     /// The program is gone. Nothing more can be sent to it.
@@ -310,6 +319,8 @@ pub struct SignIn {
 pub struct Output {
     pub messages: Vec<Value>,
     pub events: Vec<Event>,
+    /// What the agent says about its background tasks.
+    pub told: Vec<Told>,
 }
 
 impl Output {
@@ -342,6 +353,10 @@ pub trait Protocol: Send {
         None
     }
     fn look(&mut self, _out: &mut Output) {}
+    /// Asks the agent to stop a background task that it told about. False when it cannot.
+    fn stop_task(&mut self, _task: &str, _out: &mut Output) -> bool {
+        false
+    }
 }
 
 /// The string at a JSON pointer, or an empty one.

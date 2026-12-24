@@ -12,8 +12,9 @@ use super::{
     credit::Credit,
     driver::Driver,
     past::check_id,
-    process::{Process, Received},
+    process::{GRACE, Process, Received},
     protocol::{Choice, Event, Output, Prompt, Protocol},
+    tasks::{FAREWELL, MARK, Tasks},
 };
 
 pub type Report = Box<dyn Fn(Event) + Send + Sync>;
@@ -21,7 +22,8 @@ pub type Report = Box<dyn Fn(Event) + Send + Sync>;
 pub struct Session {
     process: Process,
     protocol: Mutex<Box<dyn Protocol>>,
-    report: Report,
+    report: Arc<dyn Fn(Event) + Send + Sync>,
+    tasks: Arc<Tasks>,
     /// Until a message has told it to the agent.
     credit: Mutex<Option<Credit>>,
     name: String,
@@ -42,10 +44,16 @@ impl Session {
         if let Some(bridge) = bridge {
             protocol.connect(bridge, &mut command);
         }
+        let mut mark = [0; 8];
+        getrandom::fill(&mut mark).map_err(|error| error.to_string())?;
+        let mark: String = mark.iter().map(|byte| format!("{byte:02x}")).collect();
+        command.env(MARK, &mark);
         let (process, received) = Process::spawn(&mut command)
             .map_err(|error| format!("Could not start {}: {error}", driver.name))?;
         let protocol = Mutex::new(protocol);
-        let session = Arc::new(Self { process, protocol, report, credit: Mutex::new(credit), name: driver.name.clone() });
+        let report: Arc<dyn Fn(Event) + Send + Sync> = report.into();
+        let tasks = Tasks::new(process.id(), mark, report.clone());
+        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), name: driver.name.clone() });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));
@@ -68,8 +76,21 @@ impl Session {
         self.with(|protocol, out| protocol.stop(out))
     }
 
+    pub fn stop_task(&self, id: &str) -> Result<(), String> {
+        self.tasks.stop(id, |task| {
+            let mut is_asked = false;
+            self.with(|protocol, out| is_asked = protocol.stop_task(task, out)).map(|()| is_asked)
+        })
+    }
+
+    pub fn task_output(&self, id: &str) -> Result<String, String> {
+        self.tasks.output(id)
+    }
+
     pub fn end(&self, grace: Duration) {
+        let left = self.tasks.leave();
         self.process.end(grace);
+        left.end();
     }
 
     fn patience(&self) -> Option<Duration> {
@@ -82,8 +103,26 @@ impl Session {
         let mut out = Output::default();
         work(protocol.as_mut(), &mut out);
         out.messages.into_iter().for_each(|message| self.process.send(message));
-        out.events.into_iter().for_each(&self.report);
+        for event in out.events {
+            self.tasks.watch(&event);
+            (self.report)(event);
+        }
+        out.told.into_iter().for_each(|told| self.tasks.hear(told));
         Ok(())
+    }
+}
+
+impl Drop for Session {
+    /// What the agent started in groups of their own does not end with it.
+    fn drop(&mut self) {
+        let tasks = self.tasks.clone();
+        thread::spawn(move || {
+            let left = tasks.leave();
+            thread::sleep(GRACE);
+            left.end();
+            thread::sleep(FAREWELL);
+            tasks.forget();
+        });
     }
 }
 
@@ -126,6 +165,7 @@ mod tests {
     /// One short turn of a real agent, which uses the plan of the user:
     /// `KRAKEN_AGENT=antigravity KRAKEN_EFFORT=low cargo test real_turn -- --ignored --nocapture`
     /// `KRAKEN_TEAM=codex` lets it use Codex, and `KRAKEN_PROMPT` asks something else.
+    /// `KRAKEN_STAY=20` waits so many seconds for the background tasks after the reply, then stops them.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -149,6 +189,7 @@ mod tests {
         let report = Box::new(move |event| listener.pass_on(event));
         let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), has_team.then_some(&bridge), report).unwrap();
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
+        let stay = std::env::var("KRAKEN_STAY").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         team.begin_reply(&Prompt::default());
         session
             .prompt(Prompt {
@@ -176,5 +217,21 @@ mod tests {
                 _ => {}
             }
         }
+        let Some(stay) = stay else { return };
+        let mut tasks = Vec::new();
+        for (time, has_to_stop) in [(stay, true), (Duration::from_secs(10), false)] {
+            let end = std::time::Instant::now() + time;
+            while let Ok(event) = events.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+                println!("later: {event:?}");
+                if let Event::Tasks { tasks: known, .. } = event {
+                    tasks = known;
+                }
+            }
+            for task in tasks.iter().filter(|task| has_to_stop && task.ended_at.is_none()) {
+                println!("output of {}: {:?}", task.title, session.task_output(&task.id));
+                session.stop_task(&task.id).unwrap();
+            }
+        }
+        assert!(tasks.iter().all(|task| task.ended_at.is_some()), "{tasks:?}");
     }
 }

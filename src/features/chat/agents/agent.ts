@@ -87,9 +87,43 @@ export type Said = { by: "user"; text: string } | { by: "agent"; event: AgentEve
 /** Answers the last message. After an abort it ends as soon as it can. */
 export type Answer = (messages: readonly Message[], options: ReplyOptions) => AsyncIterable<AgentEvent>;
 
+/** What an agent left running, such as a server. */
+export interface BackgroundTask {
+  /** Unique among those of the same source. */
+  id: string;
+  /** The session and the subagent that it belongs to. */
+  source: string;
+  /** The command. */
+  title: string;
+  /** The id of the subagent that started it. */
+  subagent?: string;
+  /** Both in milliseconds. */
+  startedAt: number;
+  endedAt?: number;
+  /** Of a server. */
+  port?: number;
+  hasOutput: boolean;
+  status: "running" | "stopping" | "ended" | "failed" | "stopped";
+  stop: () => Promise<void>;
+  /** The last lines that it printed. */
+  output: () => Promise<string>;
+}
+
+/** What comes from an agent also between two replies. */
+export interface Listener {
+  /** All tasks of one source, in place of those before. */
+  tasks: (source: string, tasks: BackgroundTask[]) => void;
+  /** The agent works by itself. `goOn` has its reply. */
+  woke: () => void;
+}
+
 /** One chat with an agent. It may remember what was said before. */
 export interface Connection {
   answer: Answer;
+  /** The reply that the agent began by itself. */
+  goOn: (signal: AbortSignal) => AsyncIterable<AgentEvent>;
+  /** Such a reply waits to be read. */
+  isAwake: () => boolean;
   close: () => void;
 }
 
@@ -111,5 +145,5 @@ export interface Agent {
   recall: (project: string, session: string) => Promise<Said[]>;
   /** `earlier` is the id of a session to go on with. */
   /** `worktree` is where it works, when that is not the folder of the project. */
-  connect: (project: string, worktree?: string, earlier?: string) => Connection;
+  connect: (project: string, listener: Listener, worktree?: string, earlier?: string) => Connection;
 }

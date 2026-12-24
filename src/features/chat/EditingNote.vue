@@ -4,11 +4,13 @@ import { Edit, X } from "reicon-vue";
 import CheckBox from "../../ui/CheckBox.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { gitOf, type Touched } from "../project/git-api";
-import type { Chat } from "./chats-store";
+import { useChatsStore, type Chat } from "./chats-store";
 
 /** On top of the message box, while an earlier message is in it. */
 const { chat, from } = defineProps<{ chat: Chat; from: string }>();
 const emit = defineEmits<{ cancel: [] }>();
+
+const chats = useChatsStore();
 
 /** What to make as it was. Empty until the user wants it. */
 const wanted = defineModel<Touched[]>({ required: true });
@@ -42,6 +44,7 @@ onMounted(async () => {
       <span class="text">
         Editing an earlier message.
         {{ replies === 1 ? "The reply after it goes." : `The ${replies} replies after it go.` }}
+        <template v-if="chats.runningTasks(chat).length > 0">Its background tasks stop.</template>
       </span>
       <IconButton small :icon="X" label="Stop editing" @click="emit('cancel')" />
     </p>

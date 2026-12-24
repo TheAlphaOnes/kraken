@@ -18,6 +18,8 @@ import { clockTime } from "../../lib/age";
 const { message, isLast } = defineProps<{
   message: AgentMessage;
   isLast: boolean;
+  /** It answers a message, which can be asked again. */
+  canRetry: boolean;
 }>();
 const emit = defineEmits<{
   retry: [];
@@ -88,7 +90,7 @@ function reply() {
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">
       {{ message.error }}
     </p>
-    <Button v-if="message.status === 'failed' && isLast" class="retry" @click="emit('retry')">Try again</Button>
+    <Button v-if="message.status === 'failed' && canRetry" class="retry" @click="emit('retry')">Try again</Button>
 
     <FilesChanged v-if="!isWorking && message.files?.paths.length" :files="message.files" />
 
