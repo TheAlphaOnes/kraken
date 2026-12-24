@@ -27,6 +27,7 @@ pub fn driver() -> Driver {
         install_url: Some("https://x.ai/cli".to_owned()),
         install_command: Some("curl -fsSL https://x.ai/cli/install.sh | bash"),
         credit: Credit::Note,
+        tool_time: acp::TOOL_TIME,
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Grok::new())),
         listing: |driver, root| acp::listing_as(driver, root, Grok::new()),
         offer: |driver, root| acp::offer_as(driver, root, Grok::new()),

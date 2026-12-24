@@ -56,6 +56,8 @@ export interface Subagent extends Timed {
   id: string;
   /** Who does it, such as "Claude". */
   agent: string;
+  /** The id of its agent, when that is another one than the agent of the chat. */
+  provider?: string;
   task: string;
   status: "running" | "done" | "failed";
   /** What it did. Missing in chats from before it was kept. */
@@ -86,6 +88,8 @@ export type Choice = "once" | "always" | "deny" | { option: string };
 /** Something the agent may only do when the user agrees. It waits until then. */
 export interface Approval {
   id: string;
+  /** Who asks, when it is not the agent of the chat. */
+  agent?: string;
   kind: ToolPart["kind"];
   target: string;
   /** What it would do, such as the changes of an edit. */
@@ -138,7 +142,7 @@ export type AgentEvent =
       output?: string;
       language?: string;
     }
-  | { type: "subagentStart"; id: string; agent: string; task: string }
+  | { type: "subagentStart"; id: string; agent: string; task: string; provider?: string }
   | { type: "subagentEnd"; id: string; failed?: boolean }
   /** Text, thinking or a tool of a subagent. */
   | { type: "subagentWork"; id: string; work: AgentEvent }
@@ -156,7 +160,7 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
   const last = message.parts[message.parts.length - 1];
   switch (event.type) {
     case "subagentStart": {
-      const { id, agent, task } = event;
+      const { id, agent, task, provider } = event;
       // A subagent that runs again after its last turn keeps its row.
       const known = subagentsOf(message).find((subagent) => subagent.id === id);
       if (known) {
@@ -165,7 +169,7 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
         known.task = task;
         return;
       }
-      const started: Subagent = { id, agent, task, status: "running", startedAt: now, parts: [] };
+      const started: Subagent = { id, agent, task, provider, status: "running", startedAt: now, parts: [] };
       if (last?.type === "subagents") last.agents.push(started);
       else message.parts.push({ type: "subagents", agents: [started] });
       return;

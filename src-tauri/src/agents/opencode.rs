@@ -5,7 +5,7 @@ use std::{path::Path, thread, time::Duration};
 use serde_json::{Value, json};
 
 use super::{
-    acp::{Acp, Dialect, auto_mode},
+    acp::{TOOL_TIME, Acp, Dialect, auto_mode},
     credit::Credit,
     driver::Driver,
     history,
@@ -26,6 +26,7 @@ pub fn driver() -> Driver {
         install_url: Some("https://opencode.ai/docs/".to_owned()),
         install_command: Some("curl -fsSL https://opencode.ai/install | bash"),
         credit: Credit::Note,
+        tool_time: TOOL_TIME,
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(OpenCode))),
         listing,
         offer,
@@ -350,7 +351,7 @@ mod tests {
     }
 
     fn started() -> Event {
-        Event::SubagentStart { id: "C".into(), agent: "OpenCode".into(), task: "Map it".into() }
+        Event::SubagentStart { id: "C".into(), agent: "OpenCode".into(), task: "Map it".into(), provider: None }
     }
 
     fn look(opencode: &mut Acp) -> u64 {
