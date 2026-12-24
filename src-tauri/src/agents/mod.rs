@@ -3,6 +3,7 @@
 
 mod acp;
 pub mod added;
+mod antigravity;
 mod claude;
 mod codex;
 mod credit;
