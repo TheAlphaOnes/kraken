@@ -4,13 +4,13 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::{
-    bridge,
+    bridge::{self, Bridge},
     driver::Driver,
     protocol::{Approval, Choice, Event, Listing, Prompt, ToolKind},
     session::{Report, Session},
@@ -74,7 +74,12 @@ pub struct Team {
     /// Someone ended, or the reply did.
     changed: Condvar,
     listings: Mutex<HashMap<String, Arc<Listing>>>,
+    /// The servers of the user, for its children.
+    servers: OnceLock<Bridges>,
 }
+
+/// The ways of one agent to the servers of the user.
+pub type Bridges = Box<dyn Fn(&Arc<Team>, &Driver) -> Vec<Bridge> + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -118,7 +123,17 @@ impl Team {
             state: Mutex::default(),
             changed: Condvar::new(),
             listings: Mutex::default(),
+            servers: OnceLock::new(),
         })
+    }
+
+    /// Before the first reply. Without it, the children only have the servers of their own settings.
+    pub fn connect(&self, servers: Bridges) {
+        let _ = self.servers.set(servers);
+    }
+
+    pub fn bridges(self: &Arc<Self>, driver: &Driver) -> Vec<Bridge> {
+        self.servers.get().map(|servers| servers(self, driver)).unwrap_or_default()
     }
 
     /// Nothing panics while it holds the lock, and a chat must always end.
@@ -292,7 +307,7 @@ impl Team {
                 team.hear(&child, event);
             }
         };
-        let session = Session::open(member, &self.root, self.credits, None, None, Box::new(report))?;
+        let session = Session::open(member, &self.root, self.credits, None, &self.bridges(member), Box::new(report))?;
         match self.state().children.get_mut(id) {
             Some(child) if child.outcome == Outcome::Working => child.session = Some(session.clone()),
             _ => return Ok(()), // Stopped while it started.
