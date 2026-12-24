@@ -28,6 +28,7 @@ import { useDraftStore } from "./draft-store";
 import EffortPicker from "./EffortPicker.vue";
 import ModelPicker from "./ModelPicker.vue";
 import ModePicker from "./ModePicker.vue";
+import { PICKER_COMMANDS } from "./commands";
 import { useSuggestions } from "./use-suggestions";
 
 /** Give it a key per chat. Each chat has its own unsent message. */
@@ -59,8 +60,17 @@ const { document: savedDocument, attachments, replyTo } = drafts.draftOf(chatId)
 const menuId = useId();
 const picker = useTemplateRef<HTMLInputElement>("picker");
 
+const modelPicker = useTemplateRef<InstanceType<typeof ModelPicker>>("modelPicker");
+const effortPicker = useTemplateRef<InstanceType<typeof EffortPicker>>("effortPicker");
+const modePicker = useTemplateRef<InstanceType<typeof ModePicker>>("modePicker");
+
 const { items, activeIndex, isOpen, query, trigger, choose, options, skillProblem, commandProblem } = useSuggestions({
-  actions: () => actions,
+  actions: () => [
+    { ...PICKER_COMMANDS.model, run: () => modelPicker.value?.show() },
+    { ...PICKER_COMMANDS.effort, run: () => effortPicker.value?.show() },
+    { ...PICKER_COMMANDS.permissions, run: () => modePicker.value?.show() },
+    ...actions,
+  ],
   findMentions: () => findMentions(),
   findSkills: () => agents.findSkills(agents.agentOf(setup)),
   findCommands: () => agents.findCommands(agents.agentOf(setup)),
@@ -281,9 +291,9 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
         aria-hidden="true"
         @change="pickFiles"
       />
-      <ModelPicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
-      <EffortPicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
-      <ModePicker :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <ModelPicker ref="modelPicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <EffortPicker ref="effortPicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <ModePicker ref="modePicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
       <ContextRing
         class="context"
         :agent="agents.agentOf(setup)"

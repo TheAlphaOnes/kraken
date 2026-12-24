@@ -166,16 +166,31 @@ pub fn ask<T>(
     messages: Vec<Value>,
     pick: impl Fn(&Value) -> Option<T>,
 ) -> Result<T, String> {
+    ask_for_latest(command, messages, Duration::ZERO, pick)
+}
+
+/// Waits a little longer for a program that answers at once and then knows more.
+pub fn ask_for_latest<T>(
+    command: &mut Command,
+    messages: Vec<Value>,
+    patience: Duration,
+    pick: impl Fn(&Value) -> Option<T>,
+) -> Result<T, String> {
     let (process, received) = Process::spawn(command)?;
     messages.into_iter().for_each(|message| process.send(message));
-    let deadline = Instant::now() + ANSWER_TIME;
+    let mut deadline = Instant::now() + ANSWER_TIME;
+    let mut latest = None;
     loop {
         match received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Received::Message(message)) => {
-                if let Some(answer) = pick(&message) {
+                let Some(answer) = pick(&message) else { continue };
+                if patience.is_zero() || latest.is_some() {
                     return Ok(answer);
                 }
+                latest = Some(answer);
+                deadline = Instant::now() + patience;
             }
+            _ if latest.is_some() => return latest.ok_or_else(String::new),
             Ok(Received::Exit(reason)) if !reason.is_empty() => return Err(reason),
             Ok(Received::Exit(_)) | Err(RecvTimeoutError::Disconnected) => {
                 return Err("It ended without an answer.".to_owned());

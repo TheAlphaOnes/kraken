@@ -107,6 +107,7 @@ const MODES: [(&str, &str, &str); 6] = [
 const OWN_CONTROLS: [&str; 5] = ["clear", "model", "effort", "color", "focus"];
 const DEFAULT_MODEL: &str = "default";
 const INITIALIZE: &str = "initialize";
+const SERVERS_TIME: Duration = Duration::from_millis(1500);
 const INTERRUPT: &str = "interrupt";
 const LIMITS: &str = "limits";
 
@@ -144,7 +145,13 @@ fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
 /// Claude lists its skills between its own commands, such as `/compact`. Both
 /// start with a slash, so a skill is also a command.
 fn offer(driver: &Driver, root: &Path) -> Result<Offer, String> {
-    Ok(offered(&ask(driver, root, "/response/response/commands")?))
+    // The prompts of the MCP servers come in a second list, once the servers run.
+    let commands = process::ask_for_latest(&mut driver.command(root)?, vec![initialize()], SERVERS_TIME, |message| {
+        let is_changed = message["subtype"] == "commands_changed";
+        let path = if is_changed { "/commands" } else { "/response/response/commands" };
+        message.pointer(path)?.as_array().cloned()
+    })?;
+    Ok(offered(&commands))
 }
 
 fn offered(commands: &[Value]) -> Offer {
