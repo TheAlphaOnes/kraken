@@ -10,8 +10,11 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
+import ChangedFiles from "../features/changes/ChangedFiles.vue";
+import type { Comment } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore } from "../features/chat/chats-store";
+import { useDraftStore } from "../features/chat/composer/draft-store";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import FileTree from "../features/project/FileTree.vue";
 import OpenProject from "../features/project/OpenProject.vue";
@@ -19,7 +22,7 @@ import { useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
 import { hasMainModifier } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
-import { findMentions, readMention, useChatActions } from "./chat-context";
+import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import ProjectList from "./ProjectList.vue";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
@@ -32,6 +35,7 @@ const TerminalView = defineAsyncComponent(() => import("../features/terminal/Ter
 const SettingsView = defineAsyncComponent(() => import("../features/settings/SettingsView.vue"));
 const UsageView = defineAsyncComponent(() => import("../features/usage/UsageView.vue"));
 const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vue"));
+const ChangesView = defineAsyncComponent(() => import("../features/changes/ChangesView.vue"));
 const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
 
 const Scratchpad = defineAsyncComponent(() => import("../features/scratchpad/Scratchpad.vue"));
@@ -40,13 +44,15 @@ const TerminalSessions = defineAsyncComponent(() => import("../features/terminal
 
 const activeView = shallowRef<ViewId>("agent");
 /** The views whose right sidebar carries the faint kraken watermark. */
-const ghost = computed(() => ["agent", "editor", "graph", "terminal"].includes(activeView.value));
+const ghost = computed(() => ["agent", "editor", "changes", "graph", "terminal"].includes(activeView.value));
 const chatActions = useChatActions(activeView);
 
 const shell = useTemplateRef("shell");
 const tree = useTemplateRef("tree");
 const { openPath } = storeToRefs(useProjectStore());
-const { active: chat } = storeToRefs(useChatsStore());
+const chats = useChatsStore();
+const { active: chat } = storeToRefs(chats);
+const drafts = useDraftStore();
 const openFiles = useOpenFilesStore();
 const { activePath } = storeToRefs(openFiles);
 const { open, handleRename, handleRemoval } = openFiles;
@@ -54,6 +60,14 @@ const { open, handleRename, handleRemoval } = openFiles;
 function openFile(path: string) {
   activeView.value = "editor";
   void open(path);
+}
+
+/** Puts the comments in the message box of the open chat. The user sends them. */
+function addToMessage(comments: Comment[]) {
+  if (!chat.value) return;
+  drafts.append(chat.value.id, commentsAsContent(comments));
+  chats.open(chat.value.id);
+  activeView.value = "agent";
 }
 
 /** The settings and the usage belong to no project. The other views show the one that is open. */
@@ -114,6 +128,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         <OpenProject v-else text="An agent works in a folder of yours." />
       </template>
       <EditorView v-else-if="activeView === 'editor'" />
+      <ChangesView v-else-if="activeView === 'changes'" @open="openFile" @send="addToMessage" />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="openPath ?? ''" />
       <UsageView v-else-if="activeView === 'usage'" />
@@ -132,6 +147,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         @removed="handleRemoval"
       />
       <Scratchpad v-if="activeView === 'agent' && openPath" :key="openPath" :project="openPath" />
+      <ChangedFiles v-else-if="activeView === 'changes'" />
       <TerminalSessions v-else-if="activeView === 'terminal'" />
       <DrawingSessions v-else-if="activeView === 'graph'" />
     </template>
