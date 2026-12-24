@@ -290,7 +290,7 @@ impl Engine {
         terminal.set_kitty_image_storage_limit(IMAGE_MEMORY)?;
 
         // The logo goes in before the shell's first prompt, so it stays above it.
-        terminal.vt_write(logo::banner(theme.background, size.cols).as_bytes());
+        terminal.vt_write(logo::banner(size.cols).as_bytes());
 
         let output = shell.clone();
         let size_source = reported_size.clone();
