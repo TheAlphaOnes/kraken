@@ -10,7 +10,9 @@ import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
 import { useGithubStore } from "./github-store";
 import { actionsFor, nextAction, openPullRequest, type ActionId, type State } from "./next-step";
+import type { Way } from "./publish-api";
 import { usePublishStore } from "./publish-store";
+import JoinStep from "./JoinStep.vue";
 import PublishStep from "./PublishStep.vue";
 import PushStep from "./PushStep.vue";
 import { useSyncStore } from "./sync-store";
@@ -30,6 +32,7 @@ const ICONS = {
   commitAndPush: CircleArrowUp,
   push: ArrowUp,
   pull: ArrowDown,
+  join: ArrowDown,
   pullRequest: Github,
   publishRepository: Github,
   setUpGithub: Github,
@@ -57,6 +60,7 @@ const next = computed(() => nextAction(state.value, settings.pushesCommits));
 /** Waits for a yes, because it goes to the main branch. */
 const asked = shallowRef<ActionId | null>(null);
 const isPublishing = shallowRef(false);
+const isJoining = shallowRef(false);
 
 function start(id: ActionId) {
   const branch = head.value?.branch;
@@ -66,6 +70,7 @@ function start(id: ActionId) {
   if (id === "pullRequest" && open) void github.openPage(open.url);
   else if (id === "pullRequest") isProposing.value = true;
   else if (id === "publishRepository") isPublishing.value = true;
+  else if (id === "join") isJoining.value = true;
   else if (id === "setUpGithub") void github.setUp();
   else if (sends && branch && branch === sync.value?.defaultBranch) asked.value = id;
   else void run(id);
@@ -84,18 +89,24 @@ function publishRepository(name: string, isPrivate: boolean) {
   void publish.publishRepository(name, isPrivate);
 }
 
+function join(way: Way) {
+  isJoining.value = false;
+  void publish.join(way);
+}
+
 const main = useTemplateRef<InstanceType<typeof Button>>("main");
 /** The focus goes to where the question came from. */
 async function back() {
-  asked.value = null;
-  isPublishing.value = false;
+  close();
   await nextTick();
   (main.value?.$el as HTMLElement | undefined)?.focus();
 }
-watch(folder, () => {
+function close() {
   asked.value = null;
   isPublishing.value = false;
-});
+  isJoining.value = false;
+}
+watch(folder, close);
 
 function go() {
   if (!next.value || work.value.doing) return;
@@ -168,6 +179,13 @@ function handleKey(event: KeyboardEvent) {
       @back="back"
     />
     <PublishStep v-else-if="isPublishing" @publish="publishRepository" @back="back" />
+    <JoinStep
+      v-else-if="isJoining && sync && head?.branch"
+      :branch="head.branch"
+      :sync="sync"
+      @join="join"
+      @back="back"
+    />
     <textarea
       v-else-if="paths.length > 0 || work.message"
       ref="field"
@@ -179,7 +197,7 @@ function handleKey(event: KeyboardEvent) {
       :title="`${shortcutLabel('↵')} commits`"
       @keydown="handleKey"
     />
-    <div v-if="!sync?.unfinished && !asked && !isPublishing && (next || work.doing)" class="row">
+    <div v-if="!sync?.unfinished && !asked && !isPublishing && !isJoining && (next || work.doing)" class="row">
       <button
         v-if="agent && paths.length > 0"
         type="button"

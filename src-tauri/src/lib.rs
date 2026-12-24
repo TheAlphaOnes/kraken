@@ -76,6 +76,8 @@ pub fn run() {
             project::publish::git_discard,
             project::unfinished::git_finish,
             project::unfinished::git_cancel,
+            project::join::git_rebase_problem,
+            project::join::git_join,
             project::remote::git_sync,
             project::remote::git_fetch,
             project::remote::git_push,

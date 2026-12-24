@@ -3,6 +3,7 @@
 mod files;
 pub mod github;
 mod git;
+pub mod join;
 mod kraken;
 mod program;
 pub mod publish;

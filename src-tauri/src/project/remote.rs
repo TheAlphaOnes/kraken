@@ -36,12 +36,12 @@ pub struct Sync {
 }
 
 /// Where a branch goes to.
-struct Place {
-    remote: String,
+pub(super) struct Place {
+    pub(super) remote: String,
     /// The name of the branch there.
-    target: String,
+    pub(super) target: String,
     /// What this computer last knew of it. `None` when it is not there.
-    known: Option<String>,
+    pub(super) known: Option<String>,
     /// The user tracks nothing yet, or the branch that this one was made from.
     is_new: bool,
 }
@@ -80,7 +80,7 @@ fn count(root: &Path, place: &Place) -> Result<(u32, u32), String> {
 }
 
 /// `None` without a server.
-fn place_of(root: &Path, branch: &str) -> Result<Option<Place>, String> {
+pub(super) fn place_of(root: &Path, branch: &str) -> Result<Option<Place>, String> {
     let setting = |name: &str| git::run(root, None, &["config", "--get", name], b"").ok().map(|value| first_line(&value));
     let there = |remote: &str, target: &str| {
         Some(format!("refs/remotes/{remote}/{target}")).filter(|name| git::has_ref(root, name))
@@ -184,7 +184,7 @@ pub fn pull(root: &Path, branch: &str) -> Result<(), String> {
     publish::run(root, None, &["pull", "--ff-only", "--", &place.remote, &from], b"").map(drop)
 }
 
-const NO_REMOTE: &str = "This repository has no server to send to.";
+pub(super) const NO_REMOTE: &str = "This repository has no server to send to.";
 
 #[tauri::command]
 pub async fn git_sync(projects: State<'_, Projects>, project: String) -> Result<Option<Sync>, String> {
