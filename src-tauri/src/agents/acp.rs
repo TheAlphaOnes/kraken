@@ -1166,12 +1166,12 @@ impl Protocol for Acp {
 
     fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {
         let environment = bridge.environment().map(|(name, value)| json!({ "name": name, "value": value }));
-        self.servers = vec![json!({
-            "name": bridge::SERVER,
+        self.servers.push(json!({
+            "name": bridge.name,
             "command": bridge.program,
             "args": [bridge::ARGUMENT],
             "env": environment,
-        })];
+        }));
     }
 
     fn start(&mut self, out: &mut Output) {
