@@ -121,6 +121,16 @@ export interface Approval {
   answer: (choice: Choice) => void;
 }
 
+/** What a reply did to the files, by snapshots of Git. */
+export interface ChangedFiles {
+  /** The folder where the agent worked. */
+  place: string;
+  before: string;
+  /** Missing when the app closed in the middle of the reply. */
+  after?: string;
+  paths: string[];
+}
+
 export interface AgentMessage {
   id: string;
   role: "agent";
@@ -134,6 +144,8 @@ export interface AgentMessage {
   /** In milliseconds. Missing in chats from before it was kept. */
   startedAt?: number;
   endedAt?: number;
+  /** Missing outside of Git. */
+  files?: ChangedFiles;
 }
 
 export type Message = UserMessage | AgentMessage;
