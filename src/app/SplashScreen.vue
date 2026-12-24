@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
+import { storeToRefs } from "pinia";
+import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch, watchEffect } from "vue";
+import { useProjectStore } from "../features/project/project-store";
 import { useSettingsStore } from "../lib/settings";
 import { isMotionOff } from "../ui/motion";
 import {
@@ -12,41 +14,56 @@ import {
 } from "@paper-design/shaders";
 import gem from "../assets/brand/gem.svg";
 
+const { isReady } = storeToRefs(useProjectStore());
+const settings = useSettingsStore();
+
 const host = useTemplateRef<HTMLElement>("host");
 let mount: ShaderMount | undefined;
 let imageUrl: string | undefined;
 
 /** Shown once per launch, not again on every hot reload. */
 const KEY = "kraken-splash-at";
-const last = Number(sessionStorage.getItem(KEY) ?? 0);
-const skip = Date.now() - last < 10_000;
-if (!skip) sessionStorage.setItem(KEY, String(Date.now()));
+const isReload = Date.now() - Number(sessionStorage.getItem(KEY) ?? 0) < 10_000;
+if (!isReload) sessionStorage.setItem(KEY, String(Date.now()));
 
-const done = shallowRef(skip || !useSettingsStore().splash);
-const motionOff = isMotionOff();
+/** Long enough to see the metal move once. Without movement there is nothing to wait for. */
+const LEAST_TIME = 1800;
+/** For a start that hangs. The app behind it says what is wrong. */
+const MOST_TIME = 4800;
+
+const isShown = shallowRef(!isReload && settings.splash);
+const wasSeen = shallowRef(isMotionOff());
+
+function skip() {
+  isShown.value = false;
+}
+
+watchEffect(() => {
+  if (isReady.value && wasSeen.value) skip();
+});
 
 function token(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return value || fallback;
 }
 
-onMounted(async () => {
-  if (skip || done.value) return;
-  window.setTimeout(() => (done.value = true), motionOff ? 800 : 4800);
-  if (!host.value) return;
+async function showMetal() {
+  if (!host.value || isMotionOff()) return;
 
   const accent = token("--accent", "#fab283");
   const tint = token("--text-primary", "#eeeeee");
   const back = token("--bg-root", "#0a0a0a");
 
+  const element = host.value;
   const processed = await toProcessedLiquidMetal(gem);
   imageUrl = URL.createObjectURL(processed.pngBlob);
   const image = new Image();
   image.src = imageUrl;
   await image.decode();
+  if (!isShown.value) return clear();
 
   mount = new ShaderMount(
-    host.value,
+    element,
     liquidMetalFragmentShader,
     {
       u_colorBack: getShaderColorFromString(back),
@@ -81,18 +98,42 @@ onMounted(async () => {
 
   // The accent is the light that moves over the metal.
   mount.setUniforms({ u_colorTint: getShaderColorFromString(accent) });
+}
+
+/** The shader holds the graphics card until it is told to let go. */
+function clear() {
+  mount?.dispose();
+  mount = undefined;
+  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  imageUrl = undefined;
+}
+
+const timers: number[] = [];
+onMounted(async () => {
+  if (!isShown.value) return;
+  window.addEventListener("keydown", skip, { once: true, capture: true });
+  timers.push(window.setTimeout(skip, MOST_TIME));
+  try {
+    await showMetal();
+  } catch (reason) {
+    console.error("Could not draw the splash screen.", reason);
+  }
+  timers.push(window.setTimeout(() => (wasSeen.value = true), LEAST_TIME));
 });
 
-onBeforeUnmount(() => {
-  mount?.dispose();
-  if (imageUrl) URL.revokeObjectURL(imageUrl);
+watch(isShown, () => {
+  timers.forEach(window.clearTimeout);
+  window.removeEventListener("keydown", skip, { capture: true });
 });
+onBeforeUnmount(clear);
 </script>
 
 <template>
-  <div v-if="!done" class="splash" aria-hidden="true">
-    <div ref="host" class="shader" />
-  </div>
+  <Transition name="splash" @after-leave="clear">
+    <div v-if="isShown" class="splash" aria-hidden="true" @pointerdown="skip">
+      <div ref="host" class="shader" />
+    </div>
+  </Transition>
 </template>
 
 <style scoped>
@@ -104,7 +145,6 @@ onBeforeUnmount(() => {
   place-items: center;
   overflow: hidden;
   background: var(--bg-root);
-  animation: splash-out 500ms var(--ease-out) 4200ms forwards;
 }
 
 .shader {
@@ -112,10 +152,12 @@ onBeforeUnmount(() => {
   aspect-ratio: 1;
 }
 
-@keyframes splash-out {
-  to {
-    opacity: 0;
-    visibility: hidden;
-  }
+.splash-leave-active {
+  pointer-events: none;
+  transition: opacity 300ms var(--ease-out);
+}
+
+.splash-leave-to {
+  opacity: 0;
 }
 </style>
