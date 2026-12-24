@@ -52,6 +52,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 The user's current request comes before these.
 
 **Work**
+- Before you build anything, check if the reference app in `.context/reference/` already has it. Learn from how it works, its commands and the problems that it solved, so that we do not reinvent it. The design stays ours.
 - Write the least code that solves the problem. Every changed line traces to the request.
 - Search for an existing function, component or token before you add one. Give a reason for each new dependency.
 - Never swallow an error. Tell the user what went wrong and how to fix it.
