@@ -1,6 +1,7 @@
 import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./app/App.vue";
+import { showWindow } from "./app/shell/window-controls";
 import { useThemesStore } from "./features/themes/themes-store";
 import { watchLeaving } from "./lib/leaving";
 import { useSettingsStore } from "./lib/settings";
@@ -17,3 +18,4 @@ useSettingsStore();
 markScrolling();
 watchLeaving();
 app.mount("#app");
+showWindow();

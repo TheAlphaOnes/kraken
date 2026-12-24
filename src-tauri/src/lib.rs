@@ -41,6 +41,7 @@ pub fn run() {
             leaving::leave_now,
             notify::notify,
             window_controls::set_window_controls_visible,
+            window_controls::show_window,
             project::project_list,
             project::project_choose,
             project::project_clone,
@@ -147,9 +148,8 @@ pub fn run() {
                 .first()
                 .cloned()
                 .ok_or("tauri.conf.json has no window")?;
-            WebviewWindowBuilder::from_config(app, &config)?
-                .on_download(downloads::handler())
-                .build()?;
+            let window = WebviewWindowBuilder::from_config(app, &config)?.on_download(downloads::handler()).build()?;
+            window_controls::show_at_last(window);
             Ok(())
         })
         .build(tauri::generate_context!())

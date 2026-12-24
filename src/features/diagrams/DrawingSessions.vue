@@ -11,12 +11,8 @@ const { create, open, rename, remove } = store;
 
 const pendingRemoval = shallowRef<string | null>(null);
 
-const items = computed(() =>
-  drawings.value.map(({ id, name, preview }) => ({ id, title: name, preview })),
-);
-const removalTitle = computed(
-  () => drawings.value.find(({ id }) => id === pendingRemoval.value)?.name ?? "",
-);
+const items = computed(() => drawings.value.map(({ id, name, preview }) => ({ id, title: name, preview })));
+const removalTitle = computed(() => drawings.value.find(({ id }) => id === pendingRemoval.value)?.name ?? "");
 
 function requestRemoval(id: string) {
   const drawing = drawings.value.find((candidate) => candidate.id === id);
@@ -46,11 +42,12 @@ function confirmRemoval() {
   />
   <ConfirmDialog
     v-if="pendingRemoval"
-    :title="`Delete “${removalTitle}”?`"
+    title="Delete this drawing?"
+    is-danger
     confirm-label="Delete drawing"
     @confirm="confirmRemoval"
     @cancel="pendingRemoval = null"
   >
-    Its file goes to the Trash.
+    <strong>{{ removalTitle }}</strong> goes to the Trash.
   </ConfirmDialog>
 </template>
