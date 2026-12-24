@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type { TextQuery } from "../../ui/SearchOptions.vue";
@@ -42,6 +42,13 @@ export interface TextFile {
   version: string;
 }
 
+/** Mirrors `src-tauri/src/project/media.rs`. */
+export interface Media {
+  /** Changes when the file does. */
+  version: string;
+  size: number;
+}
+
 export type Written = { type: "saved"; version: string } | { type: "changed" };
 
 /** Mirrors `src-tauri/src/project/github.rs`. */
@@ -82,6 +89,11 @@ export function filesOf(project: string) {
     read: (path: string) => invoke<TextFile>("project_read", { project, path }),
     /** An address that an image element can show. */
     picture: (path: string) => invoke<string>("project_picture", { project, path }),
+    /** Whether a picture, a film or a sound is there. */
+    media: (path: string) => invoke<Media>("project_media", { project, path }),
+    /** Where an image element or a player gets it. */
+    mediaAddress: (path: string, version: string) =>
+      `${convertFileSrc("", "kraken-media")}?${new URLSearchParams({ project, path, version })}`,
     /** A new search ends the one before, which then finds only a part. */
     search: (query: TextQuery) => invoke<Found>("project_search", { project, query }),
     /** With a version, saves only when the file is still that version. */
