@@ -4,42 +4,22 @@
 
 use std::{collections::HashSet, fs, path::Path, process::Command, time::Duration};
 
-use serde::Serialize;
 use tauri::State;
 
 use super::{
     Projects, files,
     git::{self, Index, Kind, NO_GIT, first_line, lines, words},
-    program, with_root,
+    program,
+    unfinished::expect_finished,
+    with_root,
 };
 use crate::agents::environment;
 
 /// A hook can run all tests of the project.
-const COMMIT_TIME: Duration = Duration::from_secs(600);
+pub(super) const COMMIT_TIME: Duration = Duration::from_secs(600);
 /// What an agent reads to write a message. In bytes.
 pub(super) const LARGEST_SUMMARY: usize = 8_000;
 pub(super) const LARGEST_DIFF: usize = 50_000;
-
-/// What the user began and did not finish, often because of conflicts.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Unfinished {
-    Merge,
-    CherryPick,
-    Revert,
-    Rebase,
-}
-
-impl Unfinished {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Merge => "merge",
-            Self::CherryPick => "cherry-pick",
-            Self::Revert => "revert",
-            Self::Rebase => "rebase",
-        }
-    }
-}
 
 /// What an agent has to know to write the message of a commit.
 pub struct Outline {
@@ -61,12 +41,10 @@ pub fn commit(root: &Path, branch: &str, paths: &[String], message: &str) -> Res
     for path in paths {
         files::join(root, path)?;
     }
+    // First, because no branch is open during a rebase.
+    expect_finished(root)?;
     expect_branch(root, branch)?;
-    let message = format!("--message={}", message.trim());
-    match unfinished(root)? {
-        Some(what) => finish(root, what, paths, &message)?,
-        None => commit_only(root, paths, &message)?,
-    }
+    commit_only(root, paths, &format!("--message={}", message.trim()))?;
     Ok(first_line(&git::run(root, None, &["rev-parse", "HEAD"], b"")?))
 }
 
@@ -84,34 +62,6 @@ fn commit_only(root: &Path, paths: &[String], message: &str) -> Result<(), Strin
         match run(root, None, &["update-index", "--force-remove", "-z", "--stdin"], &lines(&new)) {
             Ok(_) => error,
             Err(left) => format!("{error}\nThe new files stay staged. {left}"),
-        }
-    })
-}
-
-/// A merge is one commit with everything in it. Git refuses to take a part.
-fn finish(root: &Path, what: Unfinished, paths: &[String], message: &str) -> Result<(), String> {
-    let all = git::changes(root)?.ok_or(NO_GIT)?;
-    let chosen: HashSet<_> = paths.iter().collect();
-    if all.iter().any(|change| !chosen.contains(&change.path)) {
-        return Err(format!("A {} is not finished. Choose all files to finish it.", what.name()));
-    }
-    let marked = conflicts(root)?.into_iter().find(|path| {
-        fs::read(root.join(path)).is_ok_and(|text| text.split(|byte| *byte == b'\n').any(|line| line.starts_with(b"<<<<<<< ")))
-    });
-    if let Some(path) = marked {
-        return Err(format!("“{path}” still has the marks of a conflict. Decide which lines stay."));
-    }
-    let known = tracked(root)?;
-    let there: Vec<_> =
-        paths.iter().filter(|path| known.contains(*path) || root.join(path).symlink_metadata().is_ok()).cloned().collect();
-    let before = Index::copy(root)?;
-    let done = run(root, None, &["add", "--all", "--pathspec-from-file=-", "--pathspec-file-nul"], &lines(&there))
-        .and_then(|_| run(root, Some(COMMIT_TIME), &["commit", message], b""));
-    done.map(drop).map_err(|error| {
-        let own = first_line(&git::run(root, None, &["rev-parse", "--git-path", "index"], b"").unwrap_or_default());
-        match fs::copy(&before.0, root.join(own)) {
-            Ok(_) => error,
-            Err(left) => format!("{error}\nThe files stay staged: {left}"),
         }
     })
 }
@@ -138,9 +88,7 @@ pub fn discard(root: &Path, paths: &[String]) -> Result<String, String> {
     for path in paths {
         files::join(root, path)?;
     }
-    if let Some(what) = unfinished(root)? {
-        return Err(format!("A {} is not finished. Finish it first.", what.name()));
-    }
+    expect_finished(root)?;
     let chosen: HashSet<_> = paths.iter().collect();
     let changes = git::changes(root)?.ok_or(NO_GIT)?;
     let before = git::snapshot_with(root, &chosen)?.ok_or(NO_GIT)?;
@@ -204,26 +152,6 @@ pub fn expect_branch(root: &Path, branch: &str) -> Result<(), String> {
         Some(open) => Err(format!("The branch is now “{open}”, not “{branch}”. Look at it again.")),
         None => Err("No branch is open. Make one first, so that nothing gets lost.".to_owned()),
     }
-}
-
-pub fn unfinished(root: &Path) -> Result<Option<Unfinished>, String> {
-    let marks = [
-        ("rebase-merge", Unfinished::Rebase),
-        ("rebase-apply", Unfinished::Rebase),
-        ("MERGE_HEAD", Unfinished::Merge),
-        ("CHERRY_PICK_HEAD", Unfinished::CherryPick),
-        ("REVERT_HEAD", Unfinished::Revert),
-    ];
-    let args: Vec<_> = ["rev-parse"].into_iter().chain(marks.iter().flat_map(|(mark, _)| ["--git-path", *mark])).collect();
-    let output = git::run(root, None, &args, b"")?;
-    let output = String::from_utf8_lossy(&output);
-    Ok(output.lines().zip(marks).find(|(path, _)| root.join(path).exists()).map(|(_, (_, what))| what))
-}
-
-/// The files that Git could not merge by itself.
-pub fn conflicts(root: &Path) -> Result<Vec<String>, String> {
-    let output = git::run(root, None, &["diff", "--name-only", "--diff-filter=U", "--relative", "-z"], b"")?;
-    Ok(words(&output).collect())
 }
 
 fn tracked(root: &Path) -> Result<HashSet<String>, String> {
@@ -309,7 +237,7 @@ pub(super) mod tests {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
 
-    fn hook(repo: &Repo, name: &str, script: &str) {
+    pub fn hook(repo: &Repo, name: &str, script: &str) {
         let path = repo.0.join(".git/hooks").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, script).unwrap();
@@ -352,35 +280,6 @@ pub(super) mod tests {
         let error = commit(&root, "main", &paths(&["a.txt", "new.txt"]), "x").unwrap_err();
         assert!(error.contains("the linter found something"), "{error}");
         assert_eq!(repo.git(&["status", "--porcelain"]), before);
-    }
-
-    #[test]
-    fn finishes_a_merge_as_a_whole() {
-        let repo = ready("merge");
-        let root = repo.root();
-        repo.git(&["switch", "-qc", "side"]);
-        repo.write("app/a.txt", "side\n");
-        repo.write("app/side.txt", "side\n");
-        repo.commit();
-        repo.git(&["switch", "-q", "main"]);
-        repo.write("app/a.txt", "main\n");
-        repo.commit();
-        let merge = Command::new("git").current_dir(&repo.0).args(["merge", "side"]).output().unwrap();
-        assert!(!merge.status.success());
-        assert_eq!(unfinished(&root).unwrap(), Some(Unfinished::Merge));
-        assert_eq!(conflicts(&root).unwrap(), ["a.txt"]);
-        let all = paths(&["a.txt", "side.txt"]);
-        assert!(commit(&root, "main", &all[..1], "x").unwrap_err().contains("Choose all files"));
-        assert!(commit(&root, "main", &all, "x").unwrap_err().contains("marks of a conflict"));
-        assert!(discard(&root, &all).is_err());
-        repo.write("app/a.txt", "both\n");
-        hook(&repo, "pre-commit", "#!/bin/sh\nexit 1\n");
-        assert!(commit(&root, "main", &all, "x").is_err());
-        assert_eq!(conflicts(&root).unwrap(), ["a.txt"], "the index is as before");
-        fs::remove_file(repo.0.join(".git/hooks/pre-commit")).unwrap();
-        commit(&root, "main", &all, "Merge side").unwrap();
-        assert_eq!(repo.git(&["log", "-1", "--format=%P"]).split(' ').count(), 2);
-        assert_eq!(repo.git(&["status", "--porcelain"]), "");
     }
 
     #[test]

@@ -443,7 +443,7 @@ fn title_of(branch: &str) -> String {
 
 /// The one of the repository. A link to a file outside of it does not count.
 fn template(root: &Path) -> Result<Option<String>, String> {
-    let top = PathBuf::from(first_line(&git::run(root, None, &["rev-parse", "--show-toplevel"], b"")?));
+    let top = git::top(root)?;
     let Ok(top) = top.canonicalize() else { return Ok(None) };
     let found = [".github", "", "docs"].iter().filter_map(|folder| fs::read_dir(top.join(folder)).ok()).flatten().flatten().find(|file| {
         file.file_name().to_string_lossy().eq_ignore_ascii_case("pull_request_template.md")
@@ -659,7 +659,7 @@ pub async fn github_check_out(projects: State<'_, Projects>, project: String, nu
 #[tauri::command]
 pub async fn github_publish(projects: State<'_, Projects>, project: String, name: String, is_private: bool) -> Result<(), String> {
     with_root(projects, project, move |root| {
-        let top = PathBuf::from(first_line(&git::run(root, None, &["rev-parse", "--show-toplevel"], b"")?));
+        let top = git::top(root)?;
         Gh::find(&top)?.publish(&name, is_private)
     })
     .await

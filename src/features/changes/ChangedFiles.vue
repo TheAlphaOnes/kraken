@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, shallowRef } from "vue";
-import { Magnifier, MessageText, Undo } from "reicon-vue";
+import { Magnifier, MessageText, TriangleWarning, Undo } from "reicon-vue";
 import CheckBox from "../../ui/CheckBox.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import FileIcon from "../../ui/file-icons/FileIcon.vue";
 import CommitBox from "../git/CommitBox.vue";
 import { usePublishStore } from "../git/publish-store";
+import { useSyncStore } from "../git/sync-store";
 import type { Change } from "../project/git-api";
 import { baseName, parentFolder } from "../project/project-store";
 import { useChangesStore } from "./changes-store";
@@ -15,13 +16,23 @@ import ScopePicker from "./ScopePicker.vue";
 
 /** The right sidebar of the changes: the files of the next commit, and its message. */
 const { agent } = defineProps<{ agent?: string }>();
+const emit = defineEmits<{ ask: [text: string] }>();
 
 const changes = useChangesStore();
 const publish = usePublishStore();
 const { scope, files, active, chosen, comments, picked } = storeToRefs(changes);
+const { sync } = storeToRefs(useSyncStore());
+/** Nothing to choose: another comparison, or a merge that is only finished as a whole. */
+const isFixed = computed(() => scope.value !== null || Boolean(sync.value?.unfinished));
+const conflicts = computed(
+  () => new Map(scope.value ? [] : sync.value?.conflicts.map(({ path, hasMarks }) => [path, hasMarks])),
+);
 const query = shallowRef("");
+/** Those with a conflict first, because nothing goes on without them. */
 const shown = computed(() =>
-  (files.value ?? []).filter(({ path }) => path.toLowerCase().includes(query.value.trim().toLowerCase())),
+  (files.value ?? [])
+    .filter(({ path }) => path.toLowerCase().includes(query.value.trim().toLowerCase()))
+    .sort((a, b) => Number(conflicts.value.has(b.path)) - Number(conflicts.value.has(a.path))),
 );
 const isCommented = (path: string) => comments.value.some((comment) => comment.path === path);
 
@@ -33,7 +44,7 @@ async function discard() {
 }
 
 function handleKey(event: KeyboardEvent, file: Change) {
-  if (scope.value) return;
+  if (isFixed.value) return;
   if (event.key === " ") changes.pick(file.path);
   else if (event.key === "Backspace" || event.key === "Delete") discarding.value = file;
   else return;
@@ -45,7 +56,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
   <section class="files" aria-label="Changed files">
     <header class="header" data-tauri-drag-region>
       <CheckBox
-        v-if="files?.length && !scope"
+        v-if="files?.length && !isFixed"
         class="all"
         :on="picked.length === files.length"
         :some="picked.length > 0"
@@ -55,7 +66,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
       />
       <ScopePicker class="scope" />
       <span v-if="files?.length" class="count">{{
-        scope || picked.length === files.length ? files.length : `${picked.length} of ${files.length}`
+        isFixed || picked.length === files.length ? files.length : `${picked.length} of ${files.length}`
       }}</span>
     </header>
     <label v-if="files && files.length > 1" class="search">
@@ -72,9 +83,9 @@ function handleKey(event: KeyboardEvent, file: Change) {
       />
     </label>
     <ul v-if="shown.length > 0" class="list">
-      <li v-for="file in shown" :key="file.path" class="row" :class="{ fixed: scope }">
+      <li v-for="file in shown" :key="file.path" class="row" :class="{ fixed: isFixed }">
         <CheckBox
-          v-if="!scope"
+          v-if="!isFixed"
           class="pick"
           :on="changes.isPicked(file.path)"
           tabindex="-1"
@@ -94,10 +105,17 @@ function handleKey(event: KeyboardEvent, file: Change) {
           <span class="name">{{ baseName(file.path) }}</span>
           <span class="folder">{{ parentFolder(file.path) }}</span>
           <MessageText v-if="isCommented(file.path)" class="commented" :size="14" aria-label="Has a comment" />
+          <TriangleWarning
+            v-if="conflicts.has(file.path)"
+            class="conflict"
+            :class="{ open: conflicts.get(file.path) }"
+            :size="14"
+            :aria-label="conflicts.get(file.path) ? 'Has a conflict' : 'Had a conflict'"
+          />
           <LineCount class="lines" :change="file" />
         </button>
         <button
-          v-if="!scope"
+          v-if="!isFixed"
           type="button"
           class="discard"
           tabindex="-1"
@@ -110,7 +128,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
       </li>
     </ul>
     <p v-else-if="files?.length" class="empty">Nothing matches your search.</p>
-    <CommitBox v-if="!scope" class="bottom" :paths="picked" :agent="agent" />
+    <CommitBox v-if="!scope" class="bottom" :paths="picked" :agent="agent" @ask="emit('ask', $event)" />
     <ConfirmDialog
       v-if="discarding"
       title="Discard these changes?"
@@ -273,6 +291,16 @@ function handleKey(event: KeyboardEvent, file: Change) {
 
 .commented {
   color: var(--accent-text);
+}
+
+.conflict {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+
+.conflict.open {
+  color: var(--text-danger);
 }
 
 .name,

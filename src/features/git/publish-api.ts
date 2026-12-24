@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-/** Mirrors `publish.rs` and `remote.rs` in `src-tauri/src/project`, and `writer.rs` of the agents. */
+/** Mirrors `publish.rs`, `unfinished.rs` and `remote.rs` in `src-tauri/src/project`, and `writer.rs` of the agents. */
 
 /** How the open branch and the one on the server differ. */
 export interface Sync {
@@ -15,9 +15,18 @@ export interface Sync {
   defaultBranch: string | null;
   /** What the user began, often stopped by conflicts. */
   unfinished: "merge" | "cherryPick" | "revert" | "rebase" | null;
-  /** The files that Git could not merge by itself. */
-  conflicts: string[];
+  conflicts: Conflict[];
 }
+
+/** A file that Git could not merge by itself. */
+export interface Conflict {
+  path: string;
+  /** The marks of Git are still in it. One that is not text, or that one side removed, never has them. */
+  hasMarks: boolean;
+}
+
+/** In words, for the user. */
+export const UNFINISHED = { merge: "merge", cherryPick: "cherry-pick", revert: "revert", rebase: "rebase" } as const;
 
 /** Takes the path of a project or of a worktree. */
 export function publishOf(project: string) {
@@ -31,6 +40,10 @@ export function publishOf(project: string) {
     undoCommit: (commit: string) => invoke<void>("git_undo_commit", { project, commit }),
     /** Makes files as in the last commit. Returns a snapshot from just before. */
     discard: (paths: string[]) => invoke<string>("git_discard", { project, paths }),
+    /** Goes on with a merge or a rebase that stopped. False when it stopped again. */
+    finish: () => invoke<boolean>("git_finish", { project }),
+    /** Goes back to before it. */
+    cancel: () => invoke<void>("git_cancel", { project }),
     /** Null when the folder is not in Git. */
     sync: () => invoke<Sync | null>("git_sync", { project }),
     /** Looks at the server. Fails instead of asking for a password. */

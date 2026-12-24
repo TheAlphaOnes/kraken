@@ -8,6 +8,7 @@ mod program;
 pub mod publish;
 pub mod remote;
 mod search;
+pub mod unfinished;
 
 use std::{
     fs,

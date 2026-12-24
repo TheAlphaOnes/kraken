@@ -194,6 +194,11 @@ fn free_place(root: &Path, home: &Path, name: &str) -> Result<(String, PathBuf),
         .ok_or_else(|| "There is no free name for the worktree.".to_owned())
 }
 
+/// The folder of the whole repository, or of the worktree.
+pub(super) fn top(root: &Path) -> Result<PathBuf, String> {
+    Ok(PathBuf::from(first_line(&run(root, None, &["rev-parse", "--show-toplevel"], b"")?)))
+}
+
 /// The project can be a folder inside of the repository.
 fn project_in(root: &Path, folder: &Path, branch: &str) -> Result<String, String> {
     let prefix = first_line(&run(root, None, &["rev-parse", "--show-prefix"], b"")?);
