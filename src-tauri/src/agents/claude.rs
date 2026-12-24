@@ -10,6 +10,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
+    past,
     bridge::{self, Bridge},
     credit::Credit,
     driver::{Driver, Login},
@@ -77,6 +78,8 @@ pub fn driver() -> Driver {
         offer,
         limits: Some(limits),
         history: Some(history::claude),
+        past: |_, root| past::of_claude(root),
+        recall: |_, root, id| past::recall_claude(root, id),
     }
 }
 
@@ -498,7 +501,49 @@ impl Claude {
     }
 }
 
+/// Turns the lines of an old session into events.
+#[derive(Default)]
+pub struct Memory {
+    /// What each open tool changes.
+    tools: HashMap<String, Option<Preview>>,
+}
+
+impl Memory {
+    pub fn events(&mut self, root: &Path, line: &Value) -> Vec<Event> {
+        let blocks = list(line, "/message/content").iter();
+        blocks.filter_map(|block| self.event(root, text(line, "/type"), block)).collect()
+    }
+
+    fn event(&mut self, root: &Path, role: &str, block: &Value) -> Option<Event> {
+        match (role, text(block, "/type")) {
+            ("assistant", "text") => Some(Event::Text { text: format!("{}\n\n", text(block, "/text")) }),
+            // Claude often keeps only that it thought.
+            ("assistant", "thinking") if !text(block, "/thinking").is_empty() => {
+                Some(Event::Thinking { text: text(block, "/thinking").to_owned() })
+            }
+            ("assistant", "tool_use") => {
+                let (id, name, input) = (text(block, "/id").to_owned(), text(block, "/name"), &block["input"]);
+                let (kind, target) = describe(root, name, input);
+                self.tools.insert(id.clone(), preview(name, input));
+                Some(Event::ToolStart { id, kind, target })
+            }
+            ("user", "tool_result") => {
+                let id = text(block, "/tool_use_id").to_owned();
+                let preview = self.tools.remove(&id)?;
+                let failed = block["is_error"].as_bool().unwrap_or(false);
+                let output = preview.filter(|_| !failed).or_else(|| Preview::plain(&result_text(block)));
+                Some(Event::ToolEnd { id, failed, output })
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Protocol for Claude {
+    fn resume(&mut self, session: &str, program: &mut Program) {
+        program.arg("--resume").arg(session);
+    }
+
     fn connect(&mut self, bridge: &Bridge, program: &mut Program) {
         let environment = bridge.add_to_environment(program);
         let server = json!({
@@ -599,6 +644,10 @@ impl Protocol for Claude {
                 if let Some(window) = changed_limit(&message["rate_limit_info"]) {
                     out.emit(Event::Limits { windows: vec![window] });
                 }
+            }
+            // Comes with each prompt, once the session is there.
+            "system" if !is_inner && text(message, "/subtype") == "init" => {
+                out.emit(Event::Session { id: text(message, "/session_id").to_owned() });
             }
             "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
                 self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);

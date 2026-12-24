@@ -26,5 +26,7 @@ pub fn driver() -> Driver {
         offer: acp::offer,
         limits: None,
         history: Some(history::sarvam),
+        past: acp::past_sessions,
+        recall: acp::recall,
     }
 }

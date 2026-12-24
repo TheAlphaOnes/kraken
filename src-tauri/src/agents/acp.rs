@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use super::{
     bridge::{self, Bridge},
     driver::Driver,
+    iso_time,
+    past::{self, PastSession, Said},
     preview::{changes, short_path},
     process::{Process, Received},
     protocol::{
@@ -36,6 +38,8 @@ const ASK: &str = "kraken:ask";
 /// How often to look whether an agent still works after it answered the prompt.
 /// Agents give up on a tool after a time of their own, often a minute.
 pub const TOOL_TIME: Duration = Duration::from_secs(45);
+/// An old session can be long.
+const RECALL_TIME: Duration = Duration::from_secs(60);
 pub const LOOK_TIME: Duration = Duration::from_millis(500);
 /// Looks in a row without work after which nothing more is expected, from an
 /// agent that can be asked whether it works.
@@ -115,7 +119,7 @@ pub fn listing(driver: &Driver, root: &Path) -> Result<Listing, String> {
 }
 
 pub fn listing_as(driver: &Driver, root: &Path, dialect: Box<dyn Dialect>) -> Result<Listing, String> {
-    let acp = probe(driver, root, dialect, None, START_TIME, Duration::ZERO)?;
+    let acp = probe(driver, root, dialect, |_| {}, START_TIME, Duration::ZERO)?;
     if acp.is_signed_out {
         return Ok(Listing::SignedOut { command: acp.sign_in_command(driver), methods: acp.sign_in_methods() });
     }
@@ -127,14 +131,45 @@ pub fn offer(driver: &Driver, root: &Path) -> Result<Offer, String> {
 }
 
 pub fn offer_as(driver: &Driver, root: &Path, dialect: Box<dyn Dialect>) -> Result<Offer, String> {
-    let acp = probe(driver, root, dialect, None, START_TIME, COMMANDS_TIME)?;
+    let acp = probe(driver, root, dialect, |_| {}, START_TIME, COMMANDS_TIME)?;
     Ok(Offer { skills: Vec::new(), commands: acp.commands })
 }
 
 /// Waits until the user has signed in, which most agents do in a browser.
 pub fn sign_in(driver: &Driver, root: &Path, method: &str) -> Result<(), String> {
-    let acp = probe(driver, root, Box::new(Plain), Some(method), SIGN_IN_TIME, Duration::ZERO)?;
+    let acp = probe(driver, root, Box::new(Plain), |acp| acp.sign_in = Some(method.to_owned()), SIGN_IN_TIME, Duration::ZERO)?;
     if acp.is_signed_out { Err(format!("{} is still not signed in.", driver.name)) } else { Ok(()) }
+}
+
+pub fn past_sessions(driver: &Driver, root: &Path) -> Result<Vec<PastSession>, String> {
+    let mut acp = probe(driver, root, Box::new(Plain), |acp| acp.opens = Opens::List, START_TIME, Duration::ZERO)?;
+    acp.past.take().ok_or_else(|| acp.signed_out())
+}
+
+pub fn recall(driver: &Driver, root: &Path, id: &str) -> Result<Vec<Said>, String> {
+    past::check_id(id)?;
+    let prepare = |acp: &mut Acp| {
+        acp.opens = Opens::Earlier(id.to_owned());
+        acp.recalled = Some(Vec::new());
+    };
+    let mut acp = probe(driver, root, Box::new(Plain), prepare, RECALL_TIME, Duration::ZERO)?;
+    if acp.is_signed_out {
+        return Err(acp.signed_out());
+    }
+    let mut said: Vec<Said> = Vec::new();
+    for next in acp.recalled.unwrap_or_default() {
+        match (said.last_mut(), next) {
+            // A long message comes in pieces.
+            (Some(Said::User { text }), Said::User { text: more }) => text.push_str(&more),
+            (_, next) => said.push(next),
+        }
+    }
+    for said in &mut said {
+        if let Said::User { text } = said {
+            *text = past::spoken(text).to_owned();
+        }
+    }
+    Ok(past::newest(said))
 }
 
 /// Starts the agent, up to a session or the need to sign in.
@@ -142,12 +177,12 @@ fn probe(
     driver: &Driver,
     root: &Path,
     dialect: Box<dyn Dialect>,
-    sign_in: Option<&str>,
+    prepare: impl FnOnce(&mut Acp),
     time: Duration,
     commands_time: Duration,
 ) -> Result<Acp, String> {
     let mut acp = Acp::new(root, &driver.name, dialect);
-    acp.sign_in = sign_in.map(str::to_owned);
+    prepare(&mut acp);
     let (process, received) = Process::spawn(&mut driver.command(root)?)?;
     let mut out = Output::default();
     acp.start(&mut out);
@@ -157,6 +192,9 @@ fn probe(
         out.messages.drain(..).for_each(|message| process.send(message));
         if let Some(problem) = acp.problem.take() {
             return if acp.is_signed_out { Ok(acp) } else { Err(problem) };
+        }
+        if acp.past.is_some() {
+            return Ok(acp);
         }
         if acp.session.is_some() && !has_session {
             has_session = true;
@@ -267,6 +305,7 @@ enum Call {
     IsBusy,
     CloseSession,
     ResumeSession(String),
+    ListSessions,
     /// Nothing depends on the answer.
     Leave,
 }
@@ -299,7 +338,22 @@ struct Child {
 /// Both are only unique in their session.
 type InSession = (String, String);
 
+/// What follows the sign-in.
+enum Opens {
+    New,
+    Earlier(String),
+    /// Nothing, only the list of the sessions.
+    List,
+}
+
 pub struct Acp {
+    opens: Opens,
+    past: Option<Vec<PastSession>>,
+    /// Collects what was said in an earlier session, while the agent repeats it.
+    recalled: Option<Vec<Said>>,
+    is_repeating: bool,
+    /// The session was made here. Any other one belongs to the user.
+    is_own_session: bool,
     root: PathBuf,
     name: String,
     dialect: Box<dyn Dialect>,
@@ -344,6 +398,11 @@ pub struct Acp {
 impl Acp {
     pub fn new(root: &Path, name: &str, dialect: Box<dyn Dialect>) -> Self {
         Self {
+            opens: Opens::New,
+            past: None,
+            recalled: None,
+            is_repeating: false,
+            is_own_session: false,
             root: root.to_owned(),
             name: name.to_owned(),
             dialect,
@@ -484,6 +543,10 @@ impl Acp {
 
     /// Removes the session of a probe, so that it does not stay in the list of the agent.
     fn leave(&mut self) -> Option<Value> {
+        // An earlier session of the user must never be removed.
+        if !self.is_own_session {
+            return None;
+        }
         let can = |name: &str| self.agent.pointer(&format!("/agentCapabilities/sessionCapabilities/{name}"));
         let is_there = |value: Option<&Value>| value.is_some_and(|value| !value.is_null());
         let method = if is_there(can("delete")) {
@@ -640,8 +703,34 @@ impl Acp {
     }
 
     fn open_session(&mut self, out: &mut Output) {
-        let params = json!({ "cwd": self.root, "mcpServers": self.servers });
-        out.send(self.calls.call(Call::NewSession, "session/new", params));
+        match std::mem::replace(&mut self.opens, Opens::New) {
+            Opens::New => {
+                let params = json!({ "cwd": self.root, "mcpServers": self.servers });
+                out.send(self.calls.call(Call::NewSession, "session/new", params));
+            }
+            Opens::Earlier(session) => self.resume_session(session, out),
+            Opens::List if self.can("list") => {
+                let params = json!({ "cwd": self.root });
+                out.send(self.calls.call(Call::ListSessions, "session/list", params));
+            }
+            Opens::List => {
+                self.problem = Some(format!("{} does not list its earlier sessions.", self.name));
+            }
+        }
+    }
+
+    /// Something that not every agent can do with a session.
+    fn can(&self, what: &str) -> bool {
+        self.agent.pointer(&format!("/agentCapabilities/sessionCapabilities/{what}")).is_some()
+    }
+
+    fn resume_session(&mut self, session: String, out: &mut Output) {
+        // Loading one also repeats what was said in it.
+        let only_loads = !self.can("resume") && self.agent["agentCapabilities"]["loadSession"] == true;
+        self.is_repeating = self.recalled.is_some() || only_loads;
+        let method = if self.is_repeating { "session/load" } else { "session/resume" };
+        let params = json!({ "sessionId": session, "cwd": self.root, "mcpServers": self.servers });
+        out.send(self.calls.call(Call::ResumeSession(session), method, params));
     }
 
     fn reply(&mut self, call: Call, result: Result<&Value, String>, needs_sign_in: bool, out: &mut Output) {
@@ -656,7 +745,14 @@ impl Acp {
                     Call::IsBusy => return self.looked(self.dialect.says_busy(&message), out),
                     Call::Leave => return,
                     Call::CloseSession => return self.finish(Event::Done, out),
-                    Call::ResumeSession(session) => self.closed = Some(session),
+                    Call::ResumeSession(session) => {
+                        self.is_repeating = false;
+                        self.closed = Some(session);
+                        if self.recalled.is_some() {
+                            self.problem = Some(message.clone());
+                        }
+                    }
+                    Call::ListSessions => self.problem = Some(message.clone()),
                     _ => {}
                 }
                 if opens {
@@ -685,7 +781,10 @@ impl Acp {
             }
             Call::Authenticate => self.open_session(out),
             Call::NewSession => {
-                self.session = Some(text(result, "/sessionId").to_owned());
+                let session = text(result, "/sessionId").to_owned();
+                self.is_own_session = true;
+                out.emit(Event::Session { id: session.clone() });
+                self.session = Some(session);
                 self.read_controls(result, None);
                 self.proceed(out);
             }
@@ -714,7 +813,21 @@ impl Acp {
                 self.closed = self.session.take();
                 self.finish(Event::Done, out);
             }
+            Call::ListSessions => {
+                let sessions = list(result, "/sessions").iter().filter(|session| {
+                    // Some also list those of other folders.
+                    Path::new(text(session, "/cwd")) == self.root
+                });
+                let sessions = sessions.filter_map(|session| {
+                    let title = Some(past::title(text(session, "/title"))).filter(|title| !title.is_empty())?;
+                    let updated_at = iso_time::millis(text(session, "/updatedAt")).unwrap_or_default();
+                    Some(PastSession { id: text(session, "/sessionId").to_owned(), title, updated_at })
+                });
+                self.past = Some(sessions.collect());
+            }
             Call::ResumeSession(session) => {
+                self.is_repeating = false;
+                out.emit(Event::Session { id: session.clone() });
                 self.session = Some(session);
                 self.read_controls(result, None);
                 self.proceed(out);
@@ -742,6 +855,18 @@ impl Acp {
                 if let Some((_, mode)) = self.controls.iter_mut().find(|(role, _)| *role == Role::Mode) {
                     mode.current = text(update, "/currentModeId").to_owned();
                 }
+                return;
+            }
+            kind if self.is_repeating => {
+                if self.recalled.is_none() {
+                    return;
+                }
+                let mut said: Vec<_> = if kind == "user_message_chunk" {
+                    vec![Said::User { text: text(update, "/content/text").to_owned() }]
+                } else {
+                    self.work(session, update).into_iter().map(|event| Said::Agent { event }).collect()
+                };
+                self.recalled.iter_mut().for_each(|recalled| recalled.extend(said.drain(..)));
                 return;
             }
             _ if !self.is_running => return,
@@ -934,6 +1059,10 @@ pub fn quote(word: &str) -> String {
 }
 
 impl Protocol for Acp {
+    fn resume(&mut self, session: &str, _program: &mut Program) {
+        self.opens = Opens::Earlier(session.to_owned());
+    }
+
     fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {
         let environment = bridge.environment().map(|(name, value)| json!({ "name": name, "value": value }));
         self.servers = vec![json!({
@@ -962,8 +1091,7 @@ impl Protocol for Acp {
         }
         self.waiting = Some(prompt);
         if let Some(session) = self.closed.take() {
-            let params = json!({ "sessionId": session, "cwd": self.root, "mcpServers": self.servers });
-            out.send(self.calls.call(Call::ResumeSession(session), "session/resume", params));
+            self.resume_session(session, out);
             return;
         }
         self.proceed(out);
@@ -1114,6 +1242,26 @@ mod tests {
         receive(&mut acp, json!({ "id": 2, "result": session }));
         assert!(acp.session.is_some());
         acp
+    }
+
+    #[test]
+    fn a_look_removes_only_its_own_session() {
+        let abilities = json!({ "loadSession": true, "sessionCapabilities": { "delete": {}, "close": {} } });
+        let open = |opens, answer: Value| {
+            let mut acp = Acp::new(Path::new("/app"), "Pal", Box::new(Plain));
+            acp.opens = opens;
+            acp.recalled = Some(Vec::new());
+            acp.start(&mut Output::default());
+            receive(&mut acp, json!({ "id": 1, "result": { "protocolVersion": 1, "agentCapabilities": abilities } }));
+            receive(&mut acp, update("S", says("Hi")));
+            receive(&mut acp, json!({ "id": 2, "result": answer }));
+            assert_eq!(acp.session.as_deref(), Some("S"));
+            acp
+        };
+        let mut earlier = open(Opens::Earlier("S".to_owned()), json!({}));
+        assert_eq!(earlier.recalled.as_ref().map(Vec::len), Some(1));
+        assert_eq!(earlier.leave(), None);
+        assert_eq!(open(Opens::New, json!({ "sessionId": "S" })).leave().unwrap()["method"], "session/delete");
     }
 
     fn prompt(acp: &mut Acp, prompt: Prompt) -> Output {

@@ -3,12 +3,13 @@ import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { krakenOf } from "../project/kraken-api";
 import { useProjectStore } from "../project/project-store";
-import type { Connection } from "./agents/agent";
+import type { Agent, Connection, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
-import { readHeader, readMessages, replaceHeader, writeChat } from "./chat-file";
+import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession } from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
+import { recalledMessages } from "./recall";
 import {
   applyEvent,
   chatSubagents,
@@ -47,7 +48,9 @@ export interface Chat {
   /** The title of the chat that it was branched from. */
   branchOf?: string;
   isWorking: boolean;
-  /** How full the memory of the agent is. Not saved, because after a restart the agent starts anew. */
+  /** Of the agent that answered last. It goes on there, also after a restart. */
+  session?: AgentSession;
+  /** How full the memory of the agent is. Not saved, because the agent tells it again. */
   context?: Context;
 }
 
@@ -210,6 +213,7 @@ export const useChatsStore = defineStore("chats", () => {
   function open(id: string): void {
     const chat = all.get(id);
     if (!chat) return;
+    isContinuing.value = false;
     activeIds.set(chat.project, id);
     shownSubagent.value = null;
     error.value = null;
@@ -226,6 +230,31 @@ export const useChatsStore = defineStore("chats", () => {
     // An empty chat takes the last choices, also one that waited.
     if (unused) unused.setup = agents.newSetup();
     open((unused ?? add(project)).id);
+  }
+
+  /** The open chat is empty, and shows the sessions that the agents already have. */
+  const isContinuing = shallowRef(false);
+
+  /** Whether a session of an agent belongs to a chat here. */
+  function hasSession(project: string, agent: Agent, { id }: PastSession): boolean {
+    return [...all.values()].some(
+      ({ session, ...chat }) => chat.project === project && session?.id === id && session.agent === agent.id,
+    );
+  }
+
+  /** Makes a chat of a session that an agent already has. Throws when the agent cannot tell what was said. */
+  async function continueSession(project: string, agent: Agent, past: PastSession): Promise<void> {
+    const messages = recalledMessages(await agent.recall(project, past.id), agent.name, past.updatedAt);
+    const { id } = add(project, {
+      title: past.title,
+      createdAt: past.updatedAt,
+      updatedAt: past.updatedAt,
+      messages,
+      setup: agents.newSetup(agent.id),
+      session: { agent: agent.id, id: past.id },
+    });
+    open(id);
+    await save(id);
   }
 
   /**
@@ -350,7 +379,10 @@ export const useChatsStore = defineStore("chats", () => {
     let current = connections.get(chat.id);
     if (current?.agent !== agent.id) {
       disconnect(chat.id);
-      current = { agent: agent.id, connection: agent.connect(chat.project) };
+      current = {
+        agent: agent.id,
+        connection: agent.connect(chat.project, chat.session?.agent === agent.id ? chat.session.id : undefined),
+      };
     }
     connections.delete(chat.id);
     connections.set(chat.id, current);
@@ -402,6 +434,10 @@ export const useChatsStore = defineStore("chats", () => {
         if (abort.signal.aborted) break;
         if (event.type === "context") {
           chat.context = { agent: agentId, used: event.used, size: event.size };
+          continue;
+        }
+        if (event.type === "session") {
+          chat.session = { agent: agentId, id: event.id };
           continue;
         }
         if (event.type === "limits") {
@@ -479,6 +515,9 @@ export const useChatsStore = defineStore("chats", () => {
     subagentsOf,
     shownSubagent,
     showSubagent,
+    isContinuing,
+    hasSession,
+    continueSession,
     isWaiting,
     setUp,
     load,

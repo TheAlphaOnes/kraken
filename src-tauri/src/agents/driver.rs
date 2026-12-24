@@ -13,6 +13,7 @@ use super::{
     cursor, environment, grok, sarvam,
     history::{Day, Spent},
     opencode,
+    past::{PastSession, Said},
     protocol::{Limits, Listing, Offer, Protocol},
 };
 
@@ -44,6 +45,10 @@ pub struct Driver {
     pub limits: Option<fn(&Driver, &Path) -> Result<Limits, String>>,
     /// `None` when the agent keeps no token counts that can be read.
     pub history: Option<fn(&Driver, &Path, &[Day]) -> Result<Vec<Spent>, String>>,
+    /// The sessions that it already has for a folder, in any order.
+    pub past: fn(&Driver, &Path) -> Result<Vec<PastSession>, String>,
+    /// What was said in one of them.
+    pub recall: fn(&Driver, &Path, &str) -> Result<Vec<Said>, String>,
 }
 
 pub struct Login {

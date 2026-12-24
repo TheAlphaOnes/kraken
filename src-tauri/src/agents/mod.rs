@@ -15,6 +15,7 @@ mod grok;
 mod history;
 mod iso_time;
 mod opencode;
+mod past;
 mod preview;
 mod process;
 mod protocol;
@@ -38,6 +39,7 @@ use std::{
 pub use bridge::run_if_asked as ran_as_bridge;
 use driver::Driver;
 use history::{Day, Spent};
+use past::{PastSession, Said};
 use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
 use team::Team;
@@ -181,8 +183,35 @@ pub async fn agent_history(
     .await
 }
 
+/// The sessions that an agent already has for the project, also from outside the app.
+#[tauri::command]
+pub async fn agent_past_sessions(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+) -> Result<Vec<PastSession>, String> {
+    with_agent(&app, projects, project, agent, |driver, root| {
+        // One that is not installed has none to go on with.
+        if driver.is_installed() { (driver.past)(driver, &root) } else { Ok(Vec::new()) }
+    })
+    .await
+}
+
+/// What was said in one of them.
+#[tauri::command]
+pub async fn agent_recall(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    project: String,
+    agent: String,
+    session: String,
+) -> Result<Vec<Said>, String> {
+    with_agent(&app, projects, project, agent, move |driver, root| (driver.recall)(driver, &root, &session)).await
+}
+
 /// Starts an agent in the project folder. `credits` names KrakenCode in its commits.
-/// `others` are the agents that may work for it, see `team.rs`.
+/// `earlier` is the id of a session to go on with. `others` are the agents that may work for it, see `team.rs`.
 #[tauri::command]
 pub async fn agent_open(
     app: AppHandle,
@@ -191,6 +220,7 @@ pub async fn agent_open(
     project: String,
     agent: String,
     credits: bool,
+    earlier: Option<String>,
     others: Vec<String>,
     events: Channel<Event>,
 ) -> Result<u32, String> {
@@ -210,7 +240,7 @@ pub async fn agent_open(
         let bridge = if has_others { Some(tools.bridge(&team)?) } else { None };
         let listener = team.clone();
         let session =
-            Session::open(driver, &root, credits, bridge.as_ref(), Box::new(move |event| listener.pass_on(event)))?;
+            Session::open(driver, &root, credits, earlier.as_deref(), bridge.as_ref(), Box::new(move |event| listener.pass_on(event)))?;
         Ok(Arc::new(Running { session, team }))
     })
     .await?;

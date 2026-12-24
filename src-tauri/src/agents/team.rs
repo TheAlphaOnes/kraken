@@ -279,7 +279,7 @@ impl Team {
                 team.hear(&child, event);
             }
         };
-        let session = Session::open(member, &self.root, self.credits, None, Box::new(report))?;
+        let session = Session::open(member, &self.root, self.credits, None, None, Box::new(report))?;
         match self.state().children.get_mut(id) {
             Some(child) if child.outcome == Outcome::Working => child.session = Some(session.clone()),
             _ => return Ok(()), // Stopped while it started.
@@ -330,9 +330,10 @@ impl Team {
             Event::Failed { message } | Event::Exited { message } => {
                 return self.end(&mut state, id, Outcome::Failed(message));
             }
-            // Its limits and its context are not those of the chat, and the view has one level.
+            // Its limits, its context and its session are not those of the chat, and the view has one level.
             Event::Context { .. }
             | Event::Limits { .. }
+            | Event::Session { .. }
             | Event::SubagentStart { .. }
             | Event::SubagentWork { .. }
             | Event::SubagentEnd { .. } => return,

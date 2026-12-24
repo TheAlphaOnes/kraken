@@ -33,6 +33,8 @@ pub fn driver() -> Driver {
         offer: |driver, root| acp::offer_as(driver, root, Grok::new()),
         limits: None,
         history: None,
+        past: acp::past_sessions,
+        recall: acp::recall,
     }
 }
 

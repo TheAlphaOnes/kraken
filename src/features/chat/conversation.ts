@@ -149,6 +149,8 @@ export type AgentEvent =
   | ({ type: "approval" } & Approval)
   /** The agent no longer needs the answer. */
   | { type: "approvalEnd"; id: string }
+  /** Where the agent keeps what was said. With it, the chat can go on later. */
+  | { type: "session"; id: string }
   /** How full the memory of the model is, in tokens. */
   | { type: "context"; used: number; size: number | null }
   /** Only the limits that changed. */
