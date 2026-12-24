@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::protocol::Prompt;
 
-/// GitHub shows a profile and a picture only when an account has this address.
-const COMMIT: &str = "Co-Authored-By: KrakenCode <dev@krakencode.local>";
+/// The address of the KrakenCodeDev account, so GitHub shows its logo.
+const COMMIT: &str = "Co-Authored-By: KrakenCode <373135513+KrakenCodeDev@users.noreply.github.com>";
 const PULL_REQUEST: &str = "Generated with KrakenCode";
 
 /// How an agent learns of it.
