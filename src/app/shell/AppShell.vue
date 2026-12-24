@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted } from "vue";
 import banner from "../../assets/brand/kraken.png";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
-import type { ViewId } from "../views";
+import { VIEWS, type ViewId } from "../views";
 import BottomBar from "./BottomBar.vue";
 import SidebarFooter from "./SidebarFooter.vue";
 import SidePanel from "./SidePanel.vue";
@@ -22,15 +22,26 @@ const { open: rightOpen, width: rightWidth } = right;
 useWindowControls(leftOpen);
 
 const shortcuts = { left: shortcutLabel("B"), right: shortcutLabel("B", { alt: true }) };
+const viewShortcuts = new Map(VIEWS.map((view, index) => [`Digit${index + 1}`, view.id]));
 
 function handleShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented) return;
   // `code`, because Option changes `key` on macOS.
   if (hasMainModifier(event) && event.code === "Comma") {
     event.preventDefault();
     activeView.value = "settings";
     return;
   }
-  if (!hasMainModifier(event) || event.shiftKey || event.repeat || event.code !== "KeyB") return;
+  if (!hasMainModifier(event) || event.shiftKey || event.repeat) return;
+  if (!event.altKey) {
+    const view = viewShortcuts.get(event.code);
+    if (view) {
+      event.preventDefault();
+      activeView.value = view;
+      return;
+    }
+  }
+  if (event.code !== "KeyB") return;
   event.preventDefault();
   if (!event.altKey) left.toggle();
   else if (hasRight) right.toggle();
@@ -94,15 +105,35 @@ defineExpose({
         <slot name="right"><div class="panel-header" data-tauri-drag-region /></slot>
       </div>
     </SidePanel>
+
+    <!-- A closed sidebar opens when the pointer reaches its edge of the window. -->
+    <div v-if="!leftOpen" class="edge-zone left" aria-hidden="true" @pointerenter="left.show" />
+    <div v-if="!rightOpen && hasRight" class="edge-zone right" aria-hidden="true" @pointerenter="right.show" />
   </div>
 </template>
 
 <style scoped>
 .shell {
+  position: relative;
   display: flex;
   height: 100%;
   padding-block: var(--space-2);
   overflow: hidden;
+}
+
+.edge-zone {
+  position: absolute;
+  inset-block: 0;
+  z-index: 30;
+  width: var(--space-3);
+}
+
+.edge-zone.left {
+  left: 0;
+}
+
+.edge-zone.right {
+  right: 0;
 }
 
 .panel-header {

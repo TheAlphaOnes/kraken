@@ -28,6 +28,9 @@ export function useSidePanel(side: PanelSide) {
     Number.isFinite(saved.width) ? clampPanelWidth(saved.width as number) : DEFAULT_WIDTH[side],
   );
 
+  // A close that just happened should not be undone by a pointer that is still at the edge.
+  let closedAt = 0;
+
   watch([open, width], () => {
     localStorage.setItem(key, JSON.stringify({ open: open.value, width: width.value }));
   });
@@ -35,8 +38,13 @@ export function useSidePanel(side: PanelSide) {
   return {
     open: readonly(open),
     width: readonly(width),
+    show: () => {
+      if (Date.now() - closedAt < 250) return;
+      open.value = true;
+    },
     toggle: () => {
       open.value = !open.value;
+      if (!open.value) closedAt = Date.now();
     },
     resize: (next: number) => {
       width.value = clampPanelWidth(next);
