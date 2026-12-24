@@ -31,6 +31,10 @@
   --text-on-accent: #14162a;
 
   --text-danger: #ff95a5;
+  --text-warning: #f2c57c;
+  /* For what stops the work. White on it stays readable. */
+  --bg-danger: #b3243b;
+  --text-on-danger: #ffffff;
   --text-success: #8fdcae;
   --text-running: #7aa5f5;
   /* Behind the changed lines of a file, in every theme. */
