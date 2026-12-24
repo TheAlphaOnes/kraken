@@ -55,6 +55,39 @@ export const usePublishStore = defineStore("publish", () => {
     }
   }
 
+  /** Makes a branch first when it gets a name. It keeps the changes and the new commits. */
+  async function branchFor(place: string, newBranch?: string): Promise<string> {
+    if (newBranch) await gitOf(place).switch(newBranch, true);
+    return newBranch ?? git.head?.branch ?? "";
+  }
+
+  function push(newBranch?: string): Promise<boolean> {
+    return run("Pushing…", async (place) => {
+      const branch = await branchFor(place, newBranch);
+      await publishOf(place).push(branch);
+      return { text: `Pushed “${branch}”` };
+    });
+  }
+
+  function commitAndPush(paths: string[], newBranch?: string): Promise<boolean> {
+    return run("Committing…", async (place, mine) => {
+      const branch = await branchFor(place, newBranch);
+      await publishOf(place).commit(branch, paths, mine.message);
+      Object.assign(mine, { message: "", doing: "Pushing…" });
+      await publishOf(place)
+        .push(branch)
+        .catch((reason) => Promise.reject(`Committed, but not pushed. ${textOf(reason)}`));
+      return { text: `Committed and pushed “${branch}”` };
+    });
+  }
+
+  function pull(): Promise<boolean> {
+    return run("Pulling…", async (place) => {
+      await publishOf(place).pull(git.head?.branch ?? "");
+      return { text: "Pulled what was new" };
+    });
+  }
+
   function commit(paths: string[]): Promise<boolean> {
     const branch = git.head?.branch ?? "";
     return run("Committing…", async (place, mine) => {
@@ -106,5 +139,5 @@ export const usePublishStore = defineStore("publish", () => {
     return null;
   }
 
-  return { work, commit, discard, undo, writeMessage };
+  return { work, commit, commitAndPush, push, pull, discard, undo, writeMessage };
 });

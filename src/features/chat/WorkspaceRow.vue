@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, shallowRef, useId, useTemplateRef } from "vue";
-import { Check, Folder, FolderConnection } from "reicon-vue";
+import { ArrowDown, ArrowUp, Check, Folder, FolderConnection } from "reicon-vue";
+import { useSyncStore } from "../git/sync-store";
 import { useGitStore } from "../project/git-store";
 import BranchPicker from "./BranchPicker.vue";
 import { useChatsStore, type Chat } from "./chats-store";
@@ -9,11 +10,12 @@ import { usePopup } from "./composer/use-popup";
 
 /** Where the agent works: the folder of the project or a worktree, and the branch. */
 const { chat } = defineProps<{ chat: Chat }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; openChanges: [] }>();
 
 const chats = useChatsStore();
 const git = useGitStore();
 const { head } = storeToRefs(git);
+const { sync } = storeToRefs(useSyncStore());
 
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
@@ -31,6 +33,14 @@ const isFixed = computed(() => chat.messages.length > 0 || chat.worktree !== und
 const folder = computed(() => chat.worktree ?? chat.project);
 /** Where a worktree can begin. */
 const start = computed(() => head.value?.branch ?? head.value?.commit ?? "");
+
+/** New commits here and on the server. Those of a branch that nobody has seen count too. */
+const apart = computed(() => (chat.worktreeFrom || !sync.value?.remote ? null : sync.value));
+const apartText = computed(() =>
+  [apart.value?.ahead && `${apart.value.ahead} to push`, apart.value?.behind && `${apart.value.behind} to pull`]
+    .filter(Boolean)
+    .join(", "),
+);
 
 async function show() {
   open();
@@ -105,6 +115,17 @@ function handleKey(event: KeyboardEvent) {
       </Transition>
     </div>
 
+    <button
+      v-if="apartText"
+      type="button"
+      class="quiet apart"
+      :aria-label="`Commits: ${apartText}`"
+      :title="`Commits: ${apartText}`"
+      @click="emit('openChanges')"
+    >
+      <span v-if="apart?.ahead" class="count"><ArrowUp :size="12" aria-hidden="true" />{{ apart.ahead }}</span>
+      <span v-if="apart?.behind" class="count"><ArrowDown :size="12" aria-hidden="true" />{{ apart.behind }}</span>
+    </button>
     <BranchPicker
       v-if="start"
       :folder="folder"
@@ -125,6 +146,24 @@ function handleKey(event: KeyboardEvent) {
   justify-content: space-between;
   gap: var(--space-3);
   padding: 0 var(--space-2) var(--space-1);
+}
+
+.apart {
+  flex: none;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+/* They belong together, so the space between the two is their padding. */
+.apart + .picker {
+  margin-left: calc(-1 * var(--space-3));
+}
+
+.count {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
 }
 
 .picker:first-child,

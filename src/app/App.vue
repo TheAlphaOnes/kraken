@@ -120,6 +120,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
           :find-mentions="findMentions"
           :read-mention="readMention"
           @open-usage="activeView = 'usage'"
+          @open-changes="activeView = 'changes'"
         >
           <template #empty>
             <WelcomeBanner />
