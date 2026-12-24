@@ -10,6 +10,7 @@ import {
   ChatPlus,
   ChevronDown,
   ChevronRight,
+  Folder,
   FolderAdd,
   FolderOpen,
   Github,
@@ -124,6 +125,30 @@ const sessions = computed(() => {
     return chat.title.toLowerCase().includes(wanted) || project.toLowerCase().includes(wanted);
   });
 });
+
+/** What the user types can be the name of a project, to see only that one. */
+const projectMatches = computed(() => {
+  const wanted = query.value.trim().toLowerCase();
+  if (!wanted || projectFilter.value || projects.value.length < 2) return [];
+  return projects.value.filter(({ name, isMissing }) => !isMissing && name.toLowerCase().includes(wanted));
+});
+
+function showOnly(path: string) {
+  projectFilter.value = path;
+  query.value = "";
+}
+
+/** The first row that the search shows. */
+function takeFirst() {
+  if (projectMatches.value[0]) showOnly(projectMatches.value[0].path);
+  else if (query.value.trim() && rows.value[0]) void openChat(rows.value[0].chat);
+}
+
+/** First what was written, then the project. */
+function clearSearch() {
+  if (query.value) query.value = "";
+  else projectFilter.value = null;
+}
 
 const rows = computed(() => {
   if (sidebar.showArchived) return archivedRows.value;
@@ -338,7 +363,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
         aria-label="Search sessions and projects"
         autocomplete="off"
         spellcheck="false"
-        @keydown.esc="query = ''"
+        @keydown.enter="takeFirst"
+        @keydown.esc="clearSearch"
       />
     </label>
 
@@ -354,9 +380,17 @@ function rhythmOf({ messages }: Chat): Rhythm {
       <p>No sessions yet.</p>
       <Button @click="newChat">New chat</Button>
     </div>
-    <p v-else-if="sessions.length === 0 && query" class="note">Nothing matches your search.</p>
+    <p v-else-if="sessions.length === 0 && query && projectMatches.length === 0" class="note">
+      Nothing matches your search.
+    </p>
 
     <ul class="list">
+      <li v-for="project in projectMatches" :key="project.path">
+        <button type="button" class="row more" :title="project.path" @click="showOnly(project.path)">
+          <Folder :size="14" aria-hidden="true" />
+          Only {{ project.name }}
+        </button>
+      </li>
       <li v-for="{ chat, project } in rows" :key="chat.id" class="session-item">
         <div
           class="row session"
@@ -408,6 +442,13 @@ function rhythmOf({ messages }: Chat): Rhythm {
                       class="left-running"
                       :size="12"
                       :aria-label="`${tasksText(chats.runningTasks(chat).length)} running`"
+                    />
+                    <span
+                      v-if="chat.unseen"
+                      class="unseen"
+                      :class="chat.unseen"
+                      role="img"
+                      :aria-label="chat.unseen === 'done' ? 'Done, not seen yet' : 'Could not finish'"
                     />
                     <span class="age">{{ shortAge(chat.updatedAt, now) }}</span>
                   </template>
@@ -733,6 +774,18 @@ button .project-name:hover {
 .rename::selection {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
   color: var(--text-primary);
+}
+
+.unseen {
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--text-success);
+}
+
+.unseen.failed {
+  background: var(--text-danger);
 }
 
 .more {

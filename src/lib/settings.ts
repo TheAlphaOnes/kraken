@@ -35,8 +35,11 @@ export interface Settings {
   chatModes: Record<string, string>;
   /** The ids of the models to show first, by the id of the agent. */
   starredModels: Record<string, string[]>;
-  /** Tells when an agent is done or needs an answer, while another app is in front. */
-  notifies: boolean;
+  /** Tells when an agent needs an answer, while another app is in front. */
+  notifiesOfAnswers: boolean;
+  /** Tells when an agent is done or could not finish. */
+  notifiesOfEnds: boolean;
+  notifiesWithSound: boolean;
   /** Names KrakenCode in the commits and pull requests that the agents write. */
   creditsKraken: boolean;
   /** The button for a commit also pushes. The last choice of the user. */
@@ -66,7 +69,9 @@ const DEFAULTS: Settings = {
   chatModels: {},
   chatModes: {},
   starredModels: {},
-  notifies: true,
+  notifiesOfAnswers: true,
+  notifiesOfEnds: true,
+  notifiesWithSound: true,
   creditsKraken: true,
   pushesCommits: false,
   theme: "Kraken",
@@ -83,6 +88,8 @@ function load(): Settings {
   } catch {
     // Damaged preferences fall back to the defaults.
   }
+  // It was one setting for both.
+  const before = (saved as { notifies?: unknown }).notifies;
   return {
     terminalFontSize: asFontSize(saved.terminalFontSize),
     terminalCursorBlinks: asBoolean(saved.terminalCursorBlinks, DEFAULTS.terminalCursorBlinks),
@@ -97,7 +104,9 @@ function load(): Settings {
     chatModels: asModels(saved.chatModels),
     chatModes: asIds(saved.chatModes),
     starredModels: asIdLists(saved.starredModels),
-    notifies: asBoolean(saved.notifies, DEFAULTS.notifies),
+    notifiesOfAnswers: asBoolean(saved.notifiesOfAnswers ?? before, DEFAULTS.notifiesOfAnswers),
+    notifiesOfEnds: asBoolean(saved.notifiesOfEnds ?? before, DEFAULTS.notifiesOfEnds),
+    notifiesWithSound: asBoolean(saved.notifiesWithSound, DEFAULTS.notifiesWithSound),
     creditsKraken: asBoolean(saved.creditsKraken, DEFAULTS.creditsKraken),
     pushesCommits: asBoolean(saved.pushesCommits, DEFAULTS.pushesCommits),
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,

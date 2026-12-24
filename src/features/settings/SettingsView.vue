@@ -2,19 +2,20 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
 import { Magnifier } from "reicon-vue";
+import { testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import SettingRow from "../../ui/SettingRow.vue";
 import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
 import { useAgentsStore } from "../chat/agents/agents-store";
 import ThemePicker from "../themes/ThemePicker.vue";
 import CommitCredit from "./CommitCredit.vue";
-import SettingRow from "./SettingRow.vue";
 import { SHORTCUTS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
 
@@ -31,9 +32,18 @@ const ROWS = {
     title: "Send messages with",
     description: "The other keys start a new line.",
   },
-  notifies: {
-    title: "Notifications",
-    description: "When an agent is done or needs you, while you are in another app.",
+  notifiesOfAnswers: {
+    title: "When an agent needs you",
+    description: "It has a question or asks for permission, and you are in another app.",
+  },
+  notifiesOfEnds: {
+    title: "When an agent is done",
+    description: "Or could not finish, and you are in another app.",
+  },
+  notifiesWithSound: { title: "Sound", description: "Plays with each notification." },
+  testNotification: {
+    title: "Test",
+    description: `If nothing shows, allow ${import.meta.env.DEV && isMac ? "Terminal (this is a development build)" : "KrakenCode"} in the notification settings of your computer.`,
   },
   editorFontSize: { title: "Text size", description: "In pixels, for every open file." },
   wrap: { title: "Wrap long lines", description: "Shows a long line on several lines. The file stays as it is." },
@@ -45,7 +55,7 @@ const ROWS = {
     description: "Without selected text, Ctrl+C still stops the program.",
   },
   splash: { title: "Splash screen", description: "Shows the animated kraken while the app opens." },
-} as const;
+};
 
 const SEND_KEYS = [
   { value: "enter", label: "Enter" },
@@ -67,7 +77,10 @@ const shown = computed(() => ({
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
-  notifies: showsRow("notifies", "Chat"),
+  notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
+  notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
+  notifiesWithSound: showsRow("notifiesWithSound", "Notifications"),
+  testNotification: showsRow("testNotification", "Notifications"),
   editorFontSize: showsRow("editorFontSize", "Editor"),
   wrap: showsRow("wrap", "Editor"),
   fontSize: showsRow("fontSize", "Terminal"),
@@ -81,6 +94,19 @@ const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches(
 const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy || shown.value.ctrl);
 const showsEditor = computed(() => shown.value.editorFontSize || shown.value.wrap);
 const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shortcuts.value.length === 0);
+
+const showsNotifications = computed(
+  () =>
+    shown.value.notifiesOfAnswers ||
+    shown.value.notifiesOfEnds ||
+    shown.value.notifiesWithSound ||
+    shown.value.testNotification,
+);
+const testProblem = shallowRef("");
+async function sendTest() {
+  testProblem.value = "";
+  await testNotification().catch((reason) => (testProblem.value = `The system refused it: ${reason}`));
+}
 
 /** The button is where the user left, so the page scrolls back to it. */
 const agentSettings = useTemplateRef("agentSettings");
@@ -159,14 +185,33 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send || shown.notifies" class="section">
+      <section v-if="shown.send" class="section">
         <h2 class="section-title">Chat</h2>
         <div class="rows">
-          <SettingRow v-if="shown.send" v-bind="ROWS.send">
+          <SettingRow v-bind="ROWS.send">
             <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
           </SettingRow>
-          <SettingRow v-if="shown.notifies" v-bind="ROWS.notifies">
-            <Switch v-model="settings.notifies" :aria-label="ROWS.notifies.title" />
+        </div>
+      </section>
+
+      <section v-if="showsNotifications" class="section">
+        <h2 class="section-title">Notifications</h2>
+        <div class="rows">
+          <SettingRow v-if="shown.notifiesOfAnswers" v-bind="ROWS.notifiesOfAnswers">
+            <Switch v-model="settings.notifiesOfAnswers" :aria-label="ROWS.notifiesOfAnswers.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.notifiesOfEnds" v-bind="ROWS.notifiesOfEnds">
+            <Switch v-model="settings.notifiesOfEnds" :aria-label="ROWS.notifiesOfEnds.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.notifiesWithSound" v-bind="ROWS.notifiesWithSound">
+            <Switch v-model="settings.notifiesWithSound" :aria-label="ROWS.notifiesWithSound.title" />
+          </SettingRow>
+          <SettingRow
+            v-if="shown.testNotification"
+            :title="ROWS.testNotification.title"
+            :description="testProblem || ROWS.testNotification.description"
+          >
+            <Button @click="sendTest">Send a test</Button>
           </SettingRow>
         </div>
       </section>

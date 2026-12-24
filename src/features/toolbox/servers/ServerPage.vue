@@ -7,6 +7,7 @@ import ConfirmDialog from "../../../ui/ConfirmDialog.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import Switch from "../../../ui/Switch.vue";
 import { useTerminalsStore } from "../../terminal/terminals-store";
+import BrowserSettings from "./BrowserSettings.vue";
 import { BROWSER, serversApi, type Server } from "./api";
 import { writeRuns } from "./read-server";
 import { useServersStore } from "./servers-store";
@@ -112,7 +113,7 @@ onBeforeUnmount(() => {
   <section ref="page" class="page" :aria-label="server.name" @keydown.esc="handleEscape">
     <header class="header">
       <IconButton :icon="ArrowLeft" label="Back to the servers" @click="emit('close')" />
-      <h2 class="heading">{{ server.name }}</h2>
+      <h2 class="heading">{{ server.id === BROWSER ? "Browser" : server.name }}</h2>
       <Switch
         :aria-label="`Use ${server.name}`"
         :model-value="server.isOn"
@@ -121,12 +122,12 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="body">
-      <p class="code runs">{{ writeRuns(server.runs) }}</p>
+      <p v-if="server.id !== BROWSER" class="code runs">{{ writeRuns(server.runs) }}</p>
       <p v-if="server.id === BROWSER" class="about">
         Agents open pages, click and look at them, such as to test what they build. Each chat has a browser of its own,
-        without your logins. You see it next to the chat, and can use it too.
+        apart from yours. You see it next to the chat, and can use it too.
       </p>
-      <p class="about">{{ server.project ? "Only in this project" : "In all projects" }}</p>
+      <p v-else class="about">{{ server.project ? "Only in this project" : "In all projects" }}</p>
 
       <div class="status" :class="{ broken: isBroken }" role="status">
         <span class="status-text">{{ status }}</span>
@@ -140,6 +141,11 @@ onBeforeUnmount(() => {
         }}</Button>
       </div>
       <p v-if="problem" class="about problem" role="alert">{{ problem }}</p>
+
+      <template v-if="server.id === BROWSER && !server.installCommand">
+        <h3 class="label">Settings</h3>
+        <BrowserSettings @changed="store.isChanged = true" />
+      </template>
 
       <template v-if="server.values.length > 0">
         <h3 class="label">{{ server.runs.type === "address" ? "Headers" : "Variables" }}</h3>

@@ -373,7 +373,7 @@ fn installed_agents_take_the_servers() {
         let server = with_value(server("kr-test-say", command("sh", &["-c", PROGRAM])), "KEY", SECRET);
         change(&folder.0, |servers| Ok(*servers = vec![server.clone()])).unwrap();
         let seen = AllSeen::default();
-        let browser = std::sync::Arc::new(super::browser::Browser::new(Box::new(|_| ())).unwrap());
+        let browser = std::sync::Arc::new(super::browser::Browser::new(Default::default(), Box::new(|_| ())).unwrap());
         let offered = Offered { home: folder.0.clone(), project: folder.0.clone(), seen: seen.clone(), running: Default::default(), browser };
         let team = Team::new(folder.0.clone(), false, Vec::new(), Duration::from_secs(1), Box::new(drop));
         let (tools, running) = (ToolServer::default(), offered.running.clone());
