@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
 import { OpenDraw } from "@opendrawjs/nuxt/vue";
+import { beforeLeaving } from "../../lib/leaving";
 import OpenProject from "../project/OpenProject.vue";
 import { useProjectStore } from "../project/project-store";
 import { drawingText, parseDrawing, type DrawingFile } from "./drawing-file";
@@ -24,20 +25,21 @@ const shown = shallowRef<{ key: string; id: string; reloads: number; file: Drawi
 const problem = shallowRef<string | null>(null);
 
 /** Saves what was just drawn. Null when there is nothing new. */
-let saveNow: (() => void) | null = null;
+let saveNow: (() => Promise<void>) | null = null;
 let timer: number | undefined;
 
-function flush() {
+async function flush() {
   window.clearTimeout(timer);
-  saveNow?.();
+  const save = saveNow;
   saveNow = null;
+  await save?.();
 }
 
 // Another drawing is open, or an agent changed this one.
 watch(
   () => (active.value ? `${active.value.id} ${active.value.reloads}` : null),
   async (key) => {
-    flush();
+    void flush();
     problem.value = null;
     shown.value = null;
     if (!key || !active.value) return;
@@ -62,11 +64,11 @@ function prepare(editor: OpenDrawEditor) {
   let saved = textOf();
   // The subscription ends with the editor. It also reports zooming and selecting.
   editor.subscribe(() => {
-    saveNow = () => {
+    saveNow = async () => {
       const text = textOf();
       if (text === saved) return;
       saved = text;
-      void drawings.save(id, text, reloads);
+      await drawings.save(id, text, reloads);
     };
     window.clearTimeout(timer);
     timer = window.setTimeout(flush, SAVE_DELAY);
@@ -76,10 +78,10 @@ function prepare(editor: OpenDrawEditor) {
   view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
 }
 
-window.addEventListener("pagehide", flush);
+const forget = beforeLeaving(flush);
 onBeforeUnmount(() => {
-  flush();
-  window.removeEventListener("pagehide", flush);
+  void flush();
+  forget();
 });
 
 /** WebKit only. Other engines report a pinch as Ctrl + wheel, which OpenDraw handles. */

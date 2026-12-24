@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import { invoke } from "@tauri-apps/api/core";
 import { Magnifier } from "reicon-vue";
+import { restart as restartApp } from "../../lib/leaving";
 import { shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
@@ -82,7 +82,7 @@ function restart() {
     window.location.reload();
     return;
   }
-  void invoke("restart_app");
+  void restartApp();
 }
 </script>
 
