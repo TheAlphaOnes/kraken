@@ -28,6 +28,22 @@ export interface Change {
   removed: number | null;
 }
 
+/** What the files are compared with. Null is the last commit. */
+export type Scope =
+  /** Everything that the branch adds, committed or not. */
+  | { type: "base"; base: string }
+  /** What one commit did. */
+  | { type: "commit"; commit: string }
+  | null;
+
+export interface Commit {
+  name: string;
+  subject: string;
+  author: string;
+  /** In milliseconds. */
+  time: number;
+}
+
 /** The snapshots around one reply. */
 export interface Span {
   before: string;
@@ -61,9 +77,11 @@ export function gitOf(project: string) {
     /** The branch stays. Fails when there are changes that are not committed. */
     removeWorktree: (worktree: string) => invoke<void>("git_remove_worktree", { project, worktree }),
     /** Null when the project is not in Git. */
-    changes: () => invoke<Change[] | null>("git_changes", { project }),
+    changes: (scope: Scope = null) => invoke<Change[] | null>("git_changes", { project, scope }),
+    /** The last ones, the newest first. */
+    commits: () => invoke<Commit[]>("git_commits", { project }),
     /** Empty for a file that is large or not text. */
-    patch: (path: string) => invoke<string>("git_patch", { project, path }),
+    patch: (path: string, scope: Scope = null) => invoke<string>("git_patch", { project, path, scope }),
     /** Remembers every file. Null when the project is not in Git. */
     snapshot: () => invoke<string | null>("git_snapshot", { project }),
     /** The files that changed during the replies, and are not as before them. */

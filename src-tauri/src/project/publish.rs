@@ -269,6 +269,16 @@ pub async fn git_commit(
     with_root(projects, project, move |root| commit(root, &branch, &paths, &message)).await
 }
 
+/// Begins a repository in a folder that is in none.
+#[tauri::command]
+pub async fn git_init(projects: State<'_, Projects>, project: String) -> Result<(), String> {
+    with_root(projects, project, |root| match git::has_git(root) {
+        true => Err("This folder is already in Git.".to_owned()),
+        false => run(root, None, &["init"], b"").map(drop),
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn git_undo_commit(projects: State<'_, Projects>, project: String, commit: String) -> Result<(), String> {
     with_root(projects, project, move |root| undo_commit(root, &commit)).await

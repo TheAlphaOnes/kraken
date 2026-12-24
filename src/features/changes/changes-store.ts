@@ -1,6 +1,6 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, reactive, shallowRef, watch } from "vue";
-import { gitOf, type Change } from "../project/git-api";
+import { gitOf, type Change, type Scope } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Line } from "./patch";
 
@@ -16,6 +16,8 @@ export interface Comment {
 export const useChangesStore = defineStore("changes", () => {
   const { folder, revision } = storeToRefs(useProjectStore());
 
+  /** What the files are compared with. Only those since the last commit can be committed. */
+  const scope = shallowRef<Scope>(null);
   /** Null when the project is not in Git. */
   const files = shallowRef<Change[] | null>([]);
   const isReady = shallowRef(false);
@@ -30,20 +32,28 @@ export const useChangesStore = defineStore("changes", () => {
   const isShown = shallowRef(false);
   async function look(): Promise<void> {
     const project = folder.value;
+    const compared = scope.value;
+    const isSame = () => project === folder.value && compared === scope.value;
     if (!project || !isShown.value) return;
     try {
-      const found = await gitOf(project).changes();
-      if (project !== folder.value) return;
+      const found = await gitOf(project).changes(compared);
+      if (!isSame()) return;
       files.value = found;
       error.value = null;
       looks.value++;
     } catch (reason) {
-      if (project === folder.value) error.value = String(reason);
+      if (isSame()) error.value = String(reason);
     }
     isReady.value = true;
   }
   watch([isShown, revision], look);
+  watch(scope, () => {
+    files.value = [];
+    isReady.value = false;
+    void look();
+  });
   watch(folder, () => {
+    scope.value = null;
     files.value = [];
     isReady.value = false;
     void look();
@@ -59,7 +69,7 @@ export const useChangesStore = defineStore("changes", () => {
   /** The files that the user leaves out of the next commit. New ones are in it. */
   const leftOut = reactive(new Map<string, Set<string>>());
   const isPicked = (path: string) => !leftOut.get(folder.value ?? "")?.has(path);
-  const picked = computed(() => (files.value ?? []).map(({ path }) => path).filter(isPicked));
+  const picked = computed(() => (scope.value ? [] : (files.value ?? []).map(({ path }) => path).filter(isPicked)));
 
   /** Without a path, all of them. */
   function pick(path?: string): void {
@@ -95,6 +105,7 @@ export const useChangesStore = defineStore("changes", () => {
   }
 
   return {
+    scope,
     files,
     isReady,
     error,

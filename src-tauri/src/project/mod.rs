@@ -17,7 +17,7 @@ use std::{
 };
 
 use files::{Entry, TextFile, Written};
-use git::{Branch, Change, Earlier, Head, Span, Touched, Worktree};
+use git::{Branch, Change, Commit, Earlier, Head, Scope, Span, Touched, Worktree};
 use kraken::{Item, KrakenSkill, Shelf};
 pub use program::run as run_program;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -391,13 +391,27 @@ pub async fn git_remove_worktree(projects: State<'_, Projects>, project: String,
 }
 
 #[tauri::command]
-pub async fn git_changes(projects: State<'_, Projects>, project: String) -> Result<Option<Vec<Change>>, String> {
-    with_root(projects, project, git::changes).await
+pub async fn git_changes(
+    projects: State<'_, Projects>,
+    project: String,
+    scope: Option<Scope>,
+) -> Result<Option<Vec<Change>>, String> {
+    with_root(projects, project, move |root| git::changes_in(root, scope.as_ref())).await
 }
 
 #[tauri::command]
-pub async fn git_patch(projects: State<'_, Projects>, project: String, path: String) -> Result<String, String> {
-    with_root(projects, project, move |root| git::patch(root, &path)).await
+pub async fn git_commits(projects: State<'_, Projects>, project: String) -> Result<Vec<Commit>, String> {
+    with_root(projects, project, git::commits).await
+}
+
+#[tauri::command]
+pub async fn git_patch(
+    projects: State<'_, Projects>,
+    project: String,
+    path: String,
+    scope: Option<Scope>,
+) -> Result<String, String> {
+    with_root(projects, project, move |root| git::patch_in(root, &path, scope.as_ref())).await
 }
 
 #[tauri::command]
