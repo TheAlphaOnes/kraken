@@ -19,13 +19,16 @@ use serde_json::Value;
 
 use super::{driver::Driver, environment, iso_time, protocol::{list, text}};
 
-/// A day of the user, which only the page knows, because of the time zone.
+/// Where a bar of the chart begins, up to the next one. Only the page knows the
+/// days of the user, because of the time zone.
 #[derive(Deserialize)]
 pub struct Day {
     /// Such as `2026-12-24`.
     date: String,
     /// Its midnight, in milliseconds since 1970.
     start: i64,
+    /// How many days before today.
+    ago: usize,
 }
 
 /// The kinds cost very different amounts, so they are never mixed.
@@ -56,7 +59,7 @@ impl Tokens {
 /// What one model used on one day.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Spent {
-    /// The position in the days that were asked for.
+    /// The position in what was asked for.
     day: usize,
     model: String,
     #[serde(flatten)]
@@ -82,6 +85,10 @@ pub fn codex(_: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
     let mut spent = CODEX.spent(&home.join("sessions"), days)?;
     spent.extend(CODEX.spent(&home.join("archived_sessions"), days)?);
     Ok(spent)
+}
+
+pub fn sarvam(_: &Driver, _: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
+    SARVAM.spent(&home("SARVAM_HOME", ".sarvam")?.join("usage"), days)
 }
 
 /// Where an agent keeps its files, unless the user moved them.
@@ -124,6 +131,8 @@ static CLAUDE: LazyLock<Logs> = LazyLock::new(|| Logs::new(&[r#""type":"assistan
 static CODEX: LazyLock<Logs> =
     LazyLock::new(|| Logs::new(&[r#""type":"token_count""#, r#""type":"turn_context""#], read_codex));
 
+static SARVAM: LazyLock<Logs> = LazyLock::new(|| Logs::new(&[r#""type":"attempt""#], read_sarvam));
+
 /// A message is written again for every part of it, with counts that only grow.
 fn read_claude(log: &mut Log, line: &Value) {
     let usage = &line["message"]["usage"];
@@ -157,6 +166,33 @@ fn read_codex(log: &mut Log, line: &Value) {
         Tokens { input: count("input_tokens").saturating_sub(cached), cached, output: count("output_tokens") };
     let model = log.model.clone();
     log.add(hash((at, total)), at, &model, tokens);
+}
+
+/// One line for each request. An attempt that failed was also paid for, but
+/// when Sarvam only guessed its tokens, they are left out.
+fn read_sarvam(log: &mut Log, line: &Value) {
+    if text(line, "/type") != "attempt" || line["estimated"] == true {
+        return;
+    }
+    let lineage = text(line, "/lineage");
+    // Older versions kept no time. Then it is the start of that part of the chat.
+    let Some(at) = iso_time::millis(text(line, "/request/at")).or_else(|| time_of_id(lineage)) else { return };
+    let count = |name: &str| line["usage"][name].as_u64().unwrap_or(0);
+    let cached = count("cached_input_tokens");
+    let tokens =
+        Tokens { input: count("input_tokens").saturating_sub(cached), cached, output: count("output_tokens") };
+    let id = hash((text(line, "/thread"), lineage, line["idx"].as_u64(), line["attempt"].as_u64(), at, count("total_tokens")));
+    log.add(id, at, text(line, "/model"), tokens);
+}
+
+/// An id of version 7 begins with its time, in milliseconds.
+fn time_of_id(id: &str) -> Option<i64> {
+    let (first, rest) = id.split_once('-')?;
+    let (second, rest) = rest.split_once('-')?;
+    if first.len() != 8 || second.len() != 4 || !rest.starts_with('7') {
+        return None;
+    }
+    i64::from_str_radix(&format!("{first}{second}"), 16).ok()
 }
 
 fn hash(value: impl Hash) -> u64 {
@@ -294,11 +330,14 @@ fn find_logs(folder: &Path, since: i64, found: &mut Vec<PathBuf>) -> std::io::Re
 
 /// Tells the tokens since a day, so one day is the difference to the next one.
 pub fn opencode(driver: &Driver, root: &Path, days: &[Day]) -> Result<Vec<Spent>, String> {
-    let whole = stats(driver, root, days.len())?;
-    let active: Vec<usize> = list(&whole, "/activity")
+    let Some(first) = days.first() else { return Ok(Vec::new()) };
+    let whole = stats(driver, root, first.ago + 1)?;
+    let mut active: Vec<usize> = list(&whole, "/activity")
         .iter()
-        .filter_map(|activity| days.iter().position(|day| day.date == text(activity, "/date")))
+        .filter_map(|activity| days.partition_point(|day| *day.date <= *text(activity, "/date")).checked_sub(1))
         .collect();
+    active.sort_unstable();
+    active.dedup();
     let next = Mutex::new(active.iter().copied());
     let since = Mutex::new(HashMap::new());
     std::thread::scope(|scope| {
@@ -308,7 +347,7 @@ pub fn opencode(driver: &Driver, root: &Path, days: &[Day]) -> Result<Vec<Spent>
                     loop {
                         let day = next.lock().map_err(|error| error.to_string())?.next();
                         let Some(day) = day else { return Ok(()) };
-                        let stats = stats(driver, root, days.len() - day)?;
+                        let stats = stats(driver, root, days[day].ago + 1)?;
                         if stats["range"]["from"] != days[day].start {
                             return Err("OpenCode counts the days in another time zone.".to_owned());
                         }
@@ -374,7 +413,7 @@ mod tests {
     use super::*;
 
     fn days(starts: &[i64]) -> Vec<Day> {
-        starts.iter().map(|&start| Day { date: String::new(), start }).collect()
+        starts.iter().map(|&start| Day { date: String::new(), start, ago: 0 }).collect()
     }
 
     fn folder(name: &str) -> PathBuf {
@@ -414,6 +453,22 @@ mod tests {
         file.write_all(rest.strip_prefix(r#"{"type":"assis"#).unwrap().as_bytes()).unwrap();
         assert_eq!(logs.spent(&folder, &days).unwrap(), [spent(0, 7), spent(1, 4)]);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn counts_the_requests_of_sarvam() {
+        let mut log = Log::default();
+        let mut line = serde_json::json!({ "type": "attempt", "thread": "t", "idx": 0, "attempt": 1, "model": "glm",
+            "lineage": "01a21498-7760-77b0-8364-8f67ac2eeed9", "outcome": "accepted",
+            "usage": { "input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 7, "total_tokens": 107 } });
+        read_sarvam(&mut log, &line);
+        line["request"] = serde_json::json!({ "at": "1970-01-01T00:00:02Z" });
+        read_sarvam(&mut log, &line);
+        line["estimated"] = true.into();
+        read_sarvam(&mut log, &line);
+        let times: Vec<i64> = log.answers.iter().map(|answer| answer.at).collect();
+        assert_eq!(times, [0x01a2_1498_7760, 2000]);
+        assert_eq!(log.answers[0].tokens, Tokens { input: 40, cached: 60, output: 7 });
     }
 
     #[test]

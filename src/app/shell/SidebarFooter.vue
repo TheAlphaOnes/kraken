@@ -4,7 +4,7 @@ import { Archive } from "reicon-vue";
 import { shortcutLabel } from "../../lib/platform";
 import IconButton from "../../ui/IconButton.vue";
 import { useSidebarStore } from "../sidebar-store";
-import { SETTINGS_VIEW, type ViewId } from "../views";
+import { SETTINGS_VIEW, USAGE_VIEW, type ViewId } from "../views";
 
 const activeView = defineModel<ViewId>("activeView", { required: true });
 const sidebar = useSidebarStore();
@@ -12,13 +12,15 @@ const sidebar = useSidebarStore();
 /** Where a second press goes back to. */
 const previousView = shallowRef<ViewId>("agent");
 
-function toggleSettings() {
-  if (activeView.value === "settings") {
+const isOwn = (view: ViewId) => view === "settings" || view === "usage";
+
+function toggle(view: ViewId) {
+  if (activeView.value === view) {
     activeView.value = previousView.value;
     return;
   }
-  previousView.value = activeView.value;
-  activeView.value = "settings";
+  if (!isOwn(activeView.value)) previousView.value = activeView.value;
+  activeView.value = view;
 }
 </script>
 
@@ -30,7 +32,14 @@ function toggleSettings() {
       :shortcut="shortcutLabel(',')"
       :selected="activeView === 'settings'"
       :aria-current="activeView === 'settings' ? 'page' : undefined"
-      @click="toggleSettings"
+      @click="toggle('settings')"
+    />
+    <IconButton
+      :icon="USAGE_VIEW.icon"
+      :label="USAGE_VIEW.label"
+      :selected="activeView === 'usage'"
+      :aria-current="activeView === 'usage' ? 'page' : undefined"
+      @click="toggle('usage')"
     />
     <IconButton
       :icon="Archive"

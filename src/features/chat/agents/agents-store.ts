@@ -30,7 +30,7 @@ export const useAgentsStore = defineStore("agents", () => {
   /** Those of the app, then those that the user added. */
   const all = computed(() => [
     ...BUILT_IN,
-    ...added.value.map(({ id, name, command }) => localAgent(id, name, command)),
+    ...added.value.map(({ id, name, command, icon }) => localAgent(id, name, command, icon ?? undefined)),
   ]);
   /** Why the added agents are not there. */
   const addedError = shallowRef("");

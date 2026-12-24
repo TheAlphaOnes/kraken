@@ -7,4 +7,7 @@ export const BUILT_IN: readonly Agent[] = [
   localAgent("codex", "Codex"),
   localAgent("opencode", "OpenCode"),
   localAgent("antigravity", "Antigravity"),
+  localAgent("cursor", "Cursor"),
+  localAgent("grok", "Grok Build"),
+  localAgent("sarvam", "Sarvam Code"),
 ];

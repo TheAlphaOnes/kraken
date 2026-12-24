@@ -1,159 +1,244 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
-import { Magnifier } from "reicon-vue";
+import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
+import { ArrowLeft, ArrowUpRight, Magnifier } from "reicon-vue";
 import Button from "../../ui/Button.vue";
-import ChoiceGroup from "../../ui/ChoiceGroup.vue";
+import IconButton from "../../ui/IconButton.vue";
+import AgentLogo from "./AgentLogo.vue";
+import AgentCommandForm from "./AgentCommandForm.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import { agentApi, type RegistryAgent } from "./agents/api";
 import ExternalLink from "./markdown/ExternalLink.vue";
 
-/** Adds any agent that speaks the Agent Client Protocol. Rust asks the user before it is added. */
-const WAYS = [
-  { value: "list", label: "From the list" },
-  { value: "command", label: "With a command" },
-] as const;
+/** A page of its own, to add any agent that speaks the Agent Client Protocol. */
+const emit = defineEmits<{ close: [] }>();
 
 const agents = useAgentsStore();
-const way = shallowRef<(typeof WAYS)[number]["value"]>("list");
+const back = useTemplateRef("back");
+const usesCommand = shallowRef(false);
 const problem = shallowRef("");
-const isBusy = shallowRef(false);
+const isLoading = shallowRef(false);
+/** The id of the agent that is being added. */
+const adding = shallowRef<string | null>(null);
 
 const listed = shallowRef<RegistryAgent[] | null>(null);
+const icons = shallowRef<Record<string, string>>({});
 const query = shallowRef("");
-const found = computed(() => {
-  const wanted = query.value.trim().toLowerCase();
-  return listed.value?.filter(({ name, description }) => `${name} ${description}`.toLowerCase().includes(wanted));
-});
 
-const name = shallowRef("");
-const program = shallowRef("");
-const args = shallowRef("");
-const variables = shallowRef("");
+const textOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
 
-async function run(work: () => Promise<void>) {
-  isBusy.value = true;
-  problem.value = "";
+async function loadList() {
+  if (isLoading.value) return;
+  isLoading.value = true;
   try {
-    await work();
+    listed.value = await agentApi.registry();
+    problem.value = "";
   } catch (reason) {
-    problem.value = reason instanceof Error ? reason.message : String(reason);
+    problem.value = textOf(reason);
   } finally {
-    isBusy.value = false;
+    isLoading.value = false;
   }
 }
 
-const loadList = () =>
-  run(async () => {
-    listed.value = await agentApi.registry();
-  });
+/** The list also works without the logos. */
+async function loadIcons() {
+  try {
+    icons.value = await agentApi.registryIcons();
+  } catch (reason) {
+    console.error("Could not load the logos of the agents.", reason);
+  }
+}
+
+async function add({ id }: Item) {
+  adding.value = id;
+  problem.value = "";
+  try {
+    // Rust asks the user, and shows what it runs.
+    if (await agents.addListed(id)) await loadList();
+  } catch (reason) {
+    problem.value = textOf(reason);
+  } finally {
+    adding.value = null;
+  }
+}
+
+interface Item {
+  id: string;
+  name: string;
+  description: string;
+  website: string | null;
+  needsInstall: boolean;
+  isAdded: boolean;
+  hasUpdate: boolean;
+}
+
+/** Those that KrakenCode knows by itself and that are not on this computer. */
+const ownMissing = computed(() =>
+  agents.all.flatMap((agent): Item[] => {
+    const listing = agents.listingOf(agent);
+    if (agent.command || listing.type !== "missing") return [];
+    return [
+      {
+        id: agent.id,
+        name: agent.name,
+        description: "Found once installed",
+        website: listing.installUrl,
+        needsInstall: true,
+        isAdded: false,
+        hasUpdate: false,
+      },
+    ];
+  }),
+);
+
+const groups = computed(() => {
+  const wanted = query.value.trim().toLowerCase();
+  const all = [...ownMissing.value, ...(listed.value ?? [])].filter(({ name, description }) =>
+    `${name} ${description}`.toLowerCase().includes(wanted),
+  );
+  return [
+    { title: "Ready to add", note: "", items: all.filter((item) => !item.needsInstall || item.isAdded) },
+    {
+      title: "Install first",
+      note: "Install the program from its website, then come back here.",
+      items: all.filter((item) => item.needsInstall && !item.isAdded),
+    },
+  ].filter(({ items }) => items.length > 0);
+});
+
+function goBack() {
+  if (usesCommand.value) usesCommand.value = false;
+  else emit("close");
+}
+
+/** An agent may have been installed meanwhile. */
+function lookAgain() {
+  agents.loadListings();
+  void loadList();
+}
+
+agents.loadListings();
 void loadList();
-
-const addListed = ({ id }: RegistryAgent) =>
-  run(async () => {
-    if (await agents.addListed(id)) listed.value = await agentApi.registry();
-  });
-
-const linesOf = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-const addCustom = () =>
-  run(async () => {
-    const environment = linesOf(variables.value).map((line): [string, string] => {
-      const end = line.indexOf("=");
-      // Rust refuses a variable without a name.
-      return end < 0 ? ["", ""] : [line.slice(0, end).trim(), line.slice(end + 1)];
-    });
-    const agent = { name: name.value, program: program.value, args: linesOf(args.value), environment };
-    if (!(await agents.add(agent))) return;
-    for (const field of [name, program, args, variables]) field.value = "";
-  });
+void loadIcons();
+onMounted(() => {
+  (back.value?.$el as HTMLElement | undefined)?.focus({ preventScroll: true });
+  window.addEventListener("focus", lookAgain);
+});
+onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
 </script>
 
 <template>
-  <section class="add" aria-label="Add an agent">
-    <ChoiceGroup v-model="way" class="ways" :options="WAYS" label="How to add it" />
+  <section class="scroll" aria-labelledby="add-agent-title" @keydown.esc="goBack">
+    <div class="page">
+      <header class="header">
+        <IconButton ref="back" class="back" :icon="ArrowLeft" label="Back" @click="goBack" />
+        <h1 id="add-agent-title" class="heading">{{ usesCommand ? "Use a command" : "Add an agent" }}</h1>
+        <Button v-if="!usesCommand" @click="usesCommand = true">Use a command</Button>
+      </header>
 
-    <template v-if="way === 'list'">
-      <label class="search">
-        <Magnifier :size="14" aria-hidden="true" />
-        <input
-          v-model="query"
-          class="search-field"
-          type="text"
-          placeholder="Search"
-          aria-label="Search agents"
-          autocomplete="off"
-          spellcheck="false"
-          @keydown.esc="query = ''"
-        />
-      </label>
-      <ul v-if="found && found.length > 0" class="list">
-        <li v-for="agent in found" :key="agent.id" class="item">
-          <span class="text">
-            <span class="name">{{ agent.name }}</span>
-            <span class="description">
-              {{ agent.description }}
-              <ExternalLink v-if="agent.website" :href="agent.website">
-                {{ agent.needsInstall ? "Install it first" : "Website" }}
+      <AgentCommandForm v-if="usesCommand" @added="emit('close')" />
+      <template v-else>
+        <label class="search">
+          <Magnifier :size="16" aria-hidden="true" />
+          <input
+            v-model="query"
+            class="search-field"
+            type="text"
+            placeholder="Search agents"
+            aria-label="Search agents"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.esc.stop="query ? (query = '') : goBack()"
+          />
+        </label>
+
+        <p v-if="problem" class="problem" role="alert">
+          {{ problem }}
+          <Button v-if="!listed" @click="loadList">Try again</Button>
+        </p>
+
+        <section v-for="group in groups" :key="group.title" class="group">
+          <h2 class="group-title">{{ group.title }}</h2>
+          <p v-if="group.note" class="note">{{ group.note }}</p>
+          <ul class="grid">
+            <li v-for="item in group.items" :key="item.id" class="item">
+              <AgentLogo class="item-logo" :agent="item.id" :icon="icons[item.id]" :size="24" />
+              <span class="text">
+                <span class="name">
+                  <ExternalLink v-if="item.website" class="website" :href="item.website">{{ item.name }}</ExternalLink>
+                  <template v-else>{{ item.name }}</template>
+                </span>
+                <span class="description" :title="item.description">{{ item.description }}</span>
+              </span>
+              <span v-if="item.isAdded && !item.hasUpdate" class="state">Added</span>
+              <button
+                v-else-if="item.isAdded || !item.needsInstall"
+                type="button"
+                class="action"
+                :disabled="adding !== null"
+                :aria-label="`${item.hasUpdate ? 'Update' : 'Add'} ${item.name}`"
+                @click="add(item)"
+              >
+                {{ item.hasUpdate ? "Update" : "Add" }}
+              </button>
+              <ExternalLink v-else-if="item.website" class="action" :href="item.website">
+                Website <ArrowUpRight :size="12" aria-hidden="true" />
               </ExternalLink>
-            </span>
-          </span>
-          <Button v-if="agent.hasUpdate" :disabled="isBusy" @click="addListed(agent)">Update</Button>
-          <span v-else-if="agent.isAdded" class="description">Added</span>
-          <Button v-else :disabled="isBusy" :aria-label="`Add ${agent.name}`" @click="addListed(agent)">Add</Button>
-        </li>
-      </ul>
-      <p v-else-if="found" class="note">No agent matches “{{ query.trim() }}”.</p>
-      <p v-else-if="isBusy" class="note" role="status">Loading…</p>
-      <Button v-else class="submit" @click="loadList">Try again</Button>
-    </template>
+            </li>
+          </ul>
+        </section>
 
-    <form v-else class="form" @submit.prevent="addCustom">
-      <label class="field">
-        <span>Name</span>
-        <input v-model="name" type="text" maxlength="60" autocomplete="off" required />
-      </label>
-      <label class="field">
-        <span>Program</span>
-        <input v-model="program" class="code" type="text" autocomplete="off" spellcheck="false" required />
-      </label>
-      <label class="field">
-        <span>Arguments, one on each line</span>
-        <textarea v-model="args" class="code" rows="3" autocomplete="off" spellcheck="false" />
-      </label>
-      <label class="field">
-        <span>Variables, as NAME=value, one on each line</span>
-        <textarea v-model="variables" class="code" rows="2" autocomplete="off" spellcheck="false" />
-      </label>
-      <p class="note">The program must speak the Agent Client Protocol (ACP) over its input and output.</p>
-      <input type="submit" class="hidden" />
-      <Button class="submit" :disabled="isBusy" @click="addCustom">Add agent</Button>
-    </form>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+        <p v-if="!listed && isLoading" class="note" role="status">Loading the list…</p>
+        <p v-else-if="listed && groups.length === 0" class="note">
+          No agent matches “{{ query.trim() }}”. One that is not listed can be added with a command.
+        </p>
+      </template>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.add {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
+.scroll {
+  height: 100%;
+  container: add-agent / inline-size;
+  overflow-y: auto;
+}
+
+.page {
+  max-width: 840px;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-6) calc(var(--bottom-bar-clearance) + var(--space-4));
   font-size: var(--text-small);
 }
 
-.ways,
-.submit {
-  justify-self: start;
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-size);
+  padding-bottom: var(--space-6);
+}
+
+/* Puts the arrow, not its hover background, on the line of the page. */
+.back {
+  margin-left: -7px;
+}
+
+.heading {
+  flex: 1;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .search {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  height: var(--control-size);
+  gap: var(--space-3);
+  height: 40px;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--bg-hover);
   color: var(--text-tertiary);
 }
 
@@ -172,12 +257,22 @@ const addCustom = () =>
   color: var(--text-tertiary);
 }
 
-.list {
-  max-height: 360px;
+.group {
+  padding-top: calc(var(--space-6) + var(--space-2));
+}
+
+.group-title {
   margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-6);
+  margin: var(--space-2) calc(-1 * var(--space-3)) 0;
   padding: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   list-style: none;
 }
 
@@ -185,64 +280,103 @@ const addCustom = () =>
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  min-height: 52px;
-  padding-block: 6px;
+  min-width: 0;
+  height: 64px;
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-large);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.item:is(:hover, :focus-within) {
+  background: var(--bg-hover);
+}
+
+.item-logo {
+  flex: none;
 }
 
 .text {
   display: grid;
   flex: 1;
+  gap: 2px;
   min-width: 0;
 }
 
-.name {
-  font-weight: 600;
+.name,
+.description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.description {
+.name {
+  font-weight: 500;
+}
+
+.website {
+  color: inherit;
+  text-decoration: none;
+}
+
+.website:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.description,
+.state {
   color: var(--text-tertiary);
   font-size: 12px;
 }
 
-.form {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.field {
-  display: grid;
+.action {
+  display: flex;
+  flex: none;
+  align-items: center;
   gap: var(--space-1);
-  color: var(--text-secondary);
-}
-
-.field :is(input, textarea) {
-  min-width: 0;
-  padding: 6px var(--space-2);
+  height: 28px;
+  padding-inline: var(--space-3);
   border: 0;
-  border-radius: var(--radius-medium);
+  border-radius: 14px;
   background: var(--bg-hover);
   color: var(--text-primary);
-  font: inherit;
-  resize: vertical;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.field .code {
-  font: 12px / 1.6 var(--font-mono);
+.action:hover {
+  background: var(--bg-selected);
 }
 
-/* Lets Enter in a field add the agent. */
-.hidden {
-  display: none;
+.action:disabled {
+  opacity: 0.4;
+  pointer-events: none;
 }
 
 .note,
 .problem {
-  margin: 0;
+  margin: var(--space-1) 0 0;
   color: var(--text-tertiary);
   font-size: 12px;
 }
 
+.search ~ .note,
 .problem {
+  margin-top: var(--space-4);
+}
+
+.problem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   color: var(--text-danger);
+}
+
+@container add-agent (max-width: 600px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

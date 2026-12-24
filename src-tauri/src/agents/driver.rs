@@ -9,15 +9,15 @@ use std::{
 use super::{
     antigravity, claude, codex,
     credit::Credit,
-    environment,
+    cursor, environment, grok, sarvam,
     history::{Day, Spent},
     opencode,
     protocol::{Limits, Listing, Offer, Protocol},
 };
 
 /// Those that come with the app. The user can add others, see `added.rs`.
-pub fn built_in() -> [Driver; 4] {
-    [claude::driver(), codex::driver(), opencode::driver(), antigravity::driver()]
+pub fn built_in() -> [Driver; 7] {
+    [claude::driver(), codex::driver(), opencode::driver(), antigravity::driver(), cursor::driver(), grok::driver(), sarvam::driver()]
 }
 
 pub struct Driver {
@@ -105,8 +105,7 @@ mod tests {
     fn installed_agents_tell_what_they_offer() {
         let root = std::env::temp_dir();
         std::thread::scope(|scope| {
-            // Antigravity is not on this machine.
-            for agent in built_in().into_iter().filter(|agent| agent.id != "antigravity") {
+            for agent in built_in().into_iter().filter(Driver::is_installed) {
                 let root = &root;
                 scope.spawn(move || {
                     let listing = agent.list(root).unwrap();

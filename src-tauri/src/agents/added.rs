@@ -35,6 +35,9 @@ pub struct Added {
     /// Can hold keys, so it is never shown or logged.
     pub environment: Vec<(String, String)>,
     pub website: Option<String>,
+    /// An SVG in one color. Only those of the public list have one.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// What the page may know about one.
@@ -43,6 +46,7 @@ pub struct AddedInfo {
     id: String,
     name: String,
     command: String,
+    icon: Option<String>,
 }
 
 impl Added {
@@ -186,7 +190,7 @@ fn new_id(name: &str, taken: &[Added]) -> String {
 
 #[tauri::command]
 pub async fn agent_added(app: AppHandle) -> Result<Vec<AddedInfo>, String> {
-    let info = |agent: Added| AddedInfo { command: agent.command(), id: agent.id, name: agent.name };
+    let info = |agent: Added| AddedInfo { command: agent.command(), id: agent.id, name: agent.name, icon: agent.icon };
     Ok(list(&app)?.into_iter().map(info).collect())
 }
 
@@ -207,7 +211,7 @@ pub async fn agent_add(
     };
     let name = name.trim().to_owned();
     let id = new_id(&name, &list(&app)?);
-    add(app, Added { id, name, program, args, environment, website: None }, "").await
+    add(app, Added { id, name, program, args, environment, website: None, icon: None }, "").await
 }
 
 #[tauri::command]
@@ -227,6 +231,7 @@ mod tests {
             args: vec!["--say".into(), "two words".into()],
             environment: vec![("KEY".into(), "secret".into())],
             website: None,
+            icon: None,
         }
     }
 

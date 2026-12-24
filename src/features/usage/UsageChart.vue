@@ -5,7 +5,8 @@ import type { Day } from "../chat/agents/api";
 import { chartColor } from "./chart-color";
 import type { AgentUsage } from "./usage-store";
 
-const { days, agents } = defineProps<{ days: Day[]; agents: AgentUsage[] }>();
+/** `step`: how many days each bar has. */
+const { days, step, agents } = defineProps<{ days: Day[]; step: number; agents: AgentUsage[] }>();
 
 const active = shallowRef<number | null>(null);
 
@@ -21,11 +22,19 @@ const top = computed(() => {
 const dayLabel = ({ start }: Day, options: Intl.DateTimeFormatOptions = {}) =>
   new Date(start).toLocaleDateString([], { month: "short", day: "numeric", ...options });
 
+/** With the last day too, when a bar has several. */
+function barLabel(day: Day): string {
+  if (step === 1) return dayLabel(day, { weekday: "short" });
+  const last = new Date(day.start);
+  last.setDate(last.getDate() + step - 1);
+  return `${dayLabel(day)} to ${dayLabel({ ...day, start: last.getTime() }, { year: "numeric" })}`;
+}
+
 const shown = computed(() => {
   const i = active.value;
   if (i === null || !days[i]) return null;
   return {
-    date: dayLabel(days[i], { weekday: "short" }),
+    date: barLabel(days[i]),
     total: totals.value[i],
     agents: agents
       .filter((usage) => usage.days[i] > 0)
@@ -37,10 +46,10 @@ const shown = computed(() => {
 
 function handleKey(event: KeyboardEvent) {
   const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, Home: -days.length, End: days.length };
-  const step = steps[event.key];
-  if (step === undefined) return;
+  const move = steps[event.key];
+  if (move === undefined) return;
   event.preventDefault();
-  active.value = Math.min(days.length - 1, Math.max(0, (active.value ?? days.length - 1) + step));
+  active.value = Math.min(days.length - 1, Math.max(0, (active.value ?? days.length - 1) + move));
 }
 </script>
 
@@ -50,7 +59,7 @@ function handleKey(event: KeyboardEvent) {
       class="plot"
       tabindex="0"
       role="group"
-      aria-label="Tokens per day. Use the arrow keys to read each day."
+      :aria-label="`Tokens per ${step === 1 ? 'day' : 'week'}. Use the arrow keys to read each one.`"
       @pointerleave="active = null"
       @focus="active ??= days.length - 1"
       @blur="active = null"
@@ -92,7 +101,7 @@ function handleKey(event: KeyboardEvent) {
       </div>
     </div>
     <figcaption class="dates" aria-hidden="true">
-      <span>{{ dayLabel(days[0]) }}</span>
+      <span>{{ dayLabel(days[0], step === 1 ? {} : { year: "numeric" }) }}</span>
       <span>Today</span>
     </figcaption>
   </figure>

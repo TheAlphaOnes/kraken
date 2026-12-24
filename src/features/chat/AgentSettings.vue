@@ -1,27 +1,33 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, shallowRef, useTemplateRef } from "vue";
 import { Trash2 } from "reicon-vue";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import IconButton from "../../ui/IconButton.vue";
-import AddAgent from "./AddAgent.vue";
 import AgentLogo from "./AgentLogo.vue";
 import AgentNotReady from "./AgentNotReady.vue";
 import type { Agent } from "./agents/agent";
 import { useAgentsStore } from "./agents/agents-store";
 
 /** Which agents work on this computer, and which one a new chat starts with. */
+const emit = defineEmits<{ add: [] }>();
+
 const agents = useAgentsStore();
 const settings = useSettingsStore();
 agents.loadListings();
 
-const isAdding = shallowRef(false);
+const addButton = useTemplateRef("addButton");
 const removing = shallowRef<Agent | null>(null);
 const problem = shallowRef("");
 
 const chosen = computed(() => agents.agentOf({ agent: settings.chatAgent }).id);
-const rows = computed(() => agents.all.map((agent) => ({ agent, listing: agents.listingOf(agent) })));
+/** Those of the app that are not on this computer are offered on the page to add one. */
+const rows = computed(() =>
+  agents.all
+    .map((agent) => ({ agent, listing: agents.listingOf(agent) }))
+    .filter(({ agent, listing }) => agent.command || agent.id === chosen.value || listing.type !== "missing"),
+);
 
 function readyText(agent: Agent, count: number): string {
   if (count === 0) return "Ready. It chooses its own model.";
@@ -40,11 +46,13 @@ async function confirmRemoval() {
     problem.value = String(reason);
   }
 }
+
+defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)?.focus() });
 </script>
 
 <template>
   <div class="settings">
-    <fieldset class="agents" aria-label="Agent for new chats">
+    <fieldset class="list" aria-label="Agent for new chats">
       <div v-for="{ agent, listing } in rows" :key="agent.id" class="row">
         <label class="agent" :title="agent.command">
           <AgentLogo :agent="agent.id" :size="18" />
@@ -78,10 +86,7 @@ async function confirmRemoval() {
     </fieldset>
     <p v-if="problem || agents.addedError" class="problem" role="alert">{{ problem || agents.addedError }}</p>
 
-    <Button class="add" :aria-expanded="isAdding" @click="isAdding = !isAdding">
-      {{ isAdding ? "Done" : "Add an agent" }}
-    </Button>
-    <AddAgent v-if="isAdding" />
+    <Button ref="addButton" class="add" @click="emit('add')">Add an agent</Button>
 
     <ConfirmDialog
       v-if="removing"
@@ -102,7 +107,8 @@ async function confirmRemoval() {
   min-width: 0;
 }
 
-.agents {
+/* The rows reach out, so that their logos are on the line of the other settings. */
+.list {
   display: grid;
   gap: 2px;
   min-width: 0;
@@ -170,6 +176,7 @@ async function confirmRemoval() {
 
 .add {
   justify-self: start;
+  margin-bottom: var(--space-3);
 }
 
 .problem {
