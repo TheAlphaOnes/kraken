@@ -58,6 +58,16 @@ const DEFAULT_EFFORT: &str = "default";
 const MOST_TRIES: u32 = 15;
 const PAUSE: Duration = Duration::from_millis(250);
 
+/// How often to look whether OpenCode still works after a subagent has ended.
+const LOOK_TIME: Duration = Duration::from_millis(500);
+/// A subagent that ends wakes the main agent, which takes a moment. This many
+/// looks in a row without work mean that nothing more comes.
+const LAST_LOOK: u32 = 4;
+
+/// What a working session says about an empty image. A session without work says
+/// before that, that there is no turn to steer.
+const BUSY: &str = "image content has no data or uri";
+
 enum Call {
     Initialize,
     NewSession,
@@ -65,6 +75,11 @@ enum Call {
     SetModel(Option<String>),
     SetEffort(Option<String>),
     Prompt,
+    /// Whether the session works although no prompt runs.
+    IsBusy,
+    CloseSubagent,
+    CloseSession,
+    ResumeSession(String),
 }
 
 /// Asking over ACP would leave an empty chat behind each time.
@@ -181,6 +196,8 @@ struct OpenCode {
     root: PathBuf,
     calls: Calls<Call>,
     session: Option<String>,
+    /// A session that was closed to stop it. The next prompt opens it again.
+    closed: Option<String>,
     /// What OpenCode calls a mode.
     agent: String,
     /// Says yes to each question in the name of the user, who chose that.
@@ -190,6 +207,18 @@ struct OpenCode {
     /// A prompt that waits for the session, its agent, its model or its effort.
     waiting: Option<Prompt>,
     is_running: bool,
+    is_stopping: bool,
+    /// How the prompt ended, while its subagents still work. OpenCode runs each
+    /// one in the background: it answers the prompt at once, and answers again,
+    /// without a prompt, when a subagent has ended.
+    outcome: Option<Event>,
+    /// The looks in a row that found no work.
+    looks: u32,
+    has_subagents: bool,
+    /// Calls that only start a subagent, which has a row of its own.
+    launches: HashSet<String>,
+    /// The message that each session writes now, to keep two in a row apart.
+    messages: HashMap<String, String>,
     tools: HashMap<String, Tool>,
     questions: HashMap<String, Question>,
     /// Subagents by the id of their session.
@@ -202,12 +231,19 @@ impl OpenCode {
             root: root.to_owned(),
             calls: Calls::default(),
             session: None,
+            closed: None,
             agent: BUILD.to_owned(),
             approves: false,
             model: None,
             effort: None,
             waiting: None,
             is_running: false,
+            is_stopping: false,
+            outcome: None,
+            looks: 0,
+            has_subagents: false,
+            launches: HashSet::new(),
+            messages: HashMap::new(),
             tools: HashMap::new(),
             questions: HashMap::new(),
             subagents: HashSet::new(),
@@ -216,7 +252,12 @@ impl OpenCode {
 
     fn finish(&mut self, event: Event, out: &mut Output) {
         self.is_running = false;
+        self.is_stopping = false;
         self.waiting = None;
+        self.outcome = None;
+        self.has_subagents = false;
+        self.launches.clear();
+        self.messages.clear();
         self.tools.clear();
         self.questions.clear();
         let failed = matches!(event, Event::Failed { .. });
@@ -224,6 +265,43 @@ impl OpenCode {
             out.emit(Event::SubagentEnd { id, failed });
         }
         out.emit(event);
+    }
+
+    /// The prompt is answered. Its subagents can still work, and what they find
+    /// makes OpenCode go on by itself.
+    fn answered(&mut self, event: Event, out: &mut Output) {
+        if !self.has_subagents {
+            self.finish(event, out);
+            return;
+        }
+        self.outcome = Some(event);
+        self.looks = 0;
+        if self.is_stopping {
+            self.close_subagents(out);
+        }
+    }
+
+    /// Stopping a prompt does not stop its subagents.
+    fn close_subagents(&mut self, out: &mut Output) {
+        for id in &self.subagents {
+            out.send(self.calls.call(Call::CloseSubagent, "session/close", json!({ "sessionId": id })));
+        }
+    }
+
+    fn looked(&mut self, is_busy: bool, out: &mut Output) {
+        if self.outcome.is_none() || !self.subagents.is_empty() {
+            return;
+        }
+        self.looks = if is_busy { 0 } else { self.looks + 1 };
+        if is_busy && self.is_stopping {
+            // Woken by the end of its subagents, which the user did not want.
+            let params = json!({ "sessionId": self.session });
+            out.send(self.calls.call(Call::CloseSession, "session/close", params));
+        } else if self.looks >= LAST_LOOK
+            && let Some(event) = self.outcome.take()
+        {
+            self.finish(event, out);
+        }
     }
 
     /// Sends the waiting prompt as soon as the session, the agent, the model and the effort are right.
@@ -266,6 +344,13 @@ impl OpenCode {
         let result = match result {
             Ok(result) => result,
             Err(message) => {
+                match call {
+                    Call::IsBusy => return self.looked(message.contains(BUSY), out),
+                    Call::CloseSubagent => return,
+                    Call::CloseSession => return self.finish(Event::Done, out),
+                    Call::ResumeSession(session) => self.closed = Some(session),
+                    _ => {}
+                }
                 if self.is_running {
                     self.finish(Event::Failed { message }, out);
                 }
@@ -314,15 +399,31 @@ impl OpenCode {
                     "refusal" => Event::Failed { message: "The model refused to answer.".to_owned() },
                     _ => Event::Done,
                 };
-                self.finish(event, out);
+                self.answered(event, out);
+            }
+            Call::IsBusy => self.looked(false, out),
+            Call::CloseSubagent => {}
+            Call::CloseSession => {
+                self.closed = self.session.take();
+                self.finish(Event::Done, out);
+            }
+            Call::ResumeSession(session) => {
+                self.session = Some(session);
+                self.proceed(out);
             }
         }
     }
 
-    fn update(&mut self, update: &Value) -> Vec<Event> {
+    /// `session` is the one that did it, which can be a subagent.
+    fn update(&mut self, session: &str, update: &Value) -> Vec<Event> {
         let mut events = Vec::new();
         match text(update, "/sessionUpdate") {
             "agent_message_chunk" => {
+                let message = text(update, "/messageId").to_owned();
+                let last = self.messages.insert(session.to_owned(), message.clone());
+                if last.is_some_and(|last| last != message) {
+                    events.push(Event::Text { text: "\n\n".to_owned() });
+                }
                 events.push(Event::Text { text: text(update, "/content/text").to_owned() });
             }
             "agent_thought_chunk" => {
@@ -330,6 +431,13 @@ impl OpenCode {
             }
             "tool_call" | "tool_call_update" => {
                 let id = text(update, "/toolCallId").to_owned();
+                if text(update, "/name") == "subagent" {
+                    self.launches.insert(id.clone());
+                }
+                // One that failed started nothing, so its reason must show.
+                if self.launches.contains(&id) && text(update, "/status") != "failed" {
+                    return events;
+                }
                 let known = self.tools.get(&id).cloned();
                 let tool = describe(&self.root, known.clone(), update);
                 if known.is_none_or(|known| known.kind != tool.kind || known.target != tool.target) {
@@ -344,46 +452,6 @@ impl OpenCode {
                     self.tools.insert(id, tool);
                 }
             }
-            "subagent_update" => {
-                let id = text(update, "/sessionId");
-                if !id.is_empty() {
-                    match text(update, "/state/state") {
-                        // A subagent that is waiting for an answer is still working.
-                        "running" | "requires_action" => {
-                            let title = text(update, "/title");
-                            if let Some(event) = self.start_subagent(id, title) {
-                                events.push(event);
-                            }
-                        }
-                        // Idle is the end of the subagent, not of one execution.
-                        "idle" | "unknown" => {
-                            if let Some(event) = self.end_subagent(id, false) {
-                                events.push(event);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            "session_message" | "session_message_chunk" => {
-                let sender = text(update, "/senderSessionId");
-                let content = text(update, "/content/text");
-                let content = if content.is_empty() {
-                    list(update, "/content")
-                        .iter()
-                        .find_map(|block| {
-                            let text = text(block, "/text");
-                            (!text.is_empty()).then_some(text)
-                        })
-                        .unwrap_or_default()
-                } else {
-                    content
-                };
-                if !sender.is_empty() && !content.is_empty() && self.subagents.contains(sender) {
-                    let text = Event::Text { text: content.to_owned() };
-                    events.push(Event::SubagentWork { id: sender.to_owned(), work: Box::new(text) });
-                }
-            }
             _ => {}
         }
         events
@@ -393,6 +461,7 @@ impl OpenCode {
         if !self.subagents.insert(id.to_owned()) {
             return None;
         }
+        self.has_subagents = true;
         let task = if title.is_empty() { "Subagent" } else { title };
         Some(Event::SubagentStart {
             id: id.to_owned(),
@@ -422,10 +491,10 @@ impl OpenCode {
                         out.emit(event);
                     }
                 }
-                // One execution of the child ended. The subagent can run again,
-                // so only its own idle state ends it.
-                "failed" => {
-                    if let Some(event) = self.end_subagent(id, true) {
+                // It can run again after more work, and then says so.
+                status @ ("completed" | "interrupted" | "failed") => {
+                    self.looks = 0;
+                    if let Some(event) = self.end_subagent(id, status == "failed") {
                         out.emit(event);
                     }
                 }
@@ -435,7 +504,7 @@ impl OpenCode {
                 if let Some(event) = self.start_subagent(id, title) {
                     out.emit(event);
                 }
-                for event in self.update(&params["update"]) {
+                for event in self.update(id, &params["update"]) {
                     out.emit(Event::SubagentWork { id: id.to_owned(), work: Box::new(event) });
                 }
             }
@@ -480,6 +549,11 @@ impl Protocol for OpenCode {
     fn prompt(&mut self, prompt: Prompt, out: &mut Output) {
         self.is_running = true;
         self.waiting = Some(prompt);
+        if let Some(session) = self.closed.take() {
+            let params = json!({ "sessionId": session, "cwd": self.root, "mcpServers": [] });
+            out.send(self.calls.call(Call::ResumeSession(session), "session/resume", params));
+            return;
+        }
         self.proceed(out);
     }
 
@@ -497,8 +571,13 @@ impl Protocol for OpenCode {
             Some(Incoming::Notice { method: "session/update", params })
                 if self.is_running && self.session.as_deref() == Some(text(params, "/sessionId")) =>
             {
-                for event in self.update(&params["update"]) {
-                    out.emit(event);
+                self.looks = 0;
+                let update = &params["update"];
+                // What it says after a stop is not wanted any more.
+                if !(self.is_stopping && self.outcome.is_some()) {
+                    for event in self.update(text(params, "/sessionId"), update) {
+                        out.emit(event);
+                    }
                 }
             }
             Some(Incoming::Request { id, method: "session/request_permission", params }) => {
@@ -529,11 +608,30 @@ impl Protocol for OpenCode {
         } else if self.is_running
             && let Some(session) = &self.session
         {
-            out.send(rpc::notice("session/cancel", json!({ "sessionId": session })));
+            self.is_stopping = true;
+            if self.outcome.is_none() {
+                out.send(rpc::notice("session/cancel", json!({ "sessionId": session })));
+            }
             for (_, question) in self.questions.drain() {
                 out.send(rpc::reply(&question.id, json!({ "outcome": { "outcome": "cancelled" } })));
             }
+            if self.outcome.is_some() {
+                self.close_subagents(out);
+            }
         }
+    }
+
+    fn patience(&self) -> Option<Duration> {
+        (self.outcome.is_some() && self.subagents.is_empty()).then_some(LOOK_TIME)
+    }
+
+    /// OpenCode has no message for the end of the work that it starts by itself.
+    /// A steering message is the only question that tells: without work it is not
+    /// taken, and with work this one is refused, because its image is empty.
+    fn look(&mut self, out: &mut Output) {
+        let image = json!({ "type": "image", "mimeType": "image/png", "data": "" });
+        let params = json!({ "sessionId": self.session, "prompt": [image] });
+        out.send(self.calls.call(Call::IsBusy, "_session/steering", params));
     }
 }
 
@@ -552,8 +650,10 @@ fn describe(root: &Path, known: Option<Tool>, update: &Value) -> Tool {
     let target = first(&["/rawInput/command", "/rawInput/pattern", "/rawInput/query", "/rawInput/url"])
         .map(str::to_owned)
         .or_else(|| {
-            first(&["/rawInput/filePath", "/rawInput/path", "/locations/0/path"])
-                .map(|path| short_path(root, path))
+            // The location of a command is only the folder it runs in.
+            let paths = ["/rawInput/filePath", "/rawInput/path", "/locations/0/path"];
+            let paths = if kind == ToolKind::Run { &paths[..2] } else { &paths[..] };
+            first(paths).map(|path| short_path(root, path))
         })
         .or_else(|| known.as_ref().map(|known| known.target.clone()))
         .unwrap_or_else(|| text(update, "/title").to_owned());
@@ -674,54 +774,120 @@ mod tests {
         assert_eq!(out.messages[0]["params"]["clientCapabilities"]["_meta"]["opencode/child-session-updates"], true);
     }
 
-    #[test]
-    fn shows_the_work_of_a_subagent() {
+    /// The messages of OpenCode 2.5.1 around a subagent, in their real order.
+    fn child(params: Value) -> Value {
+        let mut all = json!({ "rootSessionId": "S", "childSessionId": "C", "parentSessionId": "S", "depth": 1, "title": "Map it" });
+        all.as_object_mut().unwrap().extend(params.as_object().unwrap().clone());
+        json!({ "method": "opencode/session/child_update", "params": all })
+    }
+
+    fn status(status: &str) -> Value {
+        child(json!({ "type": "status", "status": status }))
+    }
+
+    fn says(message: &str, text: &str) -> Value {
+        json!({ "sessionUpdate": "agent_message_chunk", "messageId": message, "content": { "type": "text", "text": text } })
+    }
+
+    fn work(event: Event) -> Event {
+        Event::SubagentWork { id: "C".into(), work: Box::new(event) }
+    }
+
+    fn started() -> Event {
+        Event::SubagentStart { id: "C".into(), agent: "OpenCode".into(), task: "Map it".into() }
+    }
+
+    fn look(opencode: &mut OpenCode) -> u64 {
+        let mut out = Output::default();
+        opencode.look(&mut out);
+        assert_eq!(out.messages[0]["method"], "_session/steering");
+        out.messages[0]["id"].as_u64().unwrap()
+    }
+
+    fn idle(opencode: &mut OpenCode) -> Vec<Event> {
+        let id = look(opencode);
+        receive(opencode, json!({ "id": id, "result": { "outcome": "promptRequired", "reason": "noRunningTurn" } })).events
+    }
+
+    /// Up to the answer to the prompt, with the subagent still at work.
+    fn launched() -> OpenCode {
         let mut opencode = running();
-        let child = |params: Value| {
-            json!({ "method": "opencode/session/child_update", "params": params })
-        };
-        let created = child(json!({ "rootSessionId": "S", "childSessionId": "C", "parentSessionId": "S",
-            "depth": 1, "title": "Map it", "type": "status", "status": "created" }));
-        let started = Event::SubagentStart { id: "C".into(), agent: "OpenCode".into(), task: "Map it".into() };
-        assert_eq!(receive(&mut opencode, created).events, [started]);
+        let launch = |status: &str| json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": status });
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "name": "subagent", "title": "subagent", "kind": "think" });
+        assert!(receive(&mut opencode, update(call)).events.is_empty(), "the subagent has a row of its own");
+        assert_eq!(receive(&mut opencode, status("created")).events, [started()]);
+        assert!(receive(&mut opencode, update(launch("completed"))).events.is_empty());
+        assert!(receive(&mut opencode, status("running")).events.is_empty());
+        receive(&mut opencode, update(says("m1", "I started it.")));
+        assert_eq!(opencode.patience(), None);
+        let answer = receive(&mut opencode, json!({ "id": 5, "result": { "stopReason": "end_turn" } }));
+        assert!(answer.events.is_empty(), "the subagent still works: {:?}", answer.events);
+        opencode
+    }
 
-        let work = |event| Event::SubagentWork { id: "C".into(), work: Box::new(event) };
-        let text = child(json!({ "rootSessionId": "S", "childSessionId": "C", "parentSessionId": "S",
-            "depth": 1, "type": "update", "update": { "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": "Looking" } } }));
-        assert_eq!(receive(&mut opencode, text).events, [work(Event::Text { text: "Looking".into() })]);
-
-        let tool = child(json!({ "rootSessionId": "S", "childSessionId": "C", "parentSessionId": "S",
-            "depth": 1, "type": "update", "update": { "sessionUpdate": "tool_call", "toolCallId": "C:t",
-                "title": "shell", "kind": "execute", "rawInput": { "command": "ls" } } }));
+    #[test]
+    fn a_subagent_outlives_the_answer_to_the_prompt() {
+        let mut opencode = launched();
+        assert_eq!(opencode.patience(), None, "nothing to look for while it works");
+        let tool = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "C:t", "status": "in_progress",
+            "kind": "execute", "title": "Map it: ls", "locations": [{ "path": "/app" }], "rawInput": { "command": "ls" } });
         let start = Event::ToolStart { id: "C:t".into(), kind: ToolKind::Run, target: "ls".into() };
-        assert_eq!(receive(&mut opencode, tool).events, [work(start)]);
+        assert_eq!(receive(&mut opencode, child(json!({ "type": "update", "update": tool }))).events, [work(start)]);
+        let done = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "C:t", "status": "completed",
+            "locations": [{ "path": "/app" }], "content": [{ "type": "content", "content": { "type": "text", "text": "a.rs" } }] });
+        let end = Event::ToolEnd { id: "C:t".into(), failed: false, output: Preview::plain("a.rs") };
+        assert_eq!(receive(&mut opencode, child(json!({ "type": "update", "update": done }))).events, [work(end)]);
+        let text = child(json!({ "type": "update", "update": says("c1", "One file.") }));
+        assert_eq!(receive(&mut opencode, text).events, [work(Event::Text { text: "One file.".into() })]);
+        let ended = Event::SubagentEnd { id: "C".into(), failed: false };
+        assert_eq!(receive(&mut opencode, status("completed")).events, [ended]);
 
-        let done = child(json!({ "rootSessionId": "S", "childSessionId": "C", "parentSessionId": "S",
-            "depth": 1, "type": "status", "status": "completed" }));
-        assert!(receive(&mut opencode, done).events.is_empty(), "one execution ending is not the subagent ending");
-
-        let more = child(json!({ "rootSessionId": "S", "childSessionId": "C", "parentSessionId": "S",
-            "depth": 1, "type": "update", "update": { "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": "Still here" } } }));
-        assert_eq!(receive(&mut opencode, more).events, [work(Event::Text { text: "Still here".into() })]);
-
-        let idle = update(json!({ "sessionUpdate": "subagent_update", "sessionId": "C", "title": "Map it",
-            "state": { "state": "idle" } }));
-        assert_eq!(receive(&mut opencode, idle).events, [Event::SubagentEnd { id: "C".into(), failed: false }]);
+        // OpenCode now goes on by itself, which takes it a moment.
+        assert_eq!(opencode.patience(), Some(LOOK_TIME));
+        for _ in 1..LAST_LOOK {
+            assert!(idle(&mut opencode).is_empty());
+        }
+        let id = look(&mut opencode);
+        let busy = json!({ "id": id, "error": { "code": -32602, "message": format!("Invalid params: {BUSY}"), "data": { "field": "prompt" } } });
+        assert!(receive(&mut opencode, busy).events.is_empty());
+        let (gap, text) = (Event::Text { text: "\n\n".into() }, Event::Text { text: "It found a.rs.".into() });
+        assert_eq!(receive(&mut opencode, update(says("m2", "It found a.rs."))).events, [gap, text]);
+        for _ in 1..LAST_LOOK {
+            assert!(idle(&mut opencode).is_empty());
+        }
+        assert_eq!(idle(&mut opencode), [Event::Done]);
     }
 
     #[test]
     fn a_subagent_that_runs_again_is_shown_again() {
-        let mut opencode = running();
-        let state = |state: &str| {
-            update(json!({ "sessionUpdate": "subagent_update", "sessionId": "C", "title": "Map it",
-                "state": { "state": state } }))
-        };
-        let started = Event::SubagentStart { id: "C".into(), agent: "OpenCode".into(), task: "Map it".into() };
-        assert_eq!(receive(&mut opencode, state("running")).events, [started.clone()]);
-        assert!(receive(&mut opencode, state("running")).events.is_empty(), "a running subagent is not started twice");
-        assert_eq!(receive(&mut opencode, state("idle")).events, [Event::SubagentEnd { id: "C".into(), failed: false }]);
-        assert_eq!(receive(&mut opencode, state("running")).events, [started], "a follow-up shows it again");
+        let mut opencode = launched();
+        let failed = Event::SubagentEnd { id: "C".into(), failed: true };
+        assert_eq!(receive(&mut opencode, status("failed")).events, [failed]);
+        assert_eq!(receive(&mut opencode, status("running")).events, [started()]);
+        assert_eq!(opencode.patience(), None);
+    }
+
+    #[test]
+    fn a_stop_also_ends_the_subagents() {
+        let mut opencode = launched();
+        let mut out = Output::default();
+        opencode.stop(&mut out);
+        assert_eq!(out.messages.len(), 1);
+        assert_eq!((&out.messages[0]["method"], &out.messages[0]["params"]["sessionId"]), (&json!("session/close"), &json!("C")));
+        receive(&mut opencode, status("interrupted"));
+
+        // Its end wakes the main agent, which must stop too.
+        let id = look(&mut opencode);
+        let busy = json!({ "id": id, "error": { "code": -32602, "message": BUSY } });
+        let close = receive(&mut opencode, busy).messages;
+        assert_eq!((&close[0]["method"], &close[0]["params"]["sessionId"]), (&json!("session/close"), &json!("S")));
+        assert!(receive(&mut opencode, update(says("m2", "Stopped?"))).events.is_empty());
+        assert_eq!(receive(&mut opencode, json!({ "id": close[0]["id"], "result": {} })).events, [Event::Done]);
+
+        let mut out = Output::default();
+        opencode.prompt(Prompt { effort: Some("high".into()), ..Prompt::default() }, &mut out);
+        assert_eq!((&out.messages[0]["method"], &out.messages[0]["params"]["sessionId"]), (&json!("session/resume"), &json!("S")));
+        let prompt = receive(&mut opencode, json!({ "id": out.messages[0]["id"], "result": {} })).messages;
+        assert_eq!(prompt[0]["method"], "session/prompt");
     }
 }

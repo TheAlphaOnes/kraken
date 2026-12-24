@@ -1,5 +1,7 @@
 //! What every agent has in common. Keep in step with `src/features/chat/agents/api.ts`.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -202,6 +204,12 @@ pub trait Protocol: Send {
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output);
     /// Ends the running prompt, which then reports `Done`.
     fn stop(&mut self, out: &mut Output);
+    /// How long the agent may stay silent before `look` is called. Only a message
+    /// from the agent may change this from `None`.
+    fn patience(&self) -> Option<Duration> {
+        None
+    }
+    fn look(&mut self, _out: &mut Output) {}
 }
 
 /// The string at a JSON pointer, or an empty one.
