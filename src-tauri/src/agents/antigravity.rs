@@ -19,6 +19,7 @@ pub fn driver() -> Driver {
         // It tells when a session is opened.
         login: None,
         install_url: Some("https://antigravity.google/docs/getting-started".to_owned()),
+        install_command: Some("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
         credit: Credit::Note,
         protocol: |driver, root| Box::new(Acp::new(root, &driver.name, Box::new(Antigravity))),
         listing: acp::listing,

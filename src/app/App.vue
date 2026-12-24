@@ -1,11 +1,22 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { defineAsyncComponent, computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
+import {
+  defineAsyncComponent,
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
+import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore } from "../features/chat/chats-store";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import FileTree from "../features/project/FileTree.vue";
 import OpenProject from "../features/project/OpenProject.vue";
 import { useProjectStore } from "../features/project/project-store";
+import { useTerminalsStore } from "../features/terminal/terminals-store";
 import { hasMainModifier } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { findMentions, readMention, useChatActions } from "./chat-context";
@@ -49,6 +60,12 @@ function openFile(path: string) {
 function showProject() {
   if (activeView.value === "settings" || activeView.value === "usage") activeView.value = "agent";
 }
+
+// These can be asked for from any view.
+const { isAdding } = storeToRefs(useAgentsStore());
+const { requested } = storeToRefs(useTerminalsStore());
+watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
+watch(requested, (command) => command !== null && (activeView.value = "terminal"));
 
 async function findFile() {
   activeView.value = "editor";

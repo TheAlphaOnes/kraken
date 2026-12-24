@@ -19,7 +19,7 @@ const OWN_VARIABLES: [&str; 5] = ["TERM", "SHLVL", "PWD", "OLDPWD", "_"];
 /// A profile that asks something would never end.
 const PATIENCE: Duration = Duration::from_secs(6);
 /// Where installers put programs, for when the profile cannot be read.
-const USUAL_FOLDERS: [&str; 3] = [".local/bin", ".bun/bin", ".opencode/bin"];
+const USUAL_FOLDERS: [&str; 4] = [".local/bin", ".bun/bin", ".opencode/bin", ".grok/bin"];
 const SHARED_FOLDERS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 pub fn variables() -> &'static HashMap<String, String> {

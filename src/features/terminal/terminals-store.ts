@@ -25,12 +25,15 @@ export const useTerminalsStore = defineStore("terminals", () => {
   const activeIds = shallowReactive(new Map<string | null, number | null>());
   const { openPath } = storeToRefs(useProjectStore());
   const activeId = computed(() => activeIds.get(openPath.value) ?? null);
-  const idsOf = (project: string | null) => [...tabs.values()].filter((tab) => tab.project === project).map(({ id }) => id);
+  const idsOf = (project: string | null) =>
+    [...tabs.values()].filter((tab) => tab.project === project).map(({ id }) => id);
   const error = shallowRef<string | null>(null);
   /** The grid of the pane. A new shell starts at this size. */
   const gridSize = shallowRef<GridSize | null>(null);
   /** A busy terminal that waits for a yes before it closes. */
   const pendingClose = shallowRef<number | null>(null);
+  /** A command that waits for a terminal of its own. The app shows the terminals for it. */
+  const requested = shallowRef<string | null>(null);
   /** Events of a terminal that arrive before `open` has returned its id. */
   const early = new Map<number, TerminalEvent[]>();
   let loading: Promise<void> | null = null;
@@ -88,6 +91,20 @@ export const useTerminalsStore = defineStore("terminals", () => {
     }
   }
 
+  /** Writes a command in a new terminal. The user reads it and presses Enter. */
+  function request(command: string): void {
+    requested.value = command;
+  }
+
+  async function openRequested(): Promise<void> {
+    const command = requested.value;
+    if (command === null) return;
+    requested.value = null;
+    await open();
+    if (activeId.value !== null && !error.value)
+      await terminalApi.input(activeId.value, { type: "text", text: command });
+  }
+
   function activate(id: number): void {
     activeIds.set(tabs.get(id)?.project ?? null, id);
     update(id, { wantsAttention: false });
@@ -125,6 +142,9 @@ export const useTerminalsStore = defineStore("terminals", () => {
     error,
     gridSize,
     pendingClose,
+    requested,
+    request,
+    openRequested,
     load,
     open,
     activate,

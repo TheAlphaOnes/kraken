@@ -55,7 +55,7 @@ export interface SignIn {
 /** Whether an agent can work, and what the user can choose for it. */
 export type AgentListing =
   | { type: "ready"; models: Model[]; modes: Mode[] }
-  | { type: "missing"; installUrl: string | null }
+  | { type: "missing"; installUrl: string | null; installCommand: string | null }
   /** The command is for a terminal. */
   | { type: "signedOut"; command: string | null; methods: SignIn[] };
 

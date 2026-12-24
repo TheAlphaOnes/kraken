@@ -14,6 +14,7 @@ pub fn driver() -> Driver {
         // It tells when a session is opened.
         login: None,
         install_url: Some("https://cursor.com/docs/cli/acp".to_owned()),
+        install_command: Some("curl -fsSL https://cursor.com/install | bash"),
         credit: Credit::Note,
         protocol: acp::protocol,
         listing: acp::listing,

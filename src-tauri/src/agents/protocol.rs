@@ -228,7 +228,7 @@ impl Mode {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Listing {
     Ready { models: Vec<Model>, modes: Vec<Mode> },
-    Missing { install_url: Option<String> },
+    Missing { install_url: Option<String>, install_command: Option<&'static str> },
     /// The user runs the command in a terminal, or starts one of the methods here.
     SignedOut { command: Option<String>, methods: Vec<SignIn> },
 }

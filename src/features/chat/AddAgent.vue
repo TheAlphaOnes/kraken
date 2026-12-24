@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from
 import { ArrowLeft, ArrowUpRight, Magnifier } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
+import { useTerminalsStore } from "../terminal/terminals-store";
 import AgentLogo from "./AgentLogo.vue";
 import AgentCommandForm from "./AgentCommandForm.vue";
 import type { Agent } from "./agents/agent";
@@ -14,6 +15,7 @@ import ExternalLink from "./markdown/ExternalLink.vue";
 const emit = defineEmits<{ close: [] }>();
 
 const agents = useAgentsStore();
+const terminals = useTerminalsStore();
 const back = useTemplateRef("back");
 const usesCommand = shallowRef(false);
 const problem = shallowRef("");
@@ -49,6 +51,12 @@ async function loadIcons() {
   }
 }
 
+/** It is in the list at once, and works as soon as the program is there. */
+function install({ agent, installCommand }: Item) {
+  if (agent) agents.keep(agent);
+  if (installCommand) terminals.request(installCommand);
+}
+
 async function add({ id, agent }: Item) {
   if (agent) return agents.keep(agent);
   adding.value = id;
@@ -73,6 +81,7 @@ interface Item {
   hasUpdate: boolean;
   /** Only for one of the app. */
   agent?: Agent;
+  installCommand?: string | null;
 }
 
 /** Those of the app. Asking a missing one takes no time, so one that still loads is there. */
@@ -88,7 +97,9 @@ const own = computed(() =>
         description: isMissing ? "Not on this computer" : "On this computer",
         website: isMissing ? listing.installUrl : null,
         needsInstall: isMissing,
-        isAdded: agents.kept.includes(agent),
+        installCommand: isMissing ? listing.installCommand : null,
+        // One without its program can be in the list, and still needs the button.
+        isAdded: !isMissing && agents.kept.includes(agent),
         hasUpdate: false,
         agent,
       };
@@ -97,14 +108,14 @@ const own = computed(() =>
 
 const groups = computed(() => {
   const wanted = query.value.trim().toLowerCase();
-  const all = [...own.value, ...(listed.value ?? [])].filter(({ name, description }) =>
+  const all: Item[] = [...own.value, ...(listed.value ?? [])].filter(({ name, description }) =>
     `${name} ${description}`.toLowerCase().includes(wanted),
   );
   return [
     { title: "Ready to add", note: "", items: all.filter((item) => !item.needsInstall || item.isAdded) },
     {
       title: "Install first",
-      note: "Install the program from its website, then come back here.",
+      note: "An installer opens in a terminal. Press Enter there to run it.",
       items: all.filter((item) => item.needsInstall && !item.isAdded),
     },
   ].filter(({ items }) => items.length > 0);
@@ -184,6 +195,16 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
                 @click="add(item)"
               >
                 {{ item.hasUpdate ? "Update" : "Add" }}
+              </button>
+              <button
+                v-else-if="item.installCommand"
+                type="button"
+                class="action"
+                :aria-label="`Install ${item.name}`"
+                :title="item.installCommand"
+                @click="install(item)"
+              >
+                Install
               </button>
               <ExternalLink v-else-if="item.website" class="action" :href="item.website">
                 Website <ArrowUpRight :size="12" aria-hidden="true" />

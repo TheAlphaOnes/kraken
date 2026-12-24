@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef } from "vue";
+import { Add } from "reicon-vue";
 import AgentLogo from "../AgentLogo.vue";
 import type { Agent, Model } from "../agents/agent";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
@@ -86,6 +87,10 @@ function choose(owner: Agent, model: Model) {
               <span class="summary">{{ summaryOf(other) }}</span>
             </span>
           </button>
+          <button type="button" class="add" @click="agents.isAdding = true">
+            <span class="add-icon"><Add :size="14" aria-hidden="true" /></span>
+            Add an agent
+          </button>
         </div>
         <ModelList ref="list" class="models" :agent="agent" :setup="setup" @choose="choose" @step-agent="stepAgent" />
       </div>
@@ -133,7 +138,8 @@ function choose(owner: Agent, model: Model) {
   transition: transform var(--duration-fast) var(--ease-out);
 }
 
-.agent {
+.agent,
+.add {
   position: relative;
   display: flex;
   align-items: center;
@@ -151,6 +157,20 @@ function choose(owner: Agent, model: Model) {
   transition: color var(--duration-fast) var(--ease-out);
 }
 
+.add {
+  height: 36px;
+  color: var(--text-tertiary);
+}
+
+/* As wide as a logo, so that the words are on one line. */
+.add-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+}
+
+.add:hover,
 .agent:hover,
 .agent[aria-pressed="true"] {
   color: var(--text-primary);
