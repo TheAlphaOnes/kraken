@@ -4,6 +4,7 @@
 mod acp;
 pub mod added;
 mod antigravity;
+mod bridge;
 mod claude;
 mod codex;
 mod credit;
@@ -21,6 +22,8 @@ pub mod registry;
 mod sarvam;
 mod rpc;
 mod session;
+mod team;
+mod tool_server;
 
 use std::{
     collections::BTreeMap,
@@ -32,10 +35,13 @@ use std::{
     time::Duration,
 };
 
+pub use bridge::run_if_asked as ran_as_bridge;
 use driver::Driver;
 use history::{Day, Spent};
 use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
+use team::Team;
+use tool_server::ToolServer;
 use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
 
 use crate::project::Projects;
@@ -45,12 +51,25 @@ const QUIT_TIME: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 pub struct Agents {
-    sessions: Mutex<BTreeMap<u32, Arc<Session>>>,
+    sessions: Mutex<BTreeMap<u32, Arc<Running>>>,
     last_id: AtomicU32,
+    tools: Arc<ToolServer>,
+}
+
+struct Running {
+    session: Arc<Session>,
+    team: Arc<Team>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // A tool that waits for a child would keep it at work.
+        self.team.stop();
+    }
 }
 
 impl Agents {
-    fn get(&self, id: u32) -> Result<Arc<Session>, String> {
+    fn get(&self, id: u32) -> Result<Arc<Running>, String> {
         self.sessions
             .lock()
             .map_err(|error| error.to_string())?
@@ -66,12 +85,13 @@ impl Agents {
 
     /// For the end of the app, which cannot wait long.
     pub fn quit(&self) {
-        for session in self.take_all().into_values() {
-            session.end(QUIT_TIME);
+        for running in self.take_all().into_values() {
+            running.team.quit(QUIT_TIME);
+            running.session.end(QUIT_TIME);
         }
     }
 
-    fn take_all(&self) -> BTreeMap<u32, Arc<Session>> {
+    fn take_all(&self) -> BTreeMap<u32, Arc<Running>> {
         self.sessions.lock().map(|mut sessions| std::mem::take(&mut *sessions)).unwrap_or_default()
     }
 }
@@ -162,6 +182,7 @@ pub async fn agent_history(
 }
 
 /// Starts an agent in the project folder. `credits` names KrakenCode in its commits.
+/// `others` are the agents that may work for it, see `team.rs`.
 #[tauri::command]
 pub async fn agent_open(
     app: AppHandle,
@@ -170,19 +191,31 @@ pub async fn agent_open(
     project: String,
     agent: String,
     credits: bool,
+    others: Vec<String>,
     events: Channel<Event>,
 ) -> Result<u32, String> {
-    let session = with_agent(&app, projects, project, agent, move |driver, root| {
+    let others = others.iter().filter(|other| **other != agent);
+    // One that was removed meanwhile is left out.
+    let others: Vec<_> = others.filter_map(|other| added::find(&app, other).ok()).collect();
+    let tools = agents.tools.clone();
+    let running = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {
             if let Err(error) = events.send(event) {
                 eprintln!("could not report an agent event: {error}");
             }
         };
-        Session::open(driver, &root, credits, Box::new(report))
+        let others: Vec<_> = others.into_iter().filter(Driver::is_installed).collect();
+        let has_others = !others.is_empty();
+        let team = Team::new(root.clone(), credits, others, driver.tool_time, Box::new(report));
+        let bridge = if has_others { Some(tools.bridge(&team)?) } else { None };
+        let listener = team.clone();
+        let session =
+            Session::open(driver, &root, credits, bridge.as_ref(), Box::new(move |event| listener.pass_on(event)))?;
+        Ok(Arc::new(Running { session, team }))
     })
     .await?;
     let id = agents.last_id.fetch_add(1, Ordering::Relaxed) + 1;
-    agents.sessions.lock().map_err(|error| error.to_string())?.insert(id, session);
+    agents.sessions.lock().map_err(|error| error.to_string())?.insert(id, running);
     Ok(id)
 }
 
@@ -190,7 +223,9 @@ pub async fn agent_open(
 // overtake its prompt. They only hand a message over, so they return fast.
 #[tauri::command]
 pub fn agent_prompt(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Result<(), String> {
-    agents.get(id)?.prompt(prompt)
+    let running = agents.get(id)?;
+    running.team.begin_reply(&prompt);
+    running.session.prompt(prompt)
 }
 
 #[tauri::command]
@@ -200,12 +235,18 @@ pub fn agent_answer(
     approval: String,
     choice: Choice,
 ) -> Result<(), String> {
-    agents.get(id)?.answer(&approval, choice)
+    let running = agents.get(id)?;
+    if running.team.answer(&approval, &choice)? {
+        return Ok(());
+    }
+    running.session.answer(&approval, choice)
 }
 
 #[tauri::command]
 pub fn agent_stop(agents: State<'_, Agents>, id: u32) -> Result<(), String> {
-    agents.get(id)?.stop()
+    let running = agents.get(id)?;
+    running.team.stop();
+    running.session.stop()
 }
 
 #[tauri::command]

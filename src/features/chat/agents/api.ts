@@ -15,6 +15,8 @@ export interface Prompt {
   model: string | null;
   effort: string | null;
   mode: string | null;
+  /** The mode asks nothing. */
+  isRisky: boolean;
 }
 
 export type LocalEvent =
@@ -102,11 +104,13 @@ export const agentApi = {
   /** Null when the agent keeps no counts. The last day is today. */
   history: (project: string, agent: string, days: Day[]) =>
     invoke<Spent[] | null>("agent_history", { project, agent, days }),
-  open: (project: string, agent: string, credits: boolean, onEvent: (event: LocalEvent) => void) =>
+  /** `others` are the ids of the agents that may work for it. */
+  open: (project: string, agent: string, credits: boolean, others: string[], onEvent: (event: LocalEvent) => void) =>
     invoke<number>("agent_open", {
       project,
       agent,
       credits,
+      others,
       events: new Channel<LocalEvent>(onEvent),
     }),
   prompt: (id: number, prompt: Prompt) => invoke<void>("agent_prompt", { id, prompt }),

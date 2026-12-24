@@ -1,9 +1,11 @@
 //! What every agent has in common. Keep in step with `src/features/chat/agents/api.ts`.
 
-use std::time::Duration;
+use std::{process::Command as Program, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use super::bridge::Bridge;
 
 /// One step of a reply, in the order it happens. Each prompt ends with exactly
 /// one of `Done`, `Failed` or `Exited`.
@@ -20,7 +22,14 @@ pub enum Event {
         #[serde(flatten)]
         output: Option<Preview>,
     },
-    SubagentStart { id: String, agent: String, task: String },
+    SubagentStart {
+        id: String,
+        agent: String,
+        task: String,
+        /// The id of its agent, when that is another one than the agent of the chat.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+    },
     SubagentEnd { id: String, failed: bool },
     /// What a subagent does: its text, its thinking and its tools.
     SubagentWork { id: String, work: Box<Event> },
@@ -82,6 +91,9 @@ pub struct Preview {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Approval {
     pub id: String,
+    /// Who asks, when it is not the agent of the chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub kind: ToolKind,
     pub target: String,
     #[serde(flatten)]
@@ -118,6 +130,7 @@ impl Choice {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Prompt {
     pub text: String,
     pub images: Vec<Image>,
@@ -131,6 +144,9 @@ pub struct Prompt {
     pub effort: Option<String>,
     /// The id of a `Mode`. `None` is the default one.
     pub mode: Option<String>,
+    /// The mode asks nothing, so a subagent of another agent may work like that too.
+    #[serde(default)]
+    pub is_risky: bool,
 }
 
 impl Prompt {
@@ -260,6 +276,8 @@ impl Output {
 /// The language an agent speaks. It starts no process and does no I/O, so each
 /// one can be tested with plain messages. One prompt runs at a time.
 pub trait Protocol: Send {
+    /// Gives the agent the tools of the app, before the program starts.
+    fn connect(&mut self, _bridge: &Bridge, _program: &mut Program) {}
     fn start(&mut self, out: &mut Output);
     fn prompt(&mut self, prompt: Prompt, out: &mut Output);
     fn receive(&mut self, message: &Value, out: &mut Output);

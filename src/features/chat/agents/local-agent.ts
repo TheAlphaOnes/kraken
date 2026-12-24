@@ -31,9 +31,11 @@ function connect(project: string, agent: string): Connection {
   let session: Session | null = null;
   let isClosed = false;
 
-  async function open(): Promise<Session> {
+  async function open(others: string[]): Promise<Session> {
     const events = new EventQueue<LocalEvent>();
-    const id = await agentApi.open(project, agent, useSettingsStore().creditsKraken, (event) => events.push(event));
+    const id = await agentApi.open(project, agent, useSettingsStore().creditsKraken, others, (event) =>
+      events.push(event),
+    );
     session = { id, events };
     // The chat can be closed while the agent starts.
     if (isClosed) end();
@@ -55,7 +57,7 @@ function connect(project: string, agent: string): Connection {
 
   async function* answer(
     messages: Parameters<Connection["answer"]>[0],
-    { model, effort, mode, signal }: Parameters<Connection["answer"]>[1],
+    { model, effort, mode, isRisky, others, signal }: Parameters<Connection["answer"]>[1],
   ): AsyncGenerator<AgentEvent> {
     // A new session knows nothing, also after a switch from another agent.
     const isNew = session === null;
@@ -64,9 +66,10 @@ function connect(project: string, agent: string): Connection {
       model,
       effort,
       mode,
+      isRisky,
     };
     if (signal.aborted) return;
-    const { id, events } = session ?? (await open());
+    const { id, events } = session ?? (await open(others));
     const fail = (reason: unknown) => events.push({ type: "failed", message: String(reason) });
     if (signal.aborted) return;
 

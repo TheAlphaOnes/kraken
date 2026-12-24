@@ -10,6 +10,8 @@ mod window_controls;
 
 use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
 
+pub use agents::ran_as_bridge;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     key_repeat::enable();

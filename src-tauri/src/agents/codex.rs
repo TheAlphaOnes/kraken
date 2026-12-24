@@ -3,11 +3,14 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    process::Command as Program,
+    time::Duration,
 };
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{
+    bridge::{self, Bridge},
     credit::Credit,
     driver::{Driver, Login},
     history,
@@ -18,7 +21,11 @@ use super::{
         text,
     },
     rpc::{self, Calls, Incoming},
+    team,
 };
+
+/// Longer than the app takes to answer.
+const PATIENCE: Duration = Duration::from_secs(team::LONG_TOOL_TIME.as_secs() + 60);
 
 pub fn driver() -> Driver {
     Driver {
@@ -32,6 +39,7 @@ pub fn driver() -> Driver {
         install_url: Some("https://developers.openai.com/codex/cli".to_owned()),
         install_command: Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
         credit: Credit::Note,
+        tool_time: team::LONG_TOOL_TIME,
         protocol: |_, root| Box::new(Codex::new(root)),
         listing: |driver, root| {
             Ok(Listing::Ready { models: models(driver, root)?, modes: Mode::list(&MODES, FULL_ACCESS) })
@@ -211,6 +219,8 @@ const SUBAGENTS_ENDED: &str = "<krakencode_note>\nThis note is from the app, not
 struct Codex {
     root: PathBuf,
     calls: Calls<Call>,
+    /// Added to those of the user.
+    settings: Value,
     thread: Option<String>,
     /// A prompt that waits until the thread is there.
     waiting: Option<Prompt>,
@@ -243,6 +253,7 @@ impl Codex {
         Self {
             root: root.to_owned(),
             calls: Calls::default(),
+            settings: json!({}),
             thread: None,
             waiting: None,
             turn: None,
@@ -356,6 +367,7 @@ impl Codex {
                     "approvalPolicy": "untrusted",
                     "approvalsReviewer": "user",
                     "sandbox": "read-only",
+                    "config": self.settings,
                 });
                 out.send(self.calls.call(Call::StartThread, "thread/start", params));
             }
@@ -564,6 +576,7 @@ impl Codex {
             id: id.to_owned(),
             agent: "Codex".to_owned(),
             task: task.to_owned(),
+            provider: None,
         });
     }
 
@@ -701,6 +714,11 @@ impl Codex {
                     out.send(rpc::reply(id, mcp_answer("cancel", Value::Null)));
                     return;
                 }
+                // Its subagents ask for themselves.
+                if text(params, "/serverName") == bridge::SERVER {
+                    out.send(rpc::reply(id, mcp_answer("accept", Value::Null)));
+                    return;
+                }
                 if !list(details, "/persist").contains(&json!(SESSION)) {
                     always = None;
                 }
@@ -718,11 +736,22 @@ impl Codex {
         let approval = id.to_string();
         self.questions.insert(approval.clone(), question);
         let always = always.map(str::to_owned);
-        out.emit(Event::Approval(Approval { id: approval, kind, target, preview, always, options: Vec::new() }));
+        out.emit(Event::Approval(Approval { id: approval, agent: None, kind, target, preview, always, options: Vec::new() }));
     }
 }
 
 impl Protocol for Codex {
+    fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {
+        let server = json!({
+            "command": bridge.program,
+            "args": [bridge::ARGUMENT],
+            "env": Map::from_iter(bridge.environment().map(|(name, value)| (name.to_owned(), json!(value)))),
+            "tool_timeout_sec": PATIENCE.as_secs(),
+        });
+        // Next to the servers of the user, not in place of them.
+        self.settings = json!({ format!("mcp_servers.{}", bridge::SERVER): server });
+    }
+
     fn start(&mut self, out: &mut Output) {
         out.send(self.calls.call(Call::Initialize, "initialize", client_info()));
     }
@@ -961,7 +990,7 @@ mod tests {
                 "type": "subAgentActivity", "id": "a", "kind": kind,
                 "agentThreadId": "C", "agentPath": "/root/alpha" } } })
         };
-        let started = Event::SubagentStart { id: "C".into(), agent: "Codex".into(), task: "alpha".into() };
+        let started = Event::SubagentStart { id: "C".into(), agent: "Codex".into(), task: "alpha".into(), provider: None };
         assert_eq!(receive(&mut codex, activity("started")).events, [started]);
 
         let delta = json!({ "method": "item/agentMessage/delta",
@@ -1042,7 +1071,7 @@ mod tests {
         let spawn = json!({ "method": "item/started", "params": { "threadId": "T", "item": {
             "type": "collabAgentToolCall", "id": "call", "tool": "spawnAgent",
             "receiverThreadIds": ["C"], "prompt": "Map it", "agentsStates": {} } } });
-        let started = Event::SubagentStart { id: "C".into(), agent: "Codex".into(), task: "Map it".into() };
+        let started = Event::SubagentStart { id: "C".into(), agent: "Codex".into(), task: "Map it".into(), provider: None };
         assert_eq!(receive(&mut codex, spawn).events, [started]);
 
         let done = json!({ "method": "item/completed", "params": { "threadId": "T", "item": {

@@ -4,6 +4,7 @@
 use std::{
     path::Path,
     process::{Command, Stdio},
+    time::Duration,
 };
 
 use super::{
@@ -33,6 +34,8 @@ pub struct Driver {
     /// From its maker, for the terminals of macOS and Linux. Only shown to the user, who runs it.
     pub install_command: Option<&'static str>,
     pub credit: Credit,
+    /// How long it waits for a tool of the app.
+    pub tool_time: Duration,
     pub protocol: fn(&Driver, &Path) -> Box<dyn Protocol>,
     /// Only asked when the program is there.
     pub listing: fn(&Driver, &Path) -> Result<Listing, String>,
@@ -117,7 +120,9 @@ mod tests {
                     let Listing::Ready { models, modes } = listing else { panic!("{} is not ready", agent.name) };
                     println!("{}: {} models, first {:?}", agent.name, models.len(), models.first());
                     assert!(models.iter().all(|model| !model.id.is_empty() && !model.name.is_empty()));
-                    assert!(models.iter().any(|model| model.efforts.len() > 1), "{} has no efforts", agent.name);
+                    // Cursor puts the effort into the name of the model.
+                    let has_efforts = models.iter().any(|model| model.efforts.len() > 1);
+                    assert!(has_efforts || agent.id == "cursor", "{} has no efforts", agent.name);
                     println!("{}: modes {:?}", agent.name, modes.iter().map(|mode| &mode.name).collect::<Vec<_>>());
                     assert_eq!(modes.iter().filter(|mode| mode.is_default).count(), 1);
                     assert!(modes.iter().all(|mode| !(mode.is_default && mode.is_risky)));
