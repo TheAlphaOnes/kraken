@@ -52,12 +52,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut));
 
     <ConfirmDialog
       v-if="pendingClose"
-      :title="`Close “${baseName(pendingClose)}” without saving?`"
+      title="Close without saving?"
+      is-danger
       confirm-label="Close without saving"
       @confirm="close(pendingClose)"
       @cancel="pendingClose = null"
     >
-      Your changes to this file will be lost.
+      Your changes to <strong>{{ baseName(pendingClose) }}</strong> will be lost.
     </ConfirmDialog>
   </section>
 </template>

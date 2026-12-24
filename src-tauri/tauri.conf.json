@@ -14,6 +14,7 @@
       {
         "label": "main",
         "create": false,
+        "visible": false,
         "title": "KrakenCode",
         "width": 1280,
         "height": 800,

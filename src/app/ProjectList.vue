@@ -445,24 +445,21 @@ function rhythmOf({ messages }: Chat): Rhythm {
     <ContextMenu v-if="menu" v-bind="menu" @close="menu = null" />
     <ConfirmDialog
       v-if="removing"
-      :title="
-        removing.type === 'chat'
-          ? `Delete “${removing.chat.title}”?`
-          : `Remove “${removing.project.name}” from the list?`
-      "
+      :title="removing.type === 'chat' ? 'Delete this chat?' : 'Remove this project from the list?'"
       :confirm-label="removing.type === 'chat' ? 'Delete chat' : 'Remove project'"
+      :is-danger="removing.type === 'chat'"
       @confirm="confirmRemoval"
       @cancel="removing = null"
     >
       <template v-if="removing.type === 'chat'">
-        Its file goes to the Trash.
+        <strong>{{ removing.chat.title }}</strong> goes to the Trash.
         <template v-if="chats.ownWorktree(removing.chat)">
           Its worktree is removed too, unless it has changes that are not committed. The branch stays.
         </template>
       </template>
       <template v-else>
-        The folder stays as it is. Its terminals close and its agents stop. The chats and drawings are there again when
-        you open the folder again.
+        The folder of <strong>{{ removing.project.name }}</strong> stays as it is. Its terminals close and its agents
+        stop. The chats and drawings are there again when you open the folder again.
       </template>
     </ConfirmDialog>
   </section>

@@ -445,12 +445,14 @@ defineExpose({
     />
     <ConfirmDialog
       v-if="pendingRemoval"
-      :title="`Move “${pendingRemoval.name}” to the Trash?`"
+      :title="pendingRemoval.isFolder ? 'Move this folder to the Trash?' : 'Move this file to the Trash?'"
+      is-danger
       confirm-label="Move to Trash"
       @confirm="confirmRemoval"
       @cancel="pendingRemoval = null"
     >
-      {{ pendingRemoval.isFolder ? "Everything in the folder goes with it." : "You can put it back from the Trash." }}
+      <strong>{{ pendingRemoval.name }}</strong>
+      {{ pendingRemoval.isFolder ? "goes with everything in it." : "can be put back from there." }}
     </ConfirmDialog>
   </section>
 </template>

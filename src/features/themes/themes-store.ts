@@ -8,17 +8,29 @@ import { BUILT_IN_THEMES, parseThemeFile, parseThemes, writeThemes, type Theme }
 
 /** Dragging through colors changes a theme many times a second. */
 const SAVE_DELAY = 300;
+/** The theme of the last launch. The file with all of them is read too late for the first paint. */
+const LAST_KEY = "kraken.last-theme";
+
+function lastTheme(): Theme | null {
+  try {
+    return parseThemes(localStorage.getItem(LAST_KEY) ?? "")[0] ?? null;
+  } catch {
+    return null; // Only the first moment looks different.
+  }
+}
 
 export const useThemesStore = defineStore("themes", () => {
   const settings = useSettingsStore();
   /** Those that the user made or loaded. */
   const custom = shallowRef<readonly Theme[]>([]);
   const problem = shallowRef<string | null>(null);
+  /** Null once the file is read. */
+  const last = shallowRef(lastTheme());
   let timer: number | undefined;
 
   const themes = computed(() => [...BUILT_IN_THEMES, ...custom.value]);
   const current = computed(
-    () => themes.value.find(({ name }) => name === settings.theme) ?? BUILT_IN_THEMES[0],
+    () => [...themes.value, last.value].find((theme) => theme?.name === settings.theme) ?? BUILT_IN_THEMES[0],
   );
   const isCustom = (theme: Theme) => custom.value.includes(theme);
 
@@ -33,7 +45,7 @@ export const useThemesStore = defineStore("themes", () => {
 
   const read = () =>
     attempt(async () => {
-      const text = await themesApi.read();
+      const text = await themesApi.read().finally(() => (last.value = null));
       if (timer !== undefined) return; // What is on screen is newer.
       custom.value = text === null ? [] : parseThemes(text);
     });
@@ -52,7 +64,14 @@ export const useThemesStore = defineStore("themes", () => {
 
   /** Paints the chosen theme, and again after each change of it. Call it once. */
   function start(): void {
-    watch(current, ({ base, colors }) => paintTheme(base, colors), { immediate: true });
+    watch(
+      current,
+      (theme) => {
+        paintTheme(theme.base, theme.colors);
+        localStorage.setItem(LAST_KEY, writeThemes([theme]));
+      },
+      { immediate: true },
+    );
     void read();
     themesApi.onChange(read).catch((reason) => (problem.value = String(reason)));
     beforeLeaving(() => timer !== undefined && save());

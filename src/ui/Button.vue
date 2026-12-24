@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { variant = "secondary" } = defineProps<{ variant?: "primary" | "secondary" }>();
+const { variant = "secondary" } = defineProps<{ variant?: "primary" | "secondary" | "danger" }>();
 </script>
 
 <template>
@@ -49,6 +49,16 @@ const { variant = "secondary" } = defineProps<{ variant?: "primary" | "secondary
 
 .secondary:hover {
   background: var(--bg-selected);
+}
+
+/* A tint, so that it warns and does not shout. */
+.danger {
+  background: var(--bg-danger);
+  color: var(--text-danger);
+}
+
+.danger:hover {
+  background: var(--bg-danger-hover);
 }
 
 .button:active {

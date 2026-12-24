@@ -54,7 +54,12 @@ function confirmRemoval() {
         </span>
         <span class="name">{{ theme.name }}</span>
       </label>
-      <button type="button" class="theme new" :title="`Starts with the colors of ${store.current.name}`" @click="create">
+      <button
+        type="button"
+        class="theme new"
+        :title="`Starts with the colors of ${store.current.name}`"
+        @click="create"
+      >
         <span class="picture"><Add :size="18" aria-hidden="true" /></span>
         <span class="name">New theme</span>
       </button>
@@ -72,12 +77,13 @@ function confirmRemoval() {
 
     <ConfirmDialog
       v-if="removing"
-      :title="`Delete “${removing.name}”?`"
+      title="Delete this theme?"
+      is-danger
       confirm-label="Delete theme"
       @confirm="confirmRemoval"
       @cancel="removing = null"
     >
-      You cannot get a deleted theme back.
+      You cannot get <strong>{{ removing.name }}</strong> back.
     </ConfirmDialog>
   </div>
 </template>

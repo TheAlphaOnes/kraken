@@ -235,6 +235,7 @@ function restart() {
       v-if="confirmingReset"
       title="Reset all settings?"
       confirm-label="Reset all"
+      is-danger
       @confirm="reset"
       @cancel="confirmingReset = false"
     >

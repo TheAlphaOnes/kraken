@@ -25,3 +25,9 @@ export function useWindowControls(spaceOpen: Readonly<Ref<boolean>>): void {
   );
   onScopeDispose(() => window.clearTimeout(pending));
 }
+
+/** The window stays hidden until the page has its theme. In the color of the theme, for the moment before the first paint. */
+export function showWindow(): void {
+  const background = getComputedStyle(document.documentElement).getPropertyValue("--bg-root").trim();
+  invoke("show_window", { background }).catch((error: unknown) => console.error("Could not show the window.", error));
+}

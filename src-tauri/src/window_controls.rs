@@ -1,4 +1,33 @@
-use tauri::WebviewWindow;
+use std::{thread, time::Duration};
+
+use tauri::{WebviewWindow, window::Color};
+
+/// A page that fails must not leave the user without a window.
+const LONGEST_WAIT: Duration = Duration::from_secs(5);
+
+/// The page calls this when it has its theme. A page that loads again changes nothing for a window in the back.
+#[tauri::command]
+pub fn show_window(window: WebviewWindow, background: Color) -> Result<(), String> {
+    window.set_background_color(Some(background)).map_err(|error| error.to_string())?;
+    show(&window).map_err(|error| error.to_string())
+}
+
+fn show(window: &WebviewWindow) -> tauri::Result<()> {
+    if window.is_visible()? {
+        return Ok(());
+    }
+    window.show()?;
+    window.set_focus()
+}
+
+pub fn show_at_last(window: WebviewWindow) {
+    thread::spawn(move || {
+        thread::sleep(LONGEST_WAIT);
+        if let Err(error) = show(&window) {
+            eprintln!("could not show the window: {error}");
+        }
+    });
+}
 
 /// Shows or hides the macOS window buttons. Other systems keep their own frame.
 #[tauri::command]
