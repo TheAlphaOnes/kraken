@@ -7,11 +7,18 @@ interface Shortcut {
 
 /** Elsewhere than on a Mac, Ctrl alone belongs to the programs in a terminal. */
 const inTerminal = (key: string) => shortcutLabel(key, { shift: !isMac });
+/** The terminal's own tabs add Alt on a Mac, where the views take Cmd+1 to 5. */
+const terminalTab = (key: string) => (isMac ? shortcutLabel(key, { alt: true }) : inTerminal(key));
 
 /** What people can press. The views that handle the keys own the behavior. */
 export const SHORTCUTS: readonly Shortcut[] = [
   { action: "Show or hide the left sidebar", keys: shortcutLabel("B") },
   { action: "Show or hide the right sidebar", keys: shortcutLabel("B", { alt: true }) },
+  { action: "Go to Agent", keys: shortcutLabel("1") },
+  { action: "Go to Editor", keys: shortcutLabel("2") },
+  { action: "Go to Changes", keys: shortcutLabel("3") },
+  { action: "Go to Graph", keys: shortcutLabel("4") },
+  { action: "Go to Terminal", keys: shortcutLabel("5") },
   { action: "Open settings", keys: shortcutLabel(",") },
   { action: "Find a file in the project", keys: shortcutLabel("P") },
   { action: "Save the open file", keys: shortcutLabel("S") },
@@ -24,7 +31,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "Close the open file", keys: shortcutLabel("W") },
   { action: "New terminal", keys: inTerminal("T") },
   { action: "Close terminal", keys: inTerminal("W") },
-  { action: "Go to terminal 1 to 9", keys: `${inTerminal("1")} to ${inTerminal("9")}` },
+  { action: "Go to terminal 1 to 9", keys: `${terminalTab("1")} to ${terminalTab("9")}` },
   { action: "Find in terminal output", keys: inTerminal("F") },
   { action: "Clear the terminal", keys: inTerminal("K") },
   { action: "Larger terminal text", keys: inTerminal("+") },

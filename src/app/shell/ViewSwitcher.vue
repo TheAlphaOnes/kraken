@@ -35,6 +35,7 @@ watch(activeIndex, (next, previous) => {
       :key="view.id"
       :icon="view.icon"
       :label="view.label"
+      :shortcut="view.shortcut"
       :selected="view.id === activeView"
       :aria-current="view.id === activeView ? 'page' : undefined"
       @click="activeView = view.id"
