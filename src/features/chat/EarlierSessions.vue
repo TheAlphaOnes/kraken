@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, shallowRef, useTemplateRef } from "vue";
-import { ArrowLeft, Magnifier } from "reicon-vue";
+import { computed, onMounted, reactive, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { Magnifier } from "reicon-vue";
 import { shortAge } from "../../lib/age";
-import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import type { Agent, PastSession } from "./agents/agent";
 import { useAgentsStore } from "./agents/agents-store";
@@ -14,7 +13,9 @@ const emit = defineEmits<{ close: [] }>();
 
 const agents = useAgentsStore();
 const chats = useChatsStore();
+const id = useId();
 const field = useTemplateRef<HTMLInputElement>("field");
+const list = useTemplateRef<HTMLElement>("list");
 const query = shallowRef("");
 const problem = shallowRef("");
 /** The id of the session that is being opened. */
@@ -49,10 +50,73 @@ async function ask(agent: Agent) {
   }
 }
 
+/** The agents to choose from. Null is all of them. */
+const filters = computed(() => {
+  const owners = agents.all.filter((agent) => found.value.some((item) => item.agent.id === agent.id));
+  return owners.length > 1 ? [null, ...owners] : [];
+});
+const filter = shallowRef<string | null>(null);
+
+const today = new Date(now).setHours(0, 0, 0, 0);
+const DAY = 24 * 60 * 60 * 1000;
+
+function groupOf(time: number): string {
+  if (time >= today) return "Today";
+  if (time >= today - DAY) return "Yesterday";
+  return time >= today - 7 * DAY ? "Last 7 days" : "Older";
+}
+
 const shown = computed(() => {
   const wanted = query.value.trim().toLowerCase();
-  return found.value.filter(({ agent, session }) => `${session.title} ${agent.name}`.toLowerCase().includes(wanted));
+  return found.value
+    .filter(({ agent }) => !filter.value || agent.id === filter.value)
+    .filter(({ agent, session }) => `${session.title} ${agent.name}`.toLowerCase().includes(wanted))
+    .map((item) => ({
+      ...item,
+      key: `${item.agent.id} ${item.session.id}`,
+      group: groupOf(item.session.updatedAt),
+    }));
 });
+
+/** A key and not a position, because agents that answer later add rows above it. */
+const activeKey = shallowRef("");
+const activeIndex = computed(() =>
+  Math.max(
+    0,
+    shown.value.findIndex(({ key }) => key === activeKey.value),
+  ),
+);
+
+function handleKey(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  const { length } = shown.value;
+  const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+  const filterStep = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  const item = shown.value[activeIndex.value];
+  if (step !== 0 && length > 0) activeKey.value = shown.value[(activeIndex.value + step + length) % length].key;
+  else if (filterStep !== 0 && !query.value && filters.value.length > 0) stepFilter(filterStep);
+  else if (event.key === "Enter" && item) void goOn(item);
+  else if (event.key === "Escape" && query.value) query.value = "";
+  else if (event.key === "Escape") emit("close");
+  else return;
+  event.preventDefault();
+}
+
+function stepFilter(step: number) {
+  const ids = filters.value.map((agent) => agent?.id ?? null);
+  filter.value = ids[(ids.indexOf(filter.value) + step + ids.length) % ids.length];
+}
+
+watch([query, filter], () => (activeKey.value = ""));
+watch(
+  activeIndex,
+  (index) => {
+    // The first one also shows the name of its group.
+    if (index === 0) list.value?.scrollTo({ top: 0 });
+    else list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+  },
+  { flush: "post" },
+);
 
 async function goOn({ agent, session }: Item) {
   if (opening.value) return;
@@ -72,104 +136,107 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
 </script>
 
 <template>
-  <section class="scroll" aria-labelledby="earlier-title" @keydown.esc="emit('close')">
-    <div class="page">
-      <header class="header">
-        <IconButton class="back" :icon="ArrowLeft" label="Back" @click="emit('close')" />
-        <h1 id="earlier-title" class="heading">Resume a session</h1>
-      </header>
+  <section class="page" aria-label="Resume a session">
+    <label class="search">
+      <Magnifier :size="16" aria-hidden="true" />
+      <input
+        ref="field"
+        v-model="query"
+        class="field"
+        type="text"
+        role="combobox"
+        placeholder="Resume a session"
+        aria-label="Search sessions to resume"
+        aria-expanded="true"
+        :aria-controls="id"
+        :aria-activedescendant="shown.length > 0 ? `${id}-${activeIndex}` : undefined"
+        autocomplete="off"
+        spellcheck="false"
+        @keydown="handleKey"
+      />
+    </label>
 
-      <label class="search">
-        <Magnifier :size="16" aria-hidden="true" />
-        <input
-          ref="field"
-          v-model="query"
-          class="field"
-          type="text"
-          placeholder="Search sessions"
-          aria-label="Search sessions"
-          autocomplete="off"
-          spellcheck="false"
-          @keydown.esc.stop="query ? (query = '') : emit('close')"
-        />
-      </label>
+    <!-- Pressing the mouse here must not take the focus out of the search. -->
+    <div v-if="filters.length > 0" class="filters" role="group" aria-label="Agent" @mousedown.prevent>
+      <button
+        v-for="agent in filters"
+        :key="agent?.id ?? ''"
+        type="button"
+        class="filter"
+        tabindex="-1"
+        :aria-pressed="filter === (agent?.id ?? null)"
+        @click="filter = agent?.id ?? null"
+      >
+        <AgentLogo v-if="agent" :agent="agent.id" :size="14" />
+        {{ agent?.name ?? "All" }}
+      </button>
+    </div>
 
-      <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
+    <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
 
-      <ul v-if="shown.length > 0" class="list">
-        <li v-for="item in shown" :key="`${item.agent.id} ${item.session.id}`">
-          <button
-            type="button"
-            class="session"
-            :class="{ opening: opening === item.session.id }"
-            :disabled="opening !== null"
-            :title="item.session.title"
-            @click="goOn(item)"
-          >
-            <AgentLogo class="logo" :agent="item.agent.id" :icon="item.agent.icon" :size="16" />
-            <span class="title">{{ item.session.title }}</span>
-            <span class="age">
-              {{ opening === item.session.id ? "Opening…" : shortAge(item.session.updatedAt, now) }}
-            </span>
-          </button>
-        </li>
-      </ul>
+    <div :id="id" ref="list" class="list" role="listbox" aria-label="Sessions" @mousedown.prevent>
+      <template v-for="(item, i) in shown" :key="item.key">
+        <p v-if="item.group !== shown[i - 1]?.group" class="group" role="presentation">{{ item.group }}</p>
+        <div
+          :id="`${id}-${i}`"
+          class="session"
+          :class="{ active: i === activeIndex }"
+          role="option"
+          :aria-selected="i === activeIndex"
+          :title="item.session.title"
+          @mousemove="activeKey = item.key"
+          @click="goOn(item)"
+        >
+          <AgentLogo class="logo" :agent="item.agent.id" :size="16" />
+          <span class="title">{{ item.session.title }}</span>
+          <span class="age">
+            {{ opening === item.session.id ? "Opening…" : shortAge(item.session.updatedAt, now) }}
+          </span>
+        </div>
+      </template>
 
       <p v-if="asking.size > 0" class="note" role="status">Asking {{ [...asking].join(", ") }}…</p>
       <p v-else-if="found.length === 0" class="note">
         No agent has another session in this folder. One that you begin in a terminal shows here.
       </p>
       <p v-else-if="shown.length === 0" class="note">No session matches “{{ query.trim() }}”.</p>
-      <p v-else class="note">If a session is still open in a terminal, close it there first.</p>
       <p v-for="failure in failures" :key="failure" class="note">{{ failure }}</p>
     </div>
+
+    <footer class="footer">
+      <span class="hint">Close it in the terminal first, if it is still open there.</span>
+      <span class="keys" aria-hidden="true">
+        <span v-if="filters.length > 0 && !query"><kbd>←</kbd><kbd>→</kbd> Agent</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
+        <span><kbd>↵</kbd> Resume</span>
+      </span>
+      <button type="button" class="back" @click="emit('close')"><kbd>esc</kbd> Back</button>
+    </footer>
   </section>
 </template>
 
 <style scoped>
-.scroll {
-  height: 100%;
-  overflow-y: auto;
-}
-
 .page {
-  max-width: var(--composer-width);
-  margin-inline: auto;
-  padding: var(--space-6) var(--space-6) calc(var(--bottom-bar-clearance) + var(--space-4));
-  font-size: var(--text-small);
-}
-
-.header {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-size);
-  padding-bottom: var(--space-6);
-}
-
-/* Puts the arrow, not its hover background, on the line of the page. */
-.back {
-  margin-left: -7px;
-}
-
-.heading {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  flex-direction: column;
+  max-width: calc(var(--composer-width) + 2 * var(--space-3));
+  height: 100%;
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-3) calc(var(--bottom-bar-clearance) - var(--space-1));
+  font-size: var(--text-small);
 }
 
 .search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-3);
-  height: 40px;
+  height: 48px;
   padding-inline: var(--space-3);
-  border-radius: var(--radius-medium);
-  background: var(--bg-hover);
   color: var(--text-tertiary);
 }
 
+/* The list shows where the keyboard is, and the caret where the text goes. */
 .field {
   flex: 1;
   min-width: 0;
@@ -179,38 +246,79 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
   background: none;
   color: var(--text-primary);
   font: inherit;
+  font-size: var(--text-heading);
 }
 
 .field::placeholder {
   color: var(--text-tertiary);
 }
 
+.filters {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1) 0;
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 12px;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.filter:hover {
+  color: var(--text-primary);
+}
+
+.filter[aria-pressed="true"] {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
 .list {
-  display: grid;
-  gap: 2px;
-  margin: var(--space-4) 0 0;
-  padding: 0;
-  list-style: none;
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.group {
+  margin: 0;
+  padding: var(--space-4) var(--space-3) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.group:first-child {
+  padding-top: var(--space-2);
 }
 
 .session {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  width: 100%;
-  height: 40px;
+  height: 36px;
   padding-inline: var(--space-3);
-  border: 0;
   border-radius: var(--radius-medium);
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  transition: background-color var(--duration-fast) var(--ease-out);
+  color: var(--text-secondary);
 }
 
-.session:is(:hover, .opening) {
-  background: var(--bg-hover);
+.session.active {
+  background: var(--bg-selected);
+  color: var(--text-primary);
 }
 
 .logo {
@@ -231,16 +339,63 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
 }
 
 .note {
-  margin: var(--space-4) var(--space-3) 0;
+  margin: 0;
+  padding: var(--space-3) var(--space-3) 0;
   color: var(--text-tertiary);
   font-size: 12px;
 }
 
-.note + .note {
-  margin-top: var(--space-1);
-}
-
 .problem {
   color: var(--text-danger);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keys {
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+}
+
+.back {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.back:hover {
+  color: var(--text-primary);
+}
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: var(--space-1);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-small);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font: 11px/18px var(--font-ui);
+  text-align: center;
 }
 </style>
