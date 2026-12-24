@@ -113,13 +113,14 @@ function handleKey(event: KeyboardEvent, file: Change) {
     <CommitBox v-if="!scope" class="bottom" :paths="picked" :agent="agent" />
     <ConfirmDialog
       v-if="discarding"
-      title="Discard the changes?"
+      title="Discard these changes?"
+      is-danger
       :confirm-label="discarding.kind === 'added' ? 'Move to the Trash' : 'Discard'"
       @confirm="discard"
       @cancel="discarding = null"
     >
-      “{{ baseName(discarding.path) }}”
-      {{ discarding.kind === "added" ? "is new, so it moves to the Trash." : "becomes as in the last commit." }}
+      <strong>{{ baseName(discarding.path) }}</strong>
+      {{ discarding.kind === "added" ? "is new, so it moves to the Trash." : "goes back to the last commit." }}
     </ConfirmDialog>
   </section>
 </template>

@@ -133,6 +133,7 @@ watch([activeId, pendingClose, pendingPaste], () => pane.value?.focus(), { flush
       v-if="pendingClose !== null"
       title="Close this terminal?"
       confirm-label="Close terminal"
+      is-danger
       @confirm="close(pendingClose)"
       @cancel="pendingClose = null"
     >

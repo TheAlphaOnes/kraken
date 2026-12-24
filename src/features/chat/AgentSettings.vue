@@ -102,6 +102,7 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
       v-if="removing"
       :title="`Remove ${removing.name}?`"
       confirm-label="Remove"
+      is-danger
       @confirm="remove(removing)"
       @cancel="removing = null"
     >
