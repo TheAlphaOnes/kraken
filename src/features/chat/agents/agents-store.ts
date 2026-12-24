@@ -5,7 +5,7 @@ import { krakenSkills } from "../../project/kraken-api";
 import { useProjectStore } from "../../project/project-store";
 import { BUILT_IN } from ".";
 import type { Agent, AgentListing, Command, Mode, Model, Offer, Skill } from "./agent";
-import { agentApi, type AddedAgent, type CustomAgent } from "./api";
+import { agentApi, type Account, type AddedAgent, type CustomAgent } from "./api";
 import { localAgent } from "./local-agent";
 
 /** What is known about the models and the modes of an agent. */
@@ -27,25 +27,33 @@ export const useAgentsStore = defineStore("agents", () => {
   const projects = useProjectStore();
 
   const added = shallowRef<AddedAgent[]>([]);
-  /** Those of the app, then those that the user added. */
-  const all = computed(() => [
-    ...BUILT_IN,
+  const accounts = shallowRef<Account[]>([]);
+  /** Those of the app, each with the other accounts for it, then those that the user added. */
+  const all = computed((): Agent[] => [
+    ...BUILT_IN.flatMap((agent) => [
+      agent,
+      ...accounts.value
+        .filter(({ id }) => id.startsWith(`${agent.id}@`))
+        .map(({ id, name }) => ({ ...localAgent(id, `${agent.name} (${name})`), accountOf: agent.id })),
+    ]),
     ...added.value.map(({ id, name, command, icon }) => localAgent(id, name, command, icon ?? undefined)),
   ]);
   /** Those that the user wants to see. */
-  const kept = computed(() => all.value.filter(({ id, command }) => command || settings.keptAgents.includes(id)));
+  const kept = computed(() =>
+    all.value.filter(({ id, command, accountOf }) => command || accountOf || settings.keptAgents.includes(id)),
+  );
   /** The one for new chats. */
   const preferred = computed(
     () => kept.value.find(({ id }) => id === settings.chatAgent) ?? kept.value[0] ?? BUILT_IN[0],
   );
   /** The settings show the page to add an agent. */
   const isAdding = shallowRef(false);
-  /** Why the added agents are not there. */
+  /** Why the added agents or accounts are not there. */
   const addedError = shallowRef("");
 
   async function loadAdded(): Promise<void> {
     try {
-      added.value = await agentApi.added();
+      [added.value, accounts.value] = await Promise.all([agentApi.added(), agentApi.accounts()]);
       addedError.value = "";
     } catch (reason) {
       addedError.value = String(reason);
@@ -70,6 +78,12 @@ export const useAgentsStore = defineStore("agents", () => {
     return isAdded;
   }
 
+  /** The user signs in to it afterwards. */
+  async function addAccount(agent: string, name: string): Promise<void> {
+    await agentApi.addAccount(agent, name);
+    await loadAdded();
+  }
+
   /** Shows one of the app again. */
   function keep({ id }: Agent): void {
     if (!settings.keptAgents.includes(id)) settings.keptAgents = [...settings.keptAgents, id];
@@ -86,7 +100,13 @@ export const useAgentsStore = defineStore("agents", () => {
   }
 
   /** One of the app is only hidden, and its chats go on with it. */
-  async function remove({ id, command }: Agent): Promise<void> {
+  async function remove({ id, command, accountOf }: Agent): Promise<void> {
+    if (accountOf) {
+      await agentApi.removeAccount(id);
+      forget(id);
+      await loadAdded();
+      return;
+    }
     if (!command) {
       settings.keptAgents = settings.keptAgents.filter((kept) => kept !== id);
       return;
@@ -211,7 +231,7 @@ export const useAgentsStore = defineStore("agents", () => {
 
   // What was asked for too early can now be answered, and an added agent is new.
   watch(
-    () => [projects.openPath, added.value],
+    () => [projects.openPath, added.value, accounts.value],
     () => {
       if (Object.keys(listings).length > 0) loadListings();
     },
@@ -266,6 +286,7 @@ export const useAgentsStore = defineStore("agents", () => {
     addedError,
     keep,
     add,
+    addAccount,
     addListed,
     remove,
     signIn,

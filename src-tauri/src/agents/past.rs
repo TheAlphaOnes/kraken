@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::{
     claude,
+    driver::Driver,
     history::home,
     protocol::{Event, list, text},
 };
@@ -80,13 +81,13 @@ pub fn newest(mut said: Vec<Said>) -> Vec<Said> {
 }
 
 /// Claude names the folder of a project after its path.
-fn claude_folder(root: &Path) -> Result<PathBuf, String> {
+fn claude_folder(driver: &Driver, root: &Path) -> Result<PathBuf, String> {
     let name = root.to_string_lossy().replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-    Ok(home("CLAUDE_CONFIG_DIR", ".claude")?.join("projects").join(name))
+    Ok(home(driver, "CLAUDE_CONFIG_DIR", ".claude")?.join("projects").join(name))
 }
 
-pub fn of_claude(root: &Path) -> Result<Vec<PastSession>, String> {
-    let folder = claude_folder(root)?;
+pub fn of_claude(driver: &Driver, root: &Path) -> Result<Vec<PastSession>, String> {
+    let folder = claude_folder(driver, root)?;
     if !folder.exists() {
         return Ok(Vec::new());
     }
@@ -168,9 +169,9 @@ struct Place {
     is_sidechain: bool,
 }
 
-pub fn recall_claude(root: &Path, id: &str) -> Result<Vec<Said>, String> {
+pub fn recall_claude(driver: &Driver, root: &Path, id: &str) -> Result<Vec<Said>, String> {
     check_id(id)?;
-    let file = File::open(claude_folder(root)?.join(format!("{id}.jsonl"))).map_err(|error| error.to_string())?;
+    let file = File::open(claude_folder(driver, root)?.join(format!("{id}.jsonl"))).map_err(|error| error.to_string())?;
     read_claude(root, file)
 }
 
