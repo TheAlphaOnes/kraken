@@ -6,6 +6,7 @@ import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
+import type { Touched } from "../project/git-api";
 import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
@@ -14,6 +15,7 @@ import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
+import EditingNote from "./EditingNote.vue";
 import FindInChat from "./FindInChat.vue";
 import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
@@ -77,8 +79,43 @@ const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(path
 
 async function send(draft: Draft) {
   const pieces = draft.content.map((piece) => (typeof piece === "string" ? piece : readMention(piece)));
-  chats.send(chat.id, { ...draft, content: await Promise.all(pieces) });
+  const whole = { ...draft, content: await Promise.all(pieces) };
+  if (chat.editing && !chat.isWorking) {
+    try {
+      await chats.sendInstead(chat.id, chat.editing.id, whole, filesToUndo.value);
+    } catch (reason) {
+      editProblem.value = `The message was not sent, because its files could not be undone. ${reason}`;
+      composer.value?.restore({ ...whole, id: "", role: "user" });
+      return;
+    }
+    filesToUndo.value = [];
+  } else {
+    chat.editing = undefined;
+    chats.send(chat.id, whole);
+  }
+  editProblem.value = "";
   follow();
+}
+
+const filesToUndo = shallowRef<Touched[]>([]);
+const editProblem = shallowRef("");
+
+/** Back in the message box. What was there comes back when the user stops. */
+function edit(message: Question) {
+  const before = chat.editing ? chat.editing.before : (composer.value?.take() ?? null);
+  filesToUndo.value = [];
+  chat.editing = { id: message.id, before };
+  composer.value?.restore(message);
+}
+
+function stopEditing() {
+  const before = chat.editing?.before;
+  chat.editing = undefined;
+  filesToUndo.value = [];
+  editProblem.value = "";
+  composer.value?.take();
+  if (before) composer.value?.restore({ ...before, id: "", role: "user" });
+  else composer.value?.focus();
 }
 
 /** Back in the message box. What was there waits in its place. */
@@ -143,7 +180,12 @@ function startNew() {
       </div>
       <div ref="content" class="messages" role="log">
         <template v-for="(message, i) in shown" :key="message.id">
-          <UserMessage v-if="message.role === 'user'" :message="message" />
+          <UserMessage
+            v-if="message.role === 'user'"
+            :message="message"
+            :can-edit="!chat.isWorking"
+            @edit="edit(message)"
+          />
           <AgentMessage
             v-else
             :message="message"
@@ -194,6 +236,15 @@ function startNew() {
         @set-up="chats.setUp(chat.id, $event)"
         @open-usage="emit('openUsage')"
       >
+        <p v-if="editProblem" class="notice problem" role="alert">{{ editProblem }}</p>
+        <EditingNote
+          v-if="chat.editing"
+          :key="chat.editing.id"
+          v-model="filesToUndo"
+          :chat="chat"
+          :from="chat.editing.id"
+          @cancel="stopEditing"
+        />
         <WaitingMessages
           v-if="chat.queue.length > 0"
           :messages="chat.queue"

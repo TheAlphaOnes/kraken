@@ -8,6 +8,7 @@ import ApprovalCard from "./ApprovalCard.vue";
 import { formatDuration, replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
 import CopyButton from "../../ui/CopyButton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
+import FilesChanged from "./FilesChanged.vue";
 import QuestionCard from "./QuestionCard.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
 import WorkBlock from "./WorkBlock.vue";
@@ -88,6 +89,8 @@ function reply() {
       {{ message.error }}
     </p>
     <Button v-if="message.status === 'failed' && isLast" class="retry" @click="emit('retry')">Try again</Button>
+
+    <FilesChanged v-if="!isWorking && message.files?.paths.length" :files="message.files" />
 
     <div v-if="text" class="actions" :class="{ last: isLast }">
       <CopyButton :text="text" label="Copy reply" />
