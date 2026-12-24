@@ -1,10 +1,21 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { nextTick, onMounted, useTemplateRef, watch } from "vue";
-import { X } from "reicon-vue";
+import { BookOpen, Code, X } from "reicon-vue";
+import { shortcutLabel } from "../../lib/platform";
+import { useSettingsStore } from "../../lib/settings";
 import FileIcon from "../../ui/file-icons/FileIcon.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useOpenFilesStore } from "./open-files-store";
+
+/** The open file can also show as a page. */
+const { hasPage } = defineProps<{ hasPage: boolean }>();
+
+const settings = useSettingsStore();
+const MODES = [
+  { icon: Code, label: "Text", isPage: false },
+  { icon: BookOpen, label: "Page", isPage: true },
+] as const;
 
 const openFiles = useOpenFilesStore();
 const { tabs, activePath } = storeToRefs(openFiles);
@@ -21,45 +32,96 @@ watch(activePath, showActive);
 </script>
 
 <template>
-  <nav ref="bar" class="tabs" aria-label="Open files">
-    <div
-      v-for="tab in tabs"
-      :key="tab.path"
-      class="tab"
-      :class="{ active: tab.path === activePath, unsaved: tab.isUnsaved }"
-      :title="tab.path"
-      @mousedown.middle.prevent
-      @auxclick.middle="requestClose(tab.path)"
-    >
-      <button
-        type="button"
-        class="open"
-        :aria-current="tab.path === activePath ? 'true' : undefined"
-        @click="activate(tab.path)"
+  <div class="bar">
+    <nav ref="bar" class="tabs" aria-label="Open files">
+      <div
+        v-for="tab in tabs"
+        :key="tab.path"
+        class="tab"
+        :class="{ active: tab.path === activePath, unsaved: tab.isUnsaved }"
+        :title="tab.path"
+        @mousedown.middle.prevent
+        @auxclick.middle="requestClose(tab.path)"
       >
-        <FileIcon :name="tab.title" />
-        <span class="name">{{ tab.title }}</span>
-        <span v-if="tab.folder" class="folder">{{ tab.folder }}</span>
-        <span v-if="tab.isUnsaved" class="dot" role="img" aria-label="Not saved" />
+        <button
+          type="button"
+          class="open"
+          :aria-current="tab.path === activePath ? 'true' : undefined"
+          @click="activate(tab.path)"
+        >
+          <FileIcon :name="tab.title" />
+          <span class="name">{{ tab.title }}</span>
+          <span v-if="tab.folder" class="folder">{{ tab.folder }}</span>
+          <span v-if="tab.isUnsaved" class="dot" role="img" aria-label="Not saved" />
+        </button>
+        <IconButton class="close" small :icon="X" :label="`Close ${tab.title}`" @click="requestClose(tab.path)" />
+      </div>
+    </nav>
+    <div v-if="hasPage" class="modes" role="group" aria-label="Show the file as">
+      <button
+        v-for="{ icon, label, isPage } in MODES"
+        :key="label"
+        type="button"
+        class="mode"
+        :aria-label="label"
+        :title="`${label} (${shortcutLabel('V', { shift: true })})`"
+        :aria-pressed="settings.editorRendersMarkdown === isPage"
+        @click="settings.editorRendersMarkdown = isPage"
+      >
+        <component :is="icon" :size="15" aria-hidden="true" />
       </button>
-      <IconButton class="close" small :icon="X" :label="`Close ${tab.title}`" @click="requestClose(tab.path)" />
     </div>
-  </nav>
+  </div>
 </template>
 
 <style scoped>
 /* Sits on the bottom bar, and has its look and its width. */
-.tabs {
+.bar {
   display: flex;
-  gap: 2px;
+  gap: 3px;
   max-width: var(--composer-width);
   height: var(--editor-tabs-height);
   padding: 3px;
   border-radius: var(--radius-large);
   background: var(--bg-root);
   box-shadow: var(--shadow-panel);
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.modes {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.mode {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-tertiary);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.mode:is(:hover, :focus-visible) {
+  outline: none;
+  color: var(--text-primary);
+}
+
+.mode[aria-pressed="true"] {
+  background: var(--bg-selected);
+  color: var(--text-primary);
 }
 
 .tab {

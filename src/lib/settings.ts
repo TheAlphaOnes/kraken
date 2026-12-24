@@ -21,6 +21,8 @@ export interface Settings {
   /** CSS pixels. */
   editorFontSize: number;
   editorWrapsLines: boolean;
+  /** Shows Markdown files as a page and not as their text. The last choice of the user. */
+  editorRendersMarkdown: boolean;
   /** Which keys send a chat message. The other one starts a new line. */
   chatSendKey: "enter" | "modEnter";
   /** The ids of the agents of the app that the user wants to see. Those that they added always show. */
@@ -57,6 +59,7 @@ const DEFAULTS: Settings = {
   terminalCopiesWithCtrl: isWindows,
   editorFontSize: 13,
   editorWrapsLines: false,
+  editorRendersMarkdown: false,
   chatSendKey: "enter",
   keptAgents: ["claude", "codex", "opencode"],
   chatAgent: "claude",
@@ -87,6 +90,7 @@ function load(): Settings {
     terminalCopiesWithCtrl: asBoolean(saved.terminalCopiesWithCtrl, DEFAULTS.terminalCopiesWithCtrl),
     editorFontSize: asFontSize(saved.editorFontSize),
     editorWrapsLines: asBoolean(saved.editorWrapsLines, DEFAULTS.editorWrapsLines),
+    editorRendersMarkdown: asBoolean(saved.editorRendersMarkdown, DEFAULTS.editorRendersMarkdown),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
     keptAgents: isIdList(saved.keptAgents) ? saved.keptAgents : DEFAULTS.keptAgents,
     chatAgent: typeof saved.chatAgent === "string" ? saved.chatAgent : DEFAULTS.chatAgent,

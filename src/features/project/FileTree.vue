@@ -14,9 +14,10 @@ import {
   Magnifier,
   Minimize,
   Pen,
+  SearchNormal,
   Trash2,
 } from "reicon-vue";
-import { isMac } from "../../lib/platform";
+import { isMac, shortcutLabel } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   open: [path: string];
   renamed: [from: string, to: string];
   removed: [path: string];
+  search: [];
 }>();
 
 const MOST_FOUND = 100;
@@ -337,6 +339,13 @@ defineExpose({
       <!-- The top row of the sidebar, so it also moves the window. -->
       <header class="header" data-tauri-drag-region>
         <h2 class="title" data-tauri-drag-region :title="place ?? undefined">{{ project.name }}</h2>
+        <IconButton
+          small
+          :icon="SearchNormal"
+          label="Search in the project"
+          :shortcut="shortcutLabel('F', { shift: true })"
+          @click="emit('search')"
+        />
         <IconButton small :icon="Add" label="New file" @click="startNew(false)" />
         <IconButton small :icon="FolderAdd" label="New folder" @click="startNew(true)" />
       </header>

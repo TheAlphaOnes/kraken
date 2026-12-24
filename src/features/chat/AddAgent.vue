@@ -9,7 +9,7 @@ import AgentCommandForm from "./AgentCommandForm.vue";
 import type { Agent } from "./agents/agent";
 import { useAgentsStore } from "./agents/agents-store";
 import { agentApi, type RegistryAgent } from "./agents/api";
-import ExternalLink from "./markdown/ExternalLink.vue";
+import ExternalLink from "../../ui/markdown/ExternalLink.vue";
 
 /** A page of its own, to add any agent that speaks the Agent Client Protocol. */
 const emit = defineEmits<{ close: [] }>();

@@ -49,6 +49,8 @@ async function editorLanguage(name: string): Promise<Extension | null> {
   return description ? description.load() : null;
 }
 
+export const isMarkdown = (path: string): boolean => /\.(md|mdx|mdc|markdown|mdown|mkd)$/i.test(path);
+
 /** Colors, folding and indentation for a file. Null for plain text. */
 export async function languageOf(fileName: string, doc: Text): Promise<Extension | null> {
   const name = fileName.toLowerCase();

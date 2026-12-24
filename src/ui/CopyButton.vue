@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onScopeDispose, shallowRef } from "vue";
 import { Check, Copy } from "reicon-vue";
-import IconButton from "../../ui/IconButton.vue";
+import IconButton from "./IconButton.vue";
 
 const { text, label } = defineProps<{ text: string; label: string }>();
 

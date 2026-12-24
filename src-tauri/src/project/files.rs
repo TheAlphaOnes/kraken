@@ -7,6 +7,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 const LARGEST_FILE: u64 = 5 * 1024 * 1024;
@@ -87,6 +88,24 @@ pub fn read(root: &Path, file: &str) -> Result<TextFile, String> {
     let text = String::from_utf8(bytes)
         .map_err(|_| format!("“{file}” is not in UTF-8, so editing it here could damage it."))?;
     Ok(TextFile { text, version: version(&details) })
+}
+
+/// The page cannot open files by itself, so it gets the whole picture as text.
+pub fn picture(root: &Path, file: &str) -> Result<String, String> {
+    let ending = file.rsplit('.').next().unwrap_or_default().to_lowercase();
+    let kind = match ending.as_str() {
+        "png" | "gif" | "webp" | "avif" | "bmp" => ending.as_str(),
+        "jpg" | "jpeg" => "jpeg",
+        "svg" => "svg+xml",
+        _ => return Err(format!("“{file}” is not a picture.")),
+    };
+    let path = existing(root, file)?;
+    let details = fs::metadata(&path).map_err(|error| describe("open", file, &error))?;
+    if !details.is_file() || details.len() > LARGEST_FILE {
+        return Err(format!("“{file}” is too large to show here. The limit is 5 MB."));
+    }
+    let bytes = fs::read(&path).map_err(|error| describe("open", file, &error))?;
+    Ok(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
 }
 
 /// Saves a file. With a `version`, only when the file is still that version.

@@ -1,17 +1,23 @@
 <script setup lang="ts">
 import { computed, type FunctionalComponent } from "vue";
-import { renderBlock, splitBlocks } from "./render";
+import { renderBlock, renderPage, splitBlocks, type PageActions } from "./render";
 
-const { source } = defineProps<{ source: string }>();
+const { source, page } = defineProps<{
+  source: string;
+  /** For a whole file and not a message. */
+  page?: PageActions;
+}>();
 
-const blocks = computed(() => splitBlocks(source));
+const blocks = computed(() => (page ? [] : splitBlocks(source)));
 
 const Block: FunctionalComponent<{ source: string }> = (props) => renderBlock(props.source);
 Block.props = ["source"];
+const Page: FunctionalComponent = () => page && renderPage(source, page);
 </script>
 
 <template>
-  <div class="markdown">
+  <div class="markdown" :class="{ page }">
+    <Page v-if="page" />
     <!-- Blocks only ever get added at the end, so the position identifies them. -->
     <Block v-for="(block, i) in blocks" :key="i" :source="block" />
   </div>
@@ -43,6 +49,48 @@ Block.props = ["source"];
 
 .markdown :deep(:is(h1, h2)) {
   font-size: var(--text-heading);
+}
+
+.page {
+  gap: var(--space-4);
+}
+
+/* A file has more levels than a message, and its first line is its title. */
+.page :deep(:is(h1, h2, h3)) {
+  padding-top: var(--space-3);
+  letter-spacing: -0.01em;
+}
+
+.page :deep(h1) {
+  font-size: var(--text-title);
+}
+
+.page :deep(h2) {
+  font-size: var(--text-subtitle);
+}
+
+.page :deep(h3) {
+  font-size: var(--text-heading);
+}
+
+.page :deep(.task) {
+  display: flex;
+  gap: var(--space-2);
+  margin-left: calc(-1 * var(--space-6) + 2px);
+  list-style: none;
+}
+
+.page :deep(.task > div) {
+  flex: 1;
+  min-width: 0;
+}
+
+.page :deep(.check) {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 5px 0 0;
+  accent-color: var(--accent);
 }
 
 .markdown :deep(:is(ul, ol)) {

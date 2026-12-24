@@ -1,32 +1,72 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { onBeforeUnmount, onMounted } from "vue";
-import { hasMainModifier } from "../../lib/platform";
+import { computed, nextTick, onBeforeUnmount, onMounted, useTemplateRef, watch } from "vue";
+import { hasMainModifier, isMac } from "../../lib/platform";
+import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
 import { baseName, useProjectStore } from "../project/project-store";
 import EditorPane from "./EditorPane.vue";
 import EditorTabs from "./EditorTabs.vue";
+import { isMarkdown } from "./language-of";
+import MarkdownPage from "./MarkdownPage.vue";
 import { useOpenFilesStore } from "./open-files-store";
 
 const projects = useProjectStore();
 const { project } = storeToRefs(projects);
 const { choose } = projects;
 const openFiles = useOpenFilesStore();
-const { active, error, pendingClose } = storeToRefs(openFiles);
+const { active, error, pendingClose, target } = storeToRefs(openFiles);
 const { save, reload, requestClose, close, storeSoon } = openFiles;
 
-function handleShortcut(event: KeyboardEvent) {
-  if (!active.value || !hasMainModifier(event) || event.shiftKey || event.altKey) return;
-  if (event.code === "KeyS") void save(active.value.path);
-  else if (event.code === "KeyW") requestClose(active.value.path);
-  else return;
-  event.preventDefault();
+const settings = useSettingsStore();
+const pane = useTemplateRef<InstanceType<typeof EditorPane>>("pane");
+const hasPage = computed(() => active.value !== undefined && isMarkdown(active.value.path));
+const isPage = computed(() => hasPage.value && settings.editorRendersMarkdown);
+
+// A place in a file is a place in its text.
+watch(
+  target,
+  (place) => {
+    if (place && isMarkdown(place.path)) settings.editorRendersMarkdown = false;
+  },
+  { immediate: true },
+);
+
+/** These work on the text, so a page changes to it. */
+async function inText(action: (pane: InstanceType<typeof EditorPane>) => unknown) {
+  if (isPage.value) settings.editorRendersMarkdown = false;
+  await nextTick();
+  if (pane.value) action(pane.value);
 }
 
-onMounted(() => window.addEventListener("keydown", handleShortcut));
-onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut));
+function handleShortcut(event: KeyboardEvent) {
+  if (!active.value) return;
+  const { path } = active.value;
+  const { code, altKey, shiftKey } = event;
+  const main = hasMainModifier(event);
+  const only = main && !altKey && !shiftKey;
+  if (only && code === "KeyS") void save(path);
+  else if (only && code === "KeyW") requestClose(path);
+  else if (only && code === "KeyF") void inText((pane) => pane.openFind());
+  else if (isMac ? main && altKey && !shiftKey && code === "KeyF" : only && code === "KeyH")
+    void inText((pane) => pane.openFind(true));
+  else if (event.ctrlKey && !event.metaKey && !altKey && !shiftKey && code === "KeyG")
+    void inText((pane) => pane.goToLine());
+  else if (altKey && !main && !shiftKey && code === "KeyZ") settings.editorWrapsLines = !settings.editorWrapsLines;
+  else if (main && shiftKey && !altKey && code === "KeyV" && hasPage.value)
+    settings.editorRendersMarkdown = !settings.editorRendersMarkdown;
+  else return;
+  event.preventDefault();
+  // The editor has some of these keys too.
+  event.stopPropagation();
+}
+
+defineExpose({ selectedText: () => pane.value?.selectedText() ?? "" });
+
+onMounted(() => window.addEventListener("keydown", handleShortcut, { capture: true }));
+onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { capture: true }));
 </script>
 
 <template>
@@ -42,13 +82,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut));
       <Button @click="save(active.path)">Save it again</Button>
     </div>
 
-    <EditorPane v-if="active" class="pane" :file="active" @change="storeSoon" />
+    <MarkdownPage v-if="active && isPage" class="pane" :file="active" />
+    <EditorPane v-else-if="active" ref="pane" class="pane" :file="active" @change="storeSoon" />
     <div v-else class="empty">
       <WelcomeBanner />
       <Button v-if="!project" @click="choose">Open a folder</Button>
     </div>
 
-    <div v-if="active" class="tabs-place"><EditorTabs /></div>
+    <div v-if="active" class="tabs-place"><EditorTabs :has-page="hasPage" /></div>
 
     <ConfirmDialog
       v-if="pendingClose"

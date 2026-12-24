@@ -38,6 +38,8 @@
   /* Behind the changed lines of a file, in every theme. */
   --bg-added: color-mix(in srgb, var(--text-success) 11%, transparent);
   --bg-removed: color-mix(in srgb, var(--text-danger) 11%, transparent);
+  /* Behind text that a search found. */
+  --bg-match: color-mix(in srgb, var(--accent) 24%, transparent);
   /* A button of --bg-selected under the pointer. */
   --bg-pressed: color-mix(in srgb, var(--text-primary) 18%, transparent);
   /* A button that removes something. */
@@ -125,6 +127,7 @@
   --text-body: 15px;
   --text-small: 13px;
   --text-heading: 17px;
+  --text-subtitle: 19px;
   --text-title: 24px;
 
   /* Hover and press only. Larger movement uses the springs in src/ui/motion.ts. */

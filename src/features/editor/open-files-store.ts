@@ -22,6 +22,14 @@ export interface OpenFile {
   scroll: StateEffect<unknown> | null;
 }
 
+/** Lines count from 1, columns from 0. */
+export interface Target {
+  path: string;
+  line: number;
+  column: number;
+  length: number;
+}
+
 /** What is kept between launches, with the changes nobody saved yet. */
 interface Session {
   paths: string[];
@@ -80,6 +88,8 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
   const error = shallowRef<string | null>(null);
   /** A file with unsaved changes that waits for a yes before it closes. */
   const pendingClose = shallowRef<string | null>(null);
+  /** Where to go in a file, once it is shown. */
+  const target = shallowRef<Target | null>(null);
   /** The project of these files. */
   let folder: string | null = null;
   let timer: number | undefined;
@@ -108,7 +118,7 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
     }
   }
 
-  function open(path: string): Promise<void> {
+  function open(path: string, place?: Omit<Target, "path">): Promise<void> {
     return attempt(async () => {
       if (!files.has(path)) {
         const root = folder;
@@ -117,6 +127,7 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
         if (root !== folder) return; // Another project was opened meanwhile.
         if (!files.has(path)) files.set(path, file);
       }
+      target.value = place ? { path, ...place } : null;
       activate(path);
     });
   }
@@ -140,6 +151,22 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
       Object.assign(file, { saved: doc, version: written.version, issue: null });
       storeSoon();
     });
+  }
+
+  /** Checks or clears a task of a Markdown file. The line counts from 0. */
+  function toggleTask(path: string, index: number): void {
+    const file = files.get(path);
+    if (!file || index >= file.doc.lines) return;
+    const { from, text } = file.doc.line(index + 1);
+    const box = /^[\s>]*(?:[-*+]|\d+[.)])\s+\[([ xX])\]/.exec(text);
+    if (!box) return;
+    const end = from + box[0].length - 1;
+    const changes = { from: end - 1, to: end, insert: box[1] === " " ? "x" : " " };
+    if (file.state) {
+      file.state = file.state.update({ changes }).state;
+      file.doc = file.state.doc;
+    } else file.doc = file.doc.replace(changes.from, changes.to, Text.of([changes.insert]));
+    storeSoon();
   }
 
   function requestClose(path: string): void {
@@ -265,8 +292,7 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
     for (const file of restored) {
       if (file && !files.has(file.path)) files.set(file.path, file);
     }
-    activePath.value ??=
-      session.active && files.has(session.active) ? session.active : ([...files.keys()][0] ?? null);
+    activePath.value ??= session.active && files.has(session.active) ? session.active : ([...files.keys()][0] ?? null);
   }
 
   watch(
@@ -290,6 +316,8 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
     activePath,
     error,
     pendingClose,
+    target,
+    toggleTask,
     open,
     activate,
     save,

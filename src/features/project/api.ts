@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import type { TextQuery } from "../../ui/SearchOptions.vue";
 
 /** Mirrors `src-tauri/src/project`. A project is named by the full path of its folder. */
 
@@ -15,6 +16,24 @@ export interface Entry {
   name: string;
   path: string;
   isFolder: boolean;
+}
+
+/** Mirrors `src-tauri/src/project/search.rs`. */
+export interface Match {
+  /** From 1. */
+  line: number;
+  column: number;
+  length: number;
+  /** The line around it, shortened. */
+  before: string;
+  found: string;
+  after: string;
+}
+
+export interface Found {
+  files: { path: string; matches: Match[] }[];
+  /** There is more than what is listed. */
+  isCut: boolean;
 }
 
 export interface TextFile {
@@ -61,6 +80,10 @@ export function filesOf(project: string) {
     entries: (folder: string) => invoke<Entry[]>("project_entries", { project, folder }),
     all: () => invoke<string[]>("project_files", { project }),
     read: (path: string) => invoke<TextFile>("project_read", { project, path }),
+    /** An address that an image element can show. */
+    picture: (path: string) => invoke<string>("project_picture", { project, path }),
+    /** A new search ends the one before, which then finds only a part. */
+    search: (query: TextQuery) => invoke<Found>("project_search", { project, query }),
     /** With a version, saves only when the file is still that version. */
     write: (path: string, text: string, version: string | null) =>
       invoke<Written>("project_write", { project, path, text, version }),

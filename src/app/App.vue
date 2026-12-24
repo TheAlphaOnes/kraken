@@ -19,9 +19,11 @@ import { useOpenFilesStore } from "../features/editor/open-files-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
 import FileTree from "../features/project/FileTree.vue";
 import OpenProject from "../features/project/OpenProject.vue";
+import ProjectSearch from "../features/project/ProjectSearch.vue";
+import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
-import { hasMainModifier } from "../lib/platform";
+import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import ProjectList from "./ProjectList.vue";
@@ -58,9 +60,23 @@ const openFiles = useOpenFilesStore();
 const { activePath } = storeToRefs(openFiles);
 const { open, handleRename, handleRemoval } = openFiles;
 
-function openFile(path: string) {
+function openFile(path: string, place?: Match) {
   activeView.value = "editor";
-  void open(path);
+  void open(path, place && { line: place.line, column: place.column, length: place.length });
+}
+
+const editor = useTemplateRef<{ selectedText: () => string }>("editor");
+const search = useTemplateRef("search");
+/** The search takes the place of the file tree. */
+const isSearching = shallowRef(false);
+
+async function searchProject() {
+  const text = editor.value?.selectedText();
+  activeView.value = "editor";
+  shell.value?.showRight();
+  isSearching.value = true;
+  await nextTick(); // A hidden field cannot take the focus.
+  void search.value?.focus(text);
 }
 
 /** Puts the comments in the message box of the open chat. The user sends them. */
@@ -89,15 +105,20 @@ watch(requested, (command) => command !== null && (activeView.value = "terminal"
 
 async function findFile() {
   activeView.value = "editor";
+  isSearching.value = false;
   shell.value?.showRight();
   await nextTick(); // A hidden tree cannot take the focus.
   tree.value?.focusSearch();
 }
 
 function handleShortcut(event: KeyboardEvent) {
-  if (!hasMainModifier(event) || event.shiftKey || event.altKey || event.code !== "KeyP") return;
+  if (!hasMainModifier(event) || event.altKey) return;
+  if (event.code === "KeyP" && !event.shiftKey) void findFile();
+  // In a terminal of Windows and Linux, these keys look in its output.
+  else if (event.code === "KeyF" && event.shiftKey && (isMac || activeView.value !== "terminal")) void searchProject();
+  else return;
   event.preventDefault();
-  void findFile();
+  event.stopPropagation();
 }
 
 // Before the editor and the terminal, which have their own use for these keys.
@@ -135,7 +156,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         </ChatView>
         <OpenProject v-else text="An agent works in a folder of yours." />
       </template>
-      <EditorView v-else-if="activeView === 'editor'" />
+      <EditorView v-else-if="activeView === 'editor'" ref="editor" />
       <ChangesView
         v-else-if="activeView === 'changes'"
         :agent="chat?.setup.agent"
@@ -152,12 +173,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
     <template #right>
       <!-- Stays in place, so that its open folders do too. -->
       <FileTree
-        v-show="activeView === 'editor'"
+        v-show="activeView === 'editor' && !isSearching"
         ref="tree"
         :active-path="activePath"
+        @search="searchProject"
         @open="openFile"
         @renamed="handleRename"
         @removed="handleRemoval"
+      />
+      <!-- Keeps its results while other views are open. -->
+      <ProjectSearch
+        v-if="folder"
+        v-show="activeView === 'editor' && isSearching"
+        ref="search"
+        @open="openFile"
+        @close="isSearching = false"
       />
       <Scratchpad v-if="activeView === 'agent' && openPath" :key="openPath" :project="openPath" />
       <ChangedFiles v-else-if="activeView === 'changes'" :agent="chat?.setup.agent" />

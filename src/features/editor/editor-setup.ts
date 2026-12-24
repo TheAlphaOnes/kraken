@@ -36,17 +36,6 @@ const COVERED_BELOW = 112;
 const language = new Compartment();
 const wrapping = new Compartment();
 
-const SEARCH_LABELS = {
-  next: "Next",
-  previous: "Previous",
-  all: "Select all",
-  "match case": "Match case",
-  regexp: "Pattern",
-  "by word": "Whole word",
-  replace: "Replace",
-  "replace all": "Replace all",
-};
-
 // The same tokens as the code in the chat, so themes change both.
 const colors = HighlightStyle.define([
   { tag: [t.keyword, t.modifier, t.operatorKeyword, t.tagName], color: "var(--code-token-keyword)" },
@@ -93,65 +82,15 @@ const look = EditorView.theme(
       { background: "var(--terminal-selection)" },
     ".cm-selectionMatch": { background: "var(--bg-selected)" },
     "&.cm-focused .cm-matchingBracket, .cm-matchingBracket": {
-      background: "var(--bg-selected)",
-      outline: "1px solid var(--border-strong)",
+      background: "var(--bg-pressed)",
     },
     ".cm-nonmatchingBracket": { color: "var(--text-danger)" },
-    ".cm-searchMatch": { background: "var(--bg-selected)", outline: "1px solid var(--border-strong)" },
+    ".cm-searchMatch": { borderRadius: "2px", background: "var(--bg-match)" },
     ".cm-searchMatch-selected": { background: "var(--accent)", color: "var(--text-on-accent)" },
     ".cm-searchMatch-selected *": { color: "inherit" },
 
-    ".cm-panels": { background: "var(--bg-panel)", color: "var(--text-primary)" },
-    ".cm-panels-top": { borderBottom: "1px solid var(--border-default)" },
-    ".cm-panel.cm-search": {
-      display: "flex",
-      flexWrap: "wrap",
-      alignItems: "center",
-      gap: "var(--space-1)",
-      padding: "var(--space-2) 40px var(--space-2) var(--space-2)",
-      font: "var(--text-small) var(--font-ui)",
-    },
-    ".cm-panel.cm-search br": { flexBasis: "100%", height: "0", content: "''" },
-    ".cm-panel.cm-search label": {
-      display: "flex",
-      alignItems: "center",
-      gap: "var(--space-1)",
-      margin: "0 var(--space-1)",
-      color: "var(--text-secondary)",
-      fontSize: "12px",
-    },
-    ".cm-panel.cm-search input[type=checkbox]": { margin: "0", accentColor: "var(--accent)" },
-    ".cm-textfield": {
-      width: "220px",
-      height: "28px",
-      margin: "0",
-      padding: "0 var(--space-2)",
-      border: "1px solid var(--border-default)",
-      borderRadius: "var(--radius-small)",
-      background: "var(--bg-raised)",
-      color: "var(--text-primary)",
-      fontSize: "var(--text-small)",
-    },
-    ".cm-textfield:focus": { outline: "none", borderColor: "var(--border-strong)" },
-    ".cm-button": {
-      height: "28px",
-      margin: "0",
-      padding: "0 var(--space-2)",
-      border: "0",
-      borderRadius: "var(--radius-small)",
-      background: "none",
-      color: "var(--text-secondary)",
-      fontSize: "12px",
-    },
-    ".cm-button:hover": { background: "var(--bg-hover)", color: "var(--text-primary)" },
-    ".cm-panel.cm-search [name=close]": {
-      top: "var(--space-2)",
-      right: "var(--space-2)",
-      width: "28px",
-      height: "28px",
-      color: "var(--text-secondary)",
-      fontSize: "18px",
-    },
+    /* FindPanel.vue shows it. CodeMirror needs a panel of its own to mark the matches. */
+    ".cm-panels": { display: "none" },
     ".cm-tooltip": {
       border: "0",
       borderRadius: "var(--radius-medium)",
@@ -182,7 +121,7 @@ function indentationOf(doc: Text): string {
   return "  ";
 }
 
-export function createState(doc: Text, openTexts: () => Text[], onUpdate: (state: EditorState) => void): EditorState {
+export function createState(doc: Text, openTexts: () => Text[]): EditorState {
   const extensions: Extension = [
     lineNumbers(),
     foldGutter({ openText: "⌄", closedText: "›" }),
@@ -208,8 +147,7 @@ export function createState(doc: Text, openTexts: () => Text[], onUpdate: (state
       },
     }),
     highlightSelectionMatches(),
-    search({ top: true }),
-    EditorState.phrases.of(SEARCH_LABELS),
+    search({ createPanel: () => ({ dom: document.createElement("div") }) }),
     scrollPastEnd(),
     EditorView.scrollMargins.of(() => ({ bottom: COVERED_BELOW })),
     syntaxHighlighting(colors),
@@ -228,7 +166,6 @@ export function createState(doc: Text, openTexts: () => Text[], onUpdate: (state
       indentWithTab,
     ]),
     EditorView.contentAttributes.of({ "aria-label": "Code", spellcheck: "false" }),
-    EditorView.updateListener.of((update) => onUpdate(update.state)),
   ];
   return EditorState.create({ doc, extensions });
 }

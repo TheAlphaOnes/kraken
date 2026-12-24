@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import Button from "../../ui/Button.vue";
 import type { Approval, Choice } from "./conversation";
-import CodeBlock from "./markdown/CodeBlock.vue";
+import CodeBlock from "../../ui/markdown/CodeBlock.vue";
 
 const { agent, approval } = defineProps<{
   agent: string;
