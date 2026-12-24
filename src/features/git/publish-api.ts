@@ -25,6 +25,15 @@ export interface Conflict {
   hasMarks: boolean;
 }
 
+/** Some hunks of a file. */
+export interface Part {
+  path: string;
+  /** As it was when the user chose. A file with another one by now is refused. */
+  patch: string;
+  /** Their places in the patch, from 0. */
+  hunks: number[];
+}
+
 export type Way = "merge" | "rebase";
 
 /** In words, for the user. */
@@ -35,13 +44,15 @@ export function publishOf(project: string) {
   return {
     /** Begins a repository in a folder that is in none. */
     init: () => invoke<void>("git_init", { project }),
-    /** Commits these files and nothing else. Returns the name of the commit. */
-    commit: (branch: string, paths: string[], message: string) =>
-      invoke<string>("git_commit", { project, branch, paths, message }),
+    /** Commits these files, or only parts of them, and nothing else. Returns the name of the commit. */
+    commit: (branch: string, paths: string[], parts: Part[], message: string) =>
+      invoke<string>("git_commit", { project, branch, paths, parts, message }),
     /** Takes the last commit back. Its changes stay in the files. */
     undoCommit: (commit: string) => invoke<void>("git_undo_commit", { project, commit }),
     /** Makes files as in the last commit. Returns a snapshot from just before. */
     discard: (paths: string[]) => invoke<string>("git_discard", { project, paths }),
+    /** The same for some hunks of one file. */
+    discardPart: (part: Part) => invoke<string>("git_discard_part", { project, part }),
     /** Goes on with a merge or a rebase that stopped. False when it stopped again. */
     finish: () => invoke<boolean>("git_finish", { project }),
     /** Goes back to before it. */
@@ -58,7 +69,7 @@ export function publishOf(project: string) {
     /** Brings the commits of both sides together. False when it stopped at a conflict. */
     join: (branch: string, way: Way) => invoke<boolean>("git_join", { project, branch, way }),
     /** An agent writes the message for these files, with a small model. */
-    writeCommit: (agent: string, paths: string[], credits: boolean) =>
-      invoke<string>("agent_write_commit", { project, agent, paths, credits }),
+    writeCommit: (agent: string, paths: string[], parts: Part[], credits: boolean) =>
+      invoke<string>("agent_write_commit", { project, agent, paths, parts, credits }),
   };
 }

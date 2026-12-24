@@ -20,7 +20,7 @@ const emit = defineEmits<{ ask: [text: string] }>();
 
 const changes = useChangesStore();
 const publish = usePublishStore();
-const { scope, files, active, chosen, comments, picked } = storeToRefs(changes);
+const { scope, files, active, chosen, comments, picked, parts } = storeToRefs(changes);
 const { sync } = storeToRefs(useSyncStore());
 /** Nothing to choose: another comparison, or a merge that is only finished as a whole. */
 const isFixed = computed(() => scope.value !== null || Boolean(sync.value?.unfinished));
@@ -58,7 +58,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
       <CheckBox
         v-if="files?.length && !isFixed"
         class="all"
-        :on="picked.length === files.length"
+        :on="picked.length === files.length && parts.length === 0"
         :some="picked.length > 0"
         aria-label="Commit all files"
         title="All files of the next commit"
@@ -87,7 +87,8 @@ function handleKey(event: KeyboardEvent, file: Change) {
         <CheckBox
           v-if="!isFixed"
           class="pick"
-          :on="changes.isPicked(file.path)"
+          :on="changes.isPicked(file.path) && !changes.partOf(file.path)"
+          :some="changes.isPicked(file.path)"
           tabindex="-1"
           :aria-label="`Commit ${file.path}`"
           @toggle="changes.pick(file.path)"
@@ -128,7 +129,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
       </li>
     </ul>
     <p v-else-if="files?.length" class="empty">Nothing matches your search.</p>
-    <CommitBox v-if="!scope" class="bottom" :paths="picked" :agent="agent" @ask="emit('ask', $event)" />
+    <CommitBox v-if="!scope" class="bottom" :paths="picked" :parts="parts" :agent="agent" @ask="emit('ask', $event)" />
     <ConfirmDialog
       v-if="discarding"
       title="Discard these changes?"

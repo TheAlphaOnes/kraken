@@ -185,7 +185,7 @@ mod tests {
         let listed = git::changes(&root).unwrap().unwrap();
         assert_eq!(listed.len(), 2, "each file once: {listed:?}");
         let all = ["a.txt".to_owned(), "side.txt".to_owned()];
-        assert!(commit(&root, "main", &all, "x").unwrap_err().contains("A merge is not finished"));
+        assert!(commit(&root, "main", &all, &[], "x").unwrap_err().contains("A merge is not finished"));
         assert!(discard(&root, &all).is_err());
         assert!(finish(&root).unwrap_err().contains("marks of a conflict"));
         repo.git(&["add", "app/a.txt"]);
@@ -212,7 +212,7 @@ mod tests {
         repo.git(&["switch", "-q", "side"]);
         stops(&repo, &["rebase", "main"]);
         assert_eq!(found(&root).0, Some(Unfinished::Rebase));
-        assert!(commit(&root, "side", &["a.txt".to_owned()], "x").unwrap_err().contains("A rebase is not finished"));
+        assert!(commit(&root, "side", &["a.txt".to_owned()], &[], "x").unwrap_err().contains("A rebase is not finished"));
         repo.write("app/a.txt", "main and side\n");
         assert!(!finish(&root).unwrap(), "the second commit has a conflict too");
         assert_eq!(found(&root).1, [("a.txt".into(), true)]);

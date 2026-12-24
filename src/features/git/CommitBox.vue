@@ -10,7 +10,7 @@ import { useGitStore } from "../project/git-store";
 import { useProjectStore } from "../project/project-store";
 import { useGithubStore } from "./github-store";
 import { actionsFor, nextAction, openPullRequest, type ActionId, type State } from "./next-step";
-import type { Way } from "./publish-api";
+import type { Part, Way } from "./publish-api";
 import { usePublishStore } from "./publish-store";
 import JoinStep from "./JoinStep.vue";
 import PublishStep from "./PublishStep.vue";
@@ -19,8 +19,10 @@ import { useSyncStore } from "./sync-store";
 import UnfinishedStep from "./UnfinishedStep.vue";
 
 /** The message for the chosen files, and the one button that does what comes next. */
-const { paths, agent } = defineProps<{
+const { paths, parts, agent } = defineProps<{
   paths: string[];
+  /** Those of the files that are not chosen as a whole. */
+  parts: Part[];
   /** The id of the agent that can write the message. */
   agent?: string;
 }>();
@@ -78,8 +80,8 @@ function start(id: ActionId) {
 
 async function run(id: ActionId, newBranch?: string) {
   asked.value = null;
-  if (id === "commit") await publish.commit(paths);
-  else if (id === "commitAndPush") await publish.commitAndPush(paths, newBranch);
+  if (id === "commit") await publish.commit(paths, parts);
+  else if (id === "commitAndPush") await publish.commitAndPush(paths, parts, newBranch);
   else if (id === "push") await publish.push(newBranch);
   else await publish.pull();
 }
@@ -140,7 +142,7 @@ function closeMenu(cancelled: boolean) {
 
 async function write() {
   if (!agent) return;
-  const text = await publish.writeMessage(agent, paths);
+  const text = await publish.writeMessage(agent, paths, parts);
   if (text === null || !field.value) return;
   field.value.focus();
   field.value.select();
