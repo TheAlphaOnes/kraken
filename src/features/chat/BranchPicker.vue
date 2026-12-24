@@ -221,9 +221,9 @@ function handleKey(event: KeyboardEvent) {
 <style scoped src="../../ui/picker-menu.css"></style>
 <style scoped>
 .menu {
-  right: 0;
+  left: 0;
   width: 300px;
-  transform-origin: bottom right;
+  transform-origin: bottom left;
 }
 
 .search {
