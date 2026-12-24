@@ -30,13 +30,14 @@ import ProjectList from "./ProjectList.vue";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import ViewStage from "./ViewStage.vue";
-import type { ViewId } from "./views";
+import { isOwnView, type ViewId } from "./views";
 
 // Loaded on first use, because the drawing engine is large.
 const DiagramView = defineAsyncComponent(() => import("../features/diagrams/DiagramView.vue"));
 const TerminalView = defineAsyncComponent(() => import("../features/terminal/TerminalView.vue"));
 const SettingsView = defineAsyncComponent(() => import("../features/settings/SettingsView.vue"));
 const UsageView = defineAsyncComponent(() => import("../features/usage/UsageView.vue"));
+const ToolboxView = defineAsyncComponent(() => import("../features/toolbox/ToolboxView.vue"));
 const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vue"));
 const ChangesView = defineAsyncComponent(() => import("../features/changes/ChangesView.vue"));
 const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
@@ -92,9 +93,9 @@ function showChat() {
   isCloning.value = false;
 }
 
-/** The settings and the usage belong to no project. The other views show the one that is open. */
+/** Some views belong to no project. The other views show the one that is open. */
 function showProject() {
-  if (activeView.value === "settings" || activeView.value === "usage") activeView.value = "agent";
+  if (isOwnView(activeView.value)) activeView.value = "agent";
 }
 
 // These can be asked for from any view.
@@ -166,6 +167,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
       <UsageView v-else-if="activeView === 'usage'" />
+      <ToolboxView v-else-if="activeView === 'toolbox'" />
       <SettingsView v-else />
     </ViewStage>
 

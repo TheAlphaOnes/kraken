@@ -6,12 +6,12 @@ import { useGithubStore } from "../features/git/github-store";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { terminalApi } from "../features/terminal/api";
 import { titleOf, useTerminalsStore } from "../features/terminal/terminals-store";
-import { SETTINGS_VIEW, USAGE_VIEW, VIEWS, type ViewId } from "./views";
+import { SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, VIEWS, type ViewId } from "./views";
 
 /** Connects the chat to the rest of the app, which it does not know. */
 
 export function useChatActions(activeView: Ref<ViewId>): ChatAction[] {
-  return [...VIEWS.filter(({ id }) => id !== "agent"), USAGE_VIEW, SETTINGS_VIEW].map(
+  return [...VIEWS.filter(({ id }) => id !== "agent"), TOOLBOX_VIEW, USAGE_VIEW, SETTINGS_VIEW].map(
     ({ id, label, icon }) => ({
       name: label.toLowerCase(),
       description: `Open ${label.toLowerCase()}`,
