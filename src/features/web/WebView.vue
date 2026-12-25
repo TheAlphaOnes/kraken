@@ -60,6 +60,7 @@ function enter() {
   isTyping.value = false;
   typed.value = url;
   field.value?.blur();
+  isEntering = true;
   if (!active.value) store.create(url);
   else void store.go(active.value.id, url);
 }
@@ -104,6 +105,8 @@ let placed = "";
 let last = "";
 let frame = 0;
 let isAsking = false;
+/** After an address, the keys are for the page. */
+let isEntering = false;
 
 /** The page lies above the app, so it has to follow its place here: a sidebar that opens, the window, a menu. */
 function follow() {
@@ -120,10 +123,17 @@ function follow() {
   isAsking = true;
   const { x, y, width, height } = box;
   const asked = isWanted
-    ? store.load(page.id).then(() => webApi.show(page.id, { x, y, width, height }))
+    ? store.load(page.id).then(() => {
+        if (isShown.value) return webApi.show(page.id, { x, y, width, height });
+      })
     : webApi.hideAll();
   asked
-    .then(() => (placed = next))
+    .then(() => {
+      placed = next;
+      if (!isWanted || !isEntering) return;
+      isEntering = false;
+      if (!isTyping.value) return webApi.focus(page.id);
+    })
     .catch(tell)
     .finally(() => (isAsking = false));
 }
@@ -282,9 +292,8 @@ onBeforeUnmount(() => {
 .room {
   display: grid;
   flex: 1;
-  place-content: center;
+  place-items: center;
   min-height: 0;
-  padding: 0;
 }
 
 .problem {

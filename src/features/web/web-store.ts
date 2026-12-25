@@ -39,7 +39,7 @@ const fresh = (page: Saved): WebPage => ({
   problem: null,
 });
 
-export const titleOf = (page: WebPage) => page.title || shortAddress(page.url) || "New page";
+export const titleOf = (page: WebPage) => (!page.problem && page.title) || shortAddress(page.url) || "New page";
 
 /** The pages live in the Rust process. They load when the user first looks at them. */
 export const useWebStore = defineStore("web", () => {
@@ -88,7 +88,7 @@ export const useWebStore = defineStore("web", () => {
   }
 
   async function go(id: string, url: string) {
-    update(id, { url, title: "", problem: null, isLoading: true });
+    update(id, { url, problem: null, isLoading: true });
     probe(id, url);
     try {
       if (!(await ensure(id, url))) await webApi.go(id, url);
@@ -114,8 +114,12 @@ export const useWebStore = defineStore("web", () => {
   async function step(id: string, step: Step) {
     const page = all.get(id);
     if (!page?.url) return;
-    // The engine still has the page before the one that failed.
     if (page.problem && step === "reload") return go(id, page.url);
+    if (page.problem && step === "back") {
+      // The engine never left the page before the one that failed.
+      const before = await webApi.look(id).catch(() => null);
+      if (before?.url) return update(id, { url: before.url, problem: null });
+    }
     update(id, { problem: null });
     await webApi.step(id, step).catch(fail(id));
   }
@@ -164,7 +168,13 @@ export const useWebStore = defineStore("web", () => {
     const opening = opened.get(id);
     opened.delete(id);
     // One that never opened has nothing to close.
-    if (await opening?.then(() => true, () => false)) await webApi.close(id);
+    if (
+      await opening?.then(
+        () => true,
+        () => false,
+      )
+    )
+      await webApi.close(id);
   }
 
   function handle(event: WebEvent) {
@@ -183,8 +193,11 @@ export const useWebStore = defineStore("web", () => {
   }
 
   void webApi.onEvent(handle);
+  const hide = () => webApi.hideAll().catch((error: unknown) => console.error("Could not hide the pages.", error));
+  // Here, because the view can be gone before it looks again.
+  watch(isShown, (isShown) => !isShown && void hide(), { flush: "sync" });
   // After a reload of the app's own page, one can still lie above it.
-  void webApi.hideAll().catch((error: unknown) => console.error("Could not hide the pages.", error));
+  void hide();
 
   return {
     /** Those of the open project. */

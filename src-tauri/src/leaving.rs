@@ -61,9 +61,21 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 /// The Quit of macOS ends the program without a word, so this one takes its place.
 #[cfg(target_os = "macos")]
 pub fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, WINDOW_SUBMENU_ID};
 
     let menu = Menu::default(app)?;
+    for item in menu.items()? {
+        let MenuItemKind::Submenu(part) = item else { continue };
+        // Both have an item that closes the window with Cmd+W, before a page of the web sees the key.
+        if part.id() == WINDOW_SUBMENU_ID {
+            if let Some(last) = part.items()?.len().checked_sub(1) {
+                part.remove_at(last)?;
+            }
+        } else if part.text()? == "File" {
+            while part.remove_at(0)?.is_some() {}
+            part.append(&MenuItem::with_id(app, CLOSE, "Close", true, Some("Cmd+W"))?)?;
+        }
+    }
     if let Some(MenuItemKind::Submenu(own)) = menu.items()?.first() {
         if let Some(last) = own.items()?.len().checked_sub(1) {
             own.remove_at(last)?;
@@ -76,10 +88,12 @@ pub fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 
 #[cfg(target_os = "macos")]
 pub fn on_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
-    if event.id() == QUIT {
+    if event.id() == QUIT || (event.id() == CLOSE && !crate::web_pages::take_key(app, "KeyW")) {
         leave(app);
     }
 }
 
 #[cfg(target_os = "macos")]
 const QUIT: &str = "quit-after-saving";
+#[cfg(target_os = "macos")]
+const CLOSE: &str = "close-page-or-window";
