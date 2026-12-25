@@ -15,6 +15,7 @@ import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
+import { useDraftStore } from "./composer/draft-store";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
 import BrowserPage from "./BrowserPage.vue";
 import EditingNote from "./EditingNote.vue";
@@ -45,6 +46,7 @@ const { project, folder, doubts } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
 const agents = useAgentsStore();
 const limits = useLimitsStore();
+const drafts = useDraftStore();
 
 const agent = computed(() => agents.agentOf(chat.setup));
 watch(agent, limits.load, { immediate: true });
@@ -244,6 +246,7 @@ function startNew() {
       <p v-if="chats.error" class="notice problem" role="alert">
         {{ chats.error }}
       </p>
+      <p v-if="drafts.error" class="notice problem" role="alert">{{ drafts.error }}</p>
       <div class="facts">
         <WorkspaceRow
           v-if="chat.isLoaded"

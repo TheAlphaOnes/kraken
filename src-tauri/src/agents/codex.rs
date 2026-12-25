@@ -263,6 +263,8 @@ struct Codex {
     earlier: Option<String>,
     /// A prompt that waits until the thread is there.
     waiting: Option<Prompt>,
+    /// The user wrote while Codex went on by itself. That part stops first.
+    next: Option<Prompt>,
     turn: Option<String>,
     is_running: bool,
     is_stopping: bool,
@@ -303,6 +305,7 @@ impl Codex {
             thread: None,
             earlier: None,
             waiting: None,
+            next: None,
             turn: None,
             is_running: false,
             is_stopping: false,
@@ -346,6 +349,9 @@ impl Codex {
         self.child_threads.retain(|id| left.contains_key(id));
         self.child_names.retain(|id, _| left.contains_key(id));
         out.emit(event);
+        if let Some(prompt) = self.next.take() {
+            self.prompt(prompt, out);
+        }
     }
 
     /// The reply waits for these.
@@ -761,15 +767,38 @@ impl Codex {
     }
 
     fn end_subagent(&mut self, id: &str, failed: bool, out: &mut Output) {
-        let Some(subagent) = self.subagents.remove(id) else { return };
+        let Some(subagent) = self.remove_subagent(id, failed, out) else { return };
+        if subagent.is_left {
+            // Claude does this by itself.
+            if !self.is_running && self.subagents.is_empty() {
+                self.begin();
+                out.emit(Event::Woke);
+                self.wake_up(out);
+            }
+        } else if !self.has_subagents() && self.outcome.take().is_some() {
+            self.wake_up(out);
+        }
+    }
+
+    fn remove_subagent(&mut self, id: &str, failed: bool, out: &mut Output) -> Option<Subagent> {
+        let subagent = self.subagents.remove(id)?;
         self.ended.insert(id.to_owned());
         out.emit(Event::SubagentEnd { id: id.to_owned(), failed });
-        if !subagent.is_left && !self.has_subagents() && self.outcome.take().is_some() {
-            let prompt = std::mem::take(&mut self.wake);
-            if let Some(thread) = self.thread.clone() {
-                self.start_turn(&thread, prompt, out);
-            }
+        Some(subagent)
+    }
+
+    fn wake_up(&mut self, out: &mut Output) {
+        let prompt = std::mem::take(&mut self.wake);
+        if let Some(thread) = self.thread.clone() {
+            self.start_turn(&thread, prompt, out);
         }
+    }
+
+    fn begin(&mut self) {
+        self.is_running = true;
+        self.is_stopping = false;
+        self.text_item = None;
+        self.problem.clear();
     }
 
     fn subagent_activity(&mut self, item: &Value, out: &mut Output) {
@@ -991,10 +1020,12 @@ impl Protocol for Codex {
     }
 
     fn prompt(&mut self, prompt: Prompt, out: &mut Output) {
-        self.is_running = true;
-        self.is_stopping = false;
-        self.text_item = None;
-        self.problem.clear();
+        self.stop(out);
+        if self.is_running {
+            self.next = Some(prompt);
+            return;
+        }
+        self.begin();
         match self.thread.clone() {
             Some(thread) => self.start_turn(&thread, prompt, out),
             None => self.waiting = Some(prompt),
@@ -1056,11 +1087,20 @@ impl Protocol for Codex {
             let params = json!({ "threadId": id, "turnId": turn });
             out.send(self.calls.call(Call::Other, "turn/interrupt", params));
         }
-        self.end_subagent(id, true, out);
+        if subagent.is_left {
+            // The user wants less work, so this wakes nobody.
+            self.remove_subagent(id, true, out);
+        } else {
+            self.end_subagent(id, true, out);
+        }
         true
     }
 
     fn stop(&mut self, out: &mut Output) {
+        if self.next.take().is_some() {
+            // It has an end of its own.
+            out.emit(Event::Done);
+        }
         if self.waiting.take().is_some() {
             self.finish(Event::Done, out);
         } else if self.is_running {
@@ -1409,6 +1449,23 @@ mod tests {
         assert_eq!(out.messages[0]["params"], json!({ "threadId": "C", "turnId": "V" }));
         assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: true }]);
         assert!(receive(&mut codex, says).events.is_empty());
+        assert!(!codex.is_running, "a stop by the user wakes nobody");
+
+        let mut codex = launched();
+        codex.stop(&mut Output::default());
+        let completed = |thread: &str| of("turn/completed", thread, json!({ "status": "completed" }));
+        let out = receive(&mut codex, completed("C"));
+        assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: false }, Event::Woke]);
+        assert_eq!(out.messages[0]["params"]["input"][0]["text"], SUBAGENTS_ENDED);
+        // The user writes at the same moment.
+        receive(&mut codex, of("turn/started", "T", json!({ "id": "W" })));
+        let mut out = Output::default();
+        codex.prompt(Prompt { text: "Hi".into(), ..Prompt::default() }, &mut out);
+        assert_eq!((&out.messages[..].len(), &out.messages[0]["method"]), (&1, &json!("turn/interrupt")));
+        let out = receive(&mut codex, of("turn/completed", "T", json!({ "status": "interrupted" })));
+        assert_eq!(out.events, [Event::Done]);
+        assert_eq!(out.messages[0]["params"]["input"][0]["text"], "Hi");
+        assert_eq!(receive(&mut codex, completed("T")).events, [Event::Done]);
     }
 
     #[test]

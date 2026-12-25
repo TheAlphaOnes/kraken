@@ -2,6 +2,7 @@ import { createPinia } from "pinia";
 import { createApp } from "vue";
 import App from "./app/App.vue";
 import { showWindow } from "./app/shell/window-controls";
+import { useDraftStore } from "./features/chat/composer/draft-store";
 import { useThemesStore } from "./features/themes/themes-store";
 import { watchLeaving } from "./lib/leaving";
 import { useSettingsStore } from "./lib/settings";
@@ -17,5 +18,10 @@ useThemesStore().start();
 useSettingsStore();
 markScrolling();
 watchLeaving();
-app.mount("#app");
-showWindow();
+// The message box takes its text when it is made.
+void useDraftStore()
+  .load()
+  .then(() => {
+    app.mount("#app");
+    showWindow();
+  });
