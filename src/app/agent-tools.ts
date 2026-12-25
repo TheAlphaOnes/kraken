@@ -23,7 +23,7 @@ const wordOf = (input: Input, key: string) => {
 
 /**
  * The tools of the app for the agents. Keep in step with `src-tauri/src/agents/app_tools.rs`, which describes them.
- * They ask the user nothing, so none may do more than draw and show.
+ * They ask the user nothing, so none may do more than draw, show and add notes.
  */
 export function setUpAgentTools(activeView: Ref<ViewId>): void {
   const chats = useChatsStore();
@@ -146,6 +146,17 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
       return draw(chat, input, name);
     }
     if (tool === "app_read_drawing") return read(chat, name);
+    if (tool === "app_read_notes") {
+      const { readNotes } = await import("../features/scratchpad/notes");
+      return (await readNotes(chat.project)) || "The scratchpad is empty.";
+    }
+    if (tool === "app_add_notes") {
+      const text = wordOf(input, "text");
+      if (!text) throw new Error("There is nothing to add.");
+      const { addNotes } = await import("../features/scratchpad/notes");
+      await addNotes(chat.project, text);
+      return "It stands at the end of the scratchpad.";
+    }
     if (tool === "app_show") return show(chat, input);
     if (tool === "app_open_terminal") return openTerminal(chat, wordOf(input, "command") ?? "");
     if (tool === "app_read_terminal") return readTerminal(chat, Number(input.terminal));

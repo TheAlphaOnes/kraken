@@ -7,6 +7,7 @@ import { baseName, useProjectStore } from "../features/project/project-store";
 import { serversApi } from "../features/toolbox/servers/api";
 import { terminalApi } from "../features/terminal/api";
 import { titleOf, useTerminalsStore } from "../features/terminal/terminals-store";
+import { useWebStore } from "../features/web/web-store";
 import { GITHUB_VIEW, SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, VIEWS, type ViewId } from "./views";
 
 /** Connects the chat to the rest of the app, which it does not know. */
@@ -25,6 +26,47 @@ export function useChatActions(activeView: Ref<ViewId>): ChatAction[] {
   );
 }
 
+/** The apps that an agent can use, and what it hears when the user names one. The tools are in `agent-tools.ts`. */
+const APPS: { id: string; label: string; note: string; use: () => string }[] = [
+  {
+    id: "draw",
+    label: "Draw",
+    note: "Make or change a drawing",
+    use: () => "Use the drawings of KrakenCode for this: app_draw makes and changes one, app_read_drawing reads one.",
+  },
+  {
+    id: "notes",
+    label: "Scratchpad",
+    note: "Read your notes and add to them",
+    use: () =>
+      "With “Scratchpad” I mean my notes in KrakenCode. app_read_notes reads them, and app_add_notes writes at their end.",
+  },
+  {
+    id: "terminal",
+    label: "Terminal",
+    note: "Prepare a command for you",
+    use: () =>
+      "Use a terminal of KrakenCode for this: app_open_terminal writes a command that I run, and app_read_terminal reads what it printed.",
+  },
+  {
+    id: "web",
+    label: "Browser",
+    note: "Show a page beside the chat",
+    use: () => {
+      const url = useWebStore().active?.url;
+      const open = url ? ` The page that I have open there is ${url}.` : "";
+      return `With “Browser” I mean the one in KrakenCode. app_show opens a page of localhost there. To use a page yourself, take the tools of the server “browser” when you have them.${open}`;
+    },
+  },
+  {
+    id: "changes",
+    label: "Changes",
+    note: "What is not committed yet",
+    use: () =>
+      "With “Changes” I mean what is not committed yet. Read it with git, and show it to me with app_show when that helps.",
+  },
+];
+
 /** The MCP servers that the agent has. */
 async function findServers(agent: string): Promise<Mention[]> {
   const project = useProjectStore().openPath;
@@ -38,7 +80,11 @@ async function findServers(agent: string): Promise<Mention[]> {
     kind: "server",
     id: name,
     label: name,
-    note: needsSignIn ? "Needs you to sign in, in the toolbox" : isOwn ? "From the settings of the agent" : "From the toolbox",
+    note: needsSignIn
+      ? "Needs you to sign in, in the toolbox"
+      : isOwn
+        ? "From the settings of the agent"
+        : "From the toolbox",
   }));
 }
 
@@ -48,6 +94,7 @@ export async function findMentions(agent: string): Promise<Mention[]> {
   const drawings = useDrawingsStore();
   const [servers, files] = await Promise.all([findServers(agent), useProjectStore().listFiles()]);
   return [
+    ...APPS.map(({ id, label, note }) => ({ kind: "app" as const, id, label, note })),
     ...servers,
     ...useTerminalsStore().tabs.map((tab) => ({
       kind: "terminal" as const,
@@ -78,8 +125,9 @@ export function commentsAsContent(comments: Comment[]): (string | Mention)[] {
   });
 }
 
-/** An agent can open a file, but it cannot see a terminal. */
+/** An agent can open a file, but it cannot see a terminal, and does not know the apps. */
 export async function readMention(mention: Mention): Promise<Mention> {
+  if (mention.kind === "app") return { ...mention, text: APPS.find(({ id }) => id === mention.id)?.use() };
   if (mention.kind !== "terminal") return mention;
   // A terminal that was closed meanwhile has nothing to show.
   const text = await terminalApi.text(Number(mention.id)).catch(() => "It was closed.");

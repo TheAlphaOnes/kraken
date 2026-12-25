@@ -34,14 +34,16 @@ export const SIDE_APPS: readonly SideApp[] = [
   { id: "terminal", label: "Terminal", icon: TerminalSquare, view: "terminal" },
   { id: "web", label: "Browser", icon: Globe, view: "web" },
   { id: "draw", label: "Draw", icon: Brush, view: "graph" },
-  { id: "notes", label: "Scratchpad", icon: Note, isSingle: true },
   { id: "subagents", label: "Subagents", icon: Users, isSingle: true },
   { id: "pulls", label: "Pull requests", icon: Hierarchy },
   { id: "issues", label: "Issues", icon: Bug },
 ];
 
+/** Beside every view by itself, so the user never opens it. */
+export const SCRATCHPAD: SideApp = { id: "notes", label: "Scratchpad", icon: Note, isSingle: true };
+
 export const sideApp = (id: SideAppId): SideApp => SIDE_APPS.find((app) => app.id === id)!;
 
-/** What stands beside each view by itself: its own list, and the notes beside a chat. */
+/** What comes first beside each view: its own list, or the scratchpad when it has none. */
 export const homeOf = (view: ViewId): SideApp =>
-  SIDE_APPS.find((app) => app.view === view && app.id !== "chat") ?? sideApp("notes");
+  SIDE_APPS.find((app) => app.view === view && app.id !== "chat") ?? SCRATCHPAD;
