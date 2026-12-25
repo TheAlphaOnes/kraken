@@ -90,3 +90,20 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage
+
+  release:
+    # A run that somebody starts by hand only builds.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish-release.sh "$GITHUB_REF_NAME" installers
