@@ -303,7 +303,8 @@ impl Codex {
         Self {
             root: root.to_owned(),
             calls: Calls::default(),
-            settings: json!({}),
+            // Without it, most models have no tool for a to-do list.
+            settings: json!({ "tools.update_plan.enabled": true }),
             thread: None,
             earlier: None,
             waiting: None,
@@ -549,6 +550,7 @@ impl Codex {
         let item = &params["item"];
         match method {
             "turn/started" => self.turn_started(text(params, "/turn/id"), out),
+            "turn/plan/updated" if self.is_running => out.emit(Event::plan(list(params, "/plan"), "step")),
             "thread/tokenUsage/updated" => {
                 if let Some(used) = params.pointer("/tokenUsage/last/totalTokens").and_then(Value::as_u64) {
                     out.emit(Event::Context { used, size: params["tokenUsage"]["modelContextWindow"].as_u64() });
@@ -1212,7 +1214,7 @@ fn describe_changes(root: &Path, files: &[Value]) -> (String, Option<Preview>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::protocol::{PlanStep, StepStatus}, *};
 
     fn receive(codex: &mut Codex, message: Value) -> Output {
         let mut out = Output::default();
@@ -1243,6 +1245,18 @@ mod tests {
         assert_eq!(receive(&mut codex, delta("b")).events.len(), 2, "a gap between two texts");
         let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "completed" } } });
         assert_eq!(receive(&mut codex, end).events, [Event::Done]);
+    }
+
+    /// The shapes are from Codex 0.177.4.
+    #[test]
+    fn tells_its_plan() {
+        let mut codex = running();
+        let plan = |thread: &str| json!({ "method": "turn/plan/updated", "params": { "threadId": thread, "turnId": "U", "explanation": null,
+            "plan": [{ "step": "Say A", "status": "completed" }, { "step": "Say B", "status": "inProgress" }, { "step": "Say C", "status": "pending" }] } });
+        let step = |text: &str, status| PlanStep { text: text.into(), status };
+        let steps = vec![step("Say A", StepStatus::Done), step("Say B", StepStatus::Working), step("Say C", StepStatus::Pending)];
+        assert_eq!(receive(&mut codex, plan("T")).events, [Event::Plan { steps }]);
+        assert!(receive(&mut codex, plan("child")).events.is_empty(), "that of a subagent");
     }
 
     /// The shapes are from Codex 0.177.4.
