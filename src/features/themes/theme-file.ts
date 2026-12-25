@@ -11,6 +11,20 @@ export const BUILT_IN_THEMES: readonly Theme[] = [
   { name: "Kraken", base: "kraken", colors: {} },
   { name: "Black", base: "black", colors: {} },
   ...[
+    palette("Sage", {
+      bg: "#1f2025", panel: "#292931", raised: "#353840",
+      text: "#e7e7e7", muted: "#b0b5ae", faint: "#929891",
+      accent: "#a2b47e", accentHover: "#b6c696", onAccent: "#1f2025",
+      red: "#e08e85", green: "#a2b47e", yellow: "#dcc48a", blue: "#8fb4c4",
+      magenta: "#c0a5c9", cyan: "#8ec2b5", orange: "#d9a57c",
+    }),
+    palette("Ember", {
+      bg: "#08080e", panel: "#181b31", raised: "#24284a",
+      text: "#ebe3d3", muted: "#b8b0a8", faint: "#9d989f",
+      accent: "#fd5b1f", accentHover: "#ff7a45", onAccent: "#141216",
+      red: "#f0787a", green: "#9fbf8a", yellow: "#e5c07a", blue: "#8c9fe0",
+      magenta: "#c79bc4", cyan: "#86bdc0", orange: "#f5a070",
+    }),
     palette("Rosé Pine", {
       bg: "#191724", panel: "#1f1d2e", raised: "#26233a",
       text: "#e0def4", muted: "#908caa", faint: "#6e6a86",
