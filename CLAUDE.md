@@ -11,6 +11,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 - `pnpm build`: type-check and build the frontend
 - `cargo check --manifest-path src-tauri/Cargo.toml`: check the Rust code
 - `cargo test --manifest-path src-tauri/Cargo.toml`: test the project files, the agents, and the terminal's input, images and text search. Add `-- --ignored` to also start the installed agents, without a prompt. `KRAKEN_AGENT` in `session.rs` asks a real model
+- Release: raise the version, write `docs/releases/v<version>.md`, push the tag `v<version>`. GitHub Actions builds and publishes it (`scripts/publish-release.sh`)
 
 ## Parts
 
