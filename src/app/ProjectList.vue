@@ -17,6 +17,7 @@ import {
   Folder,
   FolderAdd,
   FolderOpen,
+  FolderMove,
   Layers,
   Github,
   History,
@@ -340,6 +341,17 @@ async function branch(chat: Chat) {
   emit("chat");
 }
 
+async function chooseProjectOf(chat: Chat) {
+  await openChat(chat);
+  if (chats.active?.id === chat.id) sidebar.moving = chat.id;
+}
+
+/** Why a chat cannot move to another project now. */
+function staysFor(chat: Chat): string | undefined {
+  if (!chats.canMove(chat)) return chat.editing ? "You are editing a message in it" : "Its agent still works";
+  return chats.runningTasks(chat).length > 0 ? "Stop its background tasks first" : undefined;
+}
+
 async function showSubagent(chat: Chat, id: string) {
   await openChat(chat);
   if (chats.active?.id === chat.id) chats.showSubagent(chat, id);
@@ -524,6 +536,16 @@ function chatMenu(event: MouseEvent, chat: Chat) {
       : [{ label: "Open in the sidebar", icon: SidebarRight, run: () => void openAside(chat) }]),
     { label: "Rename", icon: Pen, run: () => void startRename(chat) },
     ...copies,
+    ...(available.value.size > 1
+      ? [
+          {
+            label: "Move to a project",
+            icon: FolderMove,
+            reason: staysFor(chat),
+            run: () => void chooseProjectOf(chat),
+          },
+        ]
+      : []),
     ...subagentItems,
     archiveAction(chat),
     ...(canMove.value && sidebar.order.length > 0

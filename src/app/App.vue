@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import {
+  computed,
   defineAsyncComponent,
   onBeforeUnmount,
   onMounted,
@@ -30,10 +31,12 @@ import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import { setUpAgentTools } from "./agent-tools";
+import MoveChat from "./MoveChat.vue";
 import ProjectList from "./ProjectList.vue";
 import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import { RUN_COMMAND } from "../ui/markdown/run-command";
 import LeaveQuestion from "./LeaveQuestion.vue";
+import { useSidebarStore } from "./sidebar-store";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import SideApps from "./side/SideApps.vue";
@@ -76,6 +79,7 @@ watch(
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();
+const sidebar = useSidebarStore();
 const openFiles = useOpenFilesStore();
 const { isOpen: showsWorktrees } = storeToRefs(useWorktreesStore());
 const { open } = openFiles;
@@ -114,6 +118,22 @@ function showChat() {
   activeView.value = "agent";
   isCloning.value = false;
   showsWorktrees.value = false;
+  sidebar.moving = null;
+}
+
+/** Not the open one, because its project opens another chat as soon as it has left. */
+const moving = computed(() => (sidebar.moving ? chats.chatOf(sidebar.moving) : null));
+
+/** The chat is in another project now, so that one opens. */
+async function showMoved(id: string, project: string) {
+  // The list would not show it any more.
+  if (sidebar.project) sidebar.project = project;
+  await projects.open(project);
+  if (openPath.value !== project) return; // The project says why.
+  const problem = chats.error;
+  chats.open(id);
+  chats.error = problem;
+  showChat();
 }
 
 /** A reply that ends meanwhile gets no mark, because the user sees it. */
@@ -215,6 +235,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
           :key="openPath"
           :project="openPath"
           @close="showsWorktrees = false"
+        />
+        <MoveChat
+          v-else-if="moving"
+          :key="moving.id"
+          :chat="moving"
+          @close="sidebar.moving = null"
+          @moved="showMoved(moving.id, $event)"
         />
         <ChatView
           v-else-if="chat"
