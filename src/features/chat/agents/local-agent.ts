@@ -1,6 +1,6 @@
 import { useSettingsStore } from "../../../lib/settings";
 import { terminalApi } from "../../terminal/api";
-import type { AgentEvent } from "../conversation";
+import { isOfSubagent, type AgentEvent } from "../conversation";
 import type { Agent, BackgroundTask, Connection, Listener } from "./agent";
 import { agentApi, type LocalEvent } from "./api";
 import { EventQueue } from "./event-queue";
@@ -11,6 +11,11 @@ const STOP_TIME = 5000;
 
 /** The others go to the listener at once. */
 type ReplyEvent = Exclude<LocalEvent, { type: "tasks" | "browser" }>;
+
+/** The others end a reply, or begin one. */
+type StepEvent = Exclude<ReplyEvent, { type: "done" | "failed" | "exited" | "woke" }>;
+
+const isWoke = ({ type }: ReplyEvent) => type === "woke";
 
 interface Session {
   id: number;
@@ -53,6 +58,9 @@ function connect(
     const hear = (event: LocalEvent) => {
       if (event.type === "browser") return listener.browser(event.port);
       if (event.type !== "tasks") {
+        const isBetween = !isReading && !events.has(isWoke);
+        if (isBetween && isOfSubagent(event)) return tellLater(id, event as StepEvent);
+        if (isBetween && event.type === "exited") listener.gone();
         events.push(event);
         if (event.type === "woke" && !isReading) listener.woke();
         return;
@@ -76,9 +84,20 @@ function connect(
     return { id, events };
   }
 
+  function toStep(id: number, event: StepEvent, fail: (reason: unknown) => void): AgentEvent {
+    if (event.type !== "approval") return event;
+    return { ...event, answer: (choice) => void agentApi.answer(id, event.id, choice).catch(fail) };
+  }
+
+  /** For a subagent that works longer than its reply. */
+  function tellLater(id: number, event: StepEvent) {
+    listener.later(toStep(id, event, (reason) => listener.problem(String(reason))));
+  }
+
   /** The next message goes on with the same session, in a new program. */
   function end() {
     if (!session) return;
+    listener.gone();
     session.events.push({ type: "exited", message: "This chat was closed." });
     agentApi.close(session.id).catch((reason) => console.error("Could not close the agent.", reason));
     session = null;
@@ -127,7 +146,11 @@ function connect(
     yield* read({ id, events }, signal, () => void agentApi.prompt(id, prompt).catch(fail));
   }
 
-  const isAwake = () => session?.events.has(({ type }) => type === "woke") ?? false;
+  const isAwake = () => session?.events.has(isWoke) ?? false;
+
+  async function stopSubagent(subagent: string) {
+    if (session) await agentApi.stopSubagent(session.id, subagent);
+  }
 
   async function* goOn(signal: AbortSignal): AsyncGenerator<AgentEvent> {
     if (session && isAwake()) yield* read(session, signal);
@@ -147,7 +170,7 @@ function connect(
     /** The agent can go on by itself before it sees the message. Then both are one reply, with two ends. */
     let ends = begin ? 1 : 0;
     /** The next event, or null at the end of the reply. */
-    async function next(): Promise<Exclude<ReplyEvent, { type: "done" | "failed" | "exited" | "woke" }> | null> {
+    async function next(): Promise<StepEvent | null> {
       const event = await events.next();
       if (event.type === "woke") ends += 1;
       if (event.type === "done" || event.type === "failed") ends -= 1;
@@ -165,23 +188,21 @@ function connect(
       begin?.();
       for (let event = await next(); event; event = await next()) {
         if (event.type === "session") earlier = event.id;
-        if (event.type !== "approval") yield event;
-        else {
-          const { id: approval } = event;
-          yield {
-            ...event,
-            answer: (choice) => void agentApi.answer(id, approval, choice).catch(fail),
-          };
-        }
+        yield toStep(id, event, fail);
       }
     } finally {
-      // What still arrives after a stop must not end up in the next reply.
-      while (!isOver) await next().catch(() => null);
+      // What still arrives after a stop must not end up in the next reply. Only its subagents go on.
+      while (!isOver) {
+        const event = await next().catch(() => null);
+        if (event && isOfSubagent(event)) tellLater(id, event);
+      }
+      for (const event of events.take(isOfSubagent, isWoke)) tellLater(id, event as StepEvent);
+      if (events.has(({ type }) => type === "exited")) listener.gone();
       isReading = false;
       clearTimeout(giveUp);
       signal.removeEventListener("abort", stop);
     }
   }
 
-  return { answer, goOn, isAwake, close };
+  return { answer, goOn, isAwake, stopSubagent, close };
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from "vue";
-import { ArrowLeft } from "reicon-vue";
+import { ArrowLeft, X } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { useAgentsStore } from "./agents/agents-store";
@@ -13,8 +13,14 @@ import UserMessageView from "./UserMessage.vue";
 import WorkBlock from "./WorkBlock.vue";
 
 /** What one subagent did, in place of its chat. */
-const { subagent, chatTitle, provider } = defineProps<{ subagent: Subagent; chatTitle: string; provider: string }>();
-const emit = defineEmits<{ close: [] }>();
+const { subagent, chatTitle, provider } = defineProps<{
+  subagent: Subagent;
+  chatTitle: string;
+  provider: string;
+  /** Why it could not be stopped. */
+  problem: string | null;
+}>();
+const emit = defineEmits<{ close: []; stop: [] }>();
 
 const agents = useAgentsStore();
 const setup = computed(() => agents.setupText(subagent.provider ?? provider, subagent.model, subagent.effort));
@@ -49,7 +55,9 @@ const task = computed<UserMessage>(() => ({
         <span v-else-if="subagent.status === 'failed'" class="failed">Failed</span>
         <span v-else>Done</span>
       </span>
+      <IconButton v-if="isRunning" small :icon="X" label="Stop this subagent" @click="emit('stop')" />
     </header>
+    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
     <div ref="scroller" class="scroller" @scroll.passive="onScroll">
       <div ref="content" class="messages" role="log" :aria-busy="isRunning">
         <UserMessageView :message="task" />
@@ -127,6 +135,13 @@ const task = computed<UserMessage>(() => ({
 
 .failed {
   color: var(--text-danger);
+}
+
+.problem {
+  margin: 0;
+  padding-inline: var(--space-4);
+  color: var(--text-danger);
+  font-size: var(--text-small);
 }
 
 .scroller {
