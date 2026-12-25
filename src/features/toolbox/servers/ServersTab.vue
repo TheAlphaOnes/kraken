@@ -43,6 +43,7 @@ const shown = computed(() => {
 });
 const groupOf = ({ id, project }: Server) => (id === BROWSER ? "Built in" : project ? "This project" : "All projects");
 
+/** Alone, the browser only lights up when the user points at it or comes with the keyboard. */
 const activeId = shallowRef("");
 const activeIndex = computed(() =>
   Math.max(
@@ -80,6 +81,7 @@ watch(activeIndex, () => list.value?.querySelector("[aria-selected=true]")?.scro
 async function focusList() {
   await nextTick();
   (field.value ?? list.value)?.focus({ preventScroll: true });
+  if (!hasOwn.value) activeId.value = "";
 }
 
 function goBack() {
@@ -176,6 +178,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
       :tabindex="hasOwn ? undefined : 0"
       :aria-activedescendant="hasOwn ? undefined : `${id}-${activeIndex}`"
       @mousedown.prevent
+      @focus="activeId ||= BROWSER"
       @keydown="hasOwn || handleKey($event)"
     >
       <template v-for="(server, i) in shown" :key="server.id">
@@ -185,10 +188,11 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
         <div
           :id="`${id}-${i}`"
           class="entry server"
-          :class="{ active: i === activeIndex, off: !server.isOn }"
+          :class="{ active: i === activeIndex && (hasOwn || activeId), off: !server.isOn }"
           role="option"
           :aria-selected="i === activeIndex"
           @mousemove="activeId = server.id"
+          @mouseleave="hasOwn || (activeId = '')"
           @click="step = { type: 'server', id: server.id }"
         >
           <template v-if="server.id === BROWSER">
@@ -230,6 +234,10 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
 <style scoped src="../../../ui/list-page.css"></style>
 <style scoped>
+.page {
+  padding-top: var(--space-3);
+}
+
 .top {
   display: flex;
   flex: none;
@@ -257,7 +265,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
 .name {
   flex: none;
-  width: 160px;
+  max-width: 50%;
   overflow: hidden;
   color: var(--text-primary);
   text-overflow: ellipsis;
@@ -295,7 +303,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
 .empty {
   max-width: 460px;
-  padding: var(--space-3) var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-3) var(--space-6);
 }
 
 .empty-title {

@@ -216,15 +216,12 @@ function chooseBranch(branch: string) {
 
 <style scoped src="../../ui/picker-menu.css"></style>
 <style scoped>
+/* Its parts stand in the line of the chat, so that what is above the line gets the whole width. */
 .workspace {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: center;
-  min-width: 0;
+  display: contents;
 }
 
-/* Above the row. */
+/* Above the line. */
 .notes {
   display: flex;
   flex: none;
@@ -291,7 +288,12 @@ function chooseBranch(branch: string) {
 }
 
 .neighbor {
+  flex-wrap: wrap;
   align-items: center;
+}
+
+.neighbor p {
+  flex: 1 1 220px;
 }
 
 .ways {
