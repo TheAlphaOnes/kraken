@@ -138,6 +138,12 @@ impl Projects {
         self.save(app)
     }
 
+    /// A worktree with the work of somebody else, such as a pull request. The user was asked for it.
+    fn is_foreign(&self, root: &Path) -> Result<bool, String> {
+        let state = self.lock()?;
+        Ok(root.starts_with(&state.worktrees) && [&state.trusted, &state.doubted].iter().any(|known| known.iter().any(|known| known == root)))
+    }
+
     /// A folder that is gone. Another one can take its place.
     fn forget_trust(&self, root: &Path) -> Result<(), String> {
         let mut state = self.lock()?;

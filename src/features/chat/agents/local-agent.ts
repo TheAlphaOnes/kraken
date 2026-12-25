@@ -4,7 +4,7 @@ import { isOfSubagent, type AgentEvent } from "../conversation";
 import type { Agent, BackgroundTask, Connection, Listener } from "./agent";
 import { agentApi, type LocalEvent } from "./api";
 import { EventQueue } from "./event-queue";
-import { toPrompt } from "./prompt";
+import { movedText, toPrompt } from "./prompt";
 
 /** An agent that does not stop by itself is ended after this time. */
 const STOP_TIME = 5000;
@@ -160,8 +160,11 @@ function connect(
   ): AsyncGenerator<AgentEvent> {
     // A new session knows nothing, also after a switch from another agent.
     const isNew = (session === null || isBlank) && resumed === null;
+    const written = await toPrompt(messages, isNew, home);
+    const moved = isNew && !written.command ? movedText(messages, worktree ?? project) : "";
     const prompt = {
-      ...(await toPrompt(messages, isNew, home)),
+      ...written,
+      text: [moved, written.text].filter(Boolean).join("\n\n"),
       model,
       effort,
       mode,

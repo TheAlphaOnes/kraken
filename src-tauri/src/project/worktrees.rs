@@ -460,6 +460,7 @@ pub async fn git_rename_branch(projects: State<'_, Projects>, project: String, f
     with_root(projects, project, move |root| rename_branch(root, &from, &to)).await
 }
 
+/// `source` is the folder that the chat comes from. What it holds of somebody else is also in the new one.
 #[tauri::command]
 pub async fn git_add_worktree(
     app: AppHandle,
@@ -467,16 +468,27 @@ pub async fn git_add_worktree(
     project: String,
     title: String,
     base: String,
+    source: String,
 ) -> Result<Worktree, String> {
     let (home, config) = (projects.worktrees()?, config_folder(&app)?);
+    let source = projects.root(&source)?;
+    let is_foreign = projects.is_foreign(&source)?;
     let made = with_root(projects.clone(), project, move |root| {
         let mut made = add(root, &home, &title, &base)?;
         prepare(root, &mut made, setup_of(&config, root));
+        if is_foreign {
+            hold_command(&mut made);
+        }
         Ok(made)
     })
     .await?;
     // The folder of an earlier one can have had the same name.
-    projects.forget_trust(&projects.root(&made.path)?)?;
+    let folder = projects.root(&made.path)?;
+    projects.forget_trust(&folder)?;
+    if is_foreign {
+        // The answer of the user holds for the same files here.
+        if projects.trusts(&source)? { projects.trust(&app, folder)? } else { projects.doubt(&app, folder)? }
+    }
     projects.save(&app)?;
     Ok(made)
 }
@@ -552,7 +564,7 @@ mod tests {
     use std::{os::unix::fs::symlink, process::Command};
 
     use super::{
-        super::{git::{changes, snapshot, tests::Repo}, publish::tests::ready, remote::tests::Pair},
+        super::{git::{Earlier, Scope, changes, changes_in as compared, put_back, snapshot, tests::Repo}, publish::tests::ready, remote::tests::Pair},
         *,
     };
 
@@ -573,6 +585,27 @@ mod tests {
 
     fn setup(files: &[&str], command: &str) -> Setup {
         Setup { files: files.iter().map(|file| (*file).to_owned()).collect(), command: command.to_owned() }
+    }
+
+    /// What `worktrees-store.ts` does for a chat that moves with its changes.
+    #[test]
+    fn a_new_one_can_get_what_is_not_committed() {
+        let repo = Repo::new("worktree-changes");
+        let (root, home) = (repo.root(), Home::of(&repo));
+        repo.commit();
+        repo.write("app/a.txt", "changed\n");
+        repo.write("app/src/new.txt", "new\n");
+        fs::remove_file(root.join("src/b.txt")).unwrap();
+        let commit = head(&root).unwrap().unwrap().commit.unwrap();
+        let made = add(&root, &home.0, "Move", &commit).unwrap();
+        let place = Path::new(&made.path);
+        let (before, after) = (snapshot(place).unwrap().unwrap(), snapshot(&root).unwrap().unwrap());
+        let scope = Scope::Reply { before, after: after.clone() };
+        let paths = compared(place, Some(&scope)).unwrap().unwrap().into_iter().map(|change| change.path);
+        put_back(place, paths.map(|path| Earlier { path, tree: after.clone() }).collect()).unwrap();
+        assert_eq!(changes(place).unwrap(), changes(&root).unwrap());
+        assert_eq!(fs::read_to_string(place.join("src/new.txt")).unwrap(), "new\n");
+        assert!(!place.join("src/b.txt").exists());
     }
 
     #[test]

@@ -2,6 +2,16 @@ import { readAttachment } from "../attachments";
 import { replyText, type Message, type UserMessage } from "../conversation";
 import type { Prompt } from "./api";
 
+/** A session that starts in another folder must not go on in the one from before, which the earlier messages can name. */
+export function movedText(messages: readonly Message[], place: string): string {
+  const places = messages.flatMap((message) =>
+    message.role === "agent" && message.files ? [message.files.place] : [],
+  );
+  const last = places[places.length - 1];
+  if (!last || last === place) return "";
+  return `This chat worked in ${last} before, and works in ${place} now. Read and change files only there.`;
+}
+
 /**
  * Puts the last message in words for an agent that can read files itself.
  * `home` leads to the drawings and the skills of the project, which a worktree may not have.
