@@ -208,7 +208,7 @@ export const useWebStore = defineStore("web", () => {
   }
 
   /** `isAside` opens it in the right sidebar. */
-  function create(url = settings.webHome, isAside = false) {
+  function create(url = settings.webHome, isAside = false): string | undefined {
     const project = openPath.value;
     if (!project) return;
     const id = crypto.randomUUID();
@@ -216,6 +216,7 @@ export const useWebStore = defineStore("web", () => {
     if (isAside) aside.add(id);
     else activeIds.set(project, id);
     if (url) void go(id, url);
+    return id;
   }
 
   function activate(id: string) {
@@ -320,6 +321,9 @@ export const useWebStore = defineStore("web", () => {
     aside,
     setAside,
     besideId,
+    besidePages: computed(() =>
+      [...all.values()].filter(({ id, project }) => project === openPath.value && aside.has(id)),
+    ),
     profiles,
     profileOf,
     useProfile,

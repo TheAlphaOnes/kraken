@@ -2,7 +2,7 @@ import { defineStore, storeToRefs } from "pinia";
 import { computed, shallowReactive, shallowRef, watch } from "vue";
 import { krakenOf } from "../project/kraken-api";
 import { useProjectStore } from "../project/project-store";
-import { drawingText, oldDrawings, parseDrawing, previewOf } from "./drawing-file";
+import { STOCK_BACKGROUND, drawingText, oldDrawings, parseDrawing, previewOf, type DrawingFile } from "./drawing-file";
 
 export interface Drawing {
   /** The name can change, and is the name of the file. This stays as it is until the next launch. */
@@ -114,7 +114,8 @@ export const useDrawingsStore = defineStore("drawings", () => {
   function keepOneActive(project: string): void {
     const active = activeIds.get(project) ?? "";
     if (all.has(active) && !aside.has(active)) return;
-    const { id } = drawingsOf(project).find(({ id }) => !aside.has(id)) ?? add(project, freeName(project, UNTITLED), null);
+    const { id } =
+      drawingsOf(project).find(({ id }) => !aside.has(id)) ?? add(project, freeName(project, UNTITLED), null);
     activeIds.set(project, id);
   }
 
@@ -175,8 +176,7 @@ export const useDrawingsStore = defineStore("drawings", () => {
       const drawing = all.get(id);
       if (!drawing) return; // Deleted meanwhile.
       const files = filesOf(drawing.project);
-      const written =
-        drawing.reloads === reloads ? await files.write(drawing.name, text, drawing.version) : null;
+      const written = drawing.reloads === reloads ? await files.write(drawing.name, text, drawing.version) : null;
       error.value = null;
       if (written?.type === "saved") {
         update(id, { version: written.version });
@@ -193,6 +193,42 @@ export const useDrawingsStore = defineStore("drawings", () => {
       void load();
     });
   }
+
+  /** Changes a drawing of any project, or makes it. Rejects when that fails, and then nothing has changed. */
+  function rewrite(
+    project: string,
+    wanted: string,
+    change: (elements: DrawingFile["elements"]) => DrawingFile["elements"],
+  ): Promise<{ name: string; elements: DrawingFile["elements"] }> {
+    const work = last.then(async () => {
+      const files = filesOf(project);
+      const known = await find(project, wanted);
+      const before = known && parseDrawing((await files.read(known.name)).text);
+      const name = known?.name ?? wanted;
+      const elements = change(before?.elements ?? []);
+      const color = before?.appState.viewBackgroundColor ?? STOCK_BACKGROUND;
+      const written = await files.write(name, drawingText(elements, color), known?.version);
+      if (written.type !== "saved")
+        throw new Error(`“${name}” was changed by somebody at the same time. Read it again.`);
+      return { name, elements };
+    });
+    last = work.catch(() => undefined);
+    return work;
+  }
+
+  const names = async (project: string) => (await filesOf(project).list()).map(({ name }) => name);
+
+  async function elementsOf(project: string, wanted: string): Promise<DrawingFile["elements"]> {
+    await last;
+    const known = await find(project, wanted);
+    if (!known)
+      throw new Error(`There is no drawing “${wanted}”. There are: ${(await names(project)).join(", ") || "none"}.`);
+    return parseDrawing((await filesOf(project).read(known.name)).text).elements;
+  }
+
+  /** The user writes names in many ways. */
+  const find = async (project: string, wanted: string) =>
+    (await filesOf(project).list()).find(({ name }) => name.toLowerCase() === wanted.toLowerCase());
 
   function rename(id: string, name: string): Promise<void> {
     return inOrder(async () => {
@@ -237,6 +273,10 @@ export const useDrawingsStore = defineStore("drawings", () => {
     open,
     read,
     save,
+    find,
+    names,
+    elementsOf,
+    rewrite,
     rename,
     remove,
     pathOf,

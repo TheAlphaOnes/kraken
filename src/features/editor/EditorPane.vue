@@ -78,7 +78,7 @@ function goToTarget() {
     selection: { anchor, head: Math.min(to, anchor + place.length) },
     effects: EditorView.scrollIntoView(anchor, { y: "center" }),
   });
-  view.focus();
+  if (!leavesFocus(host.value)) view.focus();
 }
 // After the view has changed to the file, or it would go there in the old one.
 watch(target, goToTarget, { flush: "post" });

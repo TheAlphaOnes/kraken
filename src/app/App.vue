@@ -29,6 +29,7 @@ import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
+import { setUpAgentTools } from "./agent-tools";
 import ProjectList from "./ProjectList.vue";
 import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import { RUN_COMMAND } from "../ui/markdown/run-command";
@@ -56,6 +57,7 @@ const GithubView = defineAsyncComponent(() => import("../features/github/GithubV
 
 const activeView = shallowRef<ViewId>("agent");
 const chatActions = useChatActions(activeView);
+setUpAgentTools(activeView);
 
 const shell = useTemplateRef("shell");
 const sideApps = useTemplateRef("sideApps");

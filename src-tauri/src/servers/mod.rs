@@ -39,6 +39,7 @@ use browser::Browser;
 use upstream::{AllSeen, Seen, Tool};
 use vault::Values;
 
+pub use browser::ID as BROWSER;
 pub use found::is_managed;
 pub use relay::Relay;
 
