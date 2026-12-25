@@ -44,7 +44,7 @@ async function clear() {
 
 <template>
   <div>
-    <SettingRow title="Search engine" description="For words that you type in the address bar.">
+    <SettingRow title="Search engine" description="For words in the address bar.">
       <ChoiceGroup v-model="settings.webSearch" :options="ENGINES" label="Search engine" />
     </SettingRow>
     <SettingRow title="New page opens" description="An address, or nothing for an empty page.">
