@@ -2,22 +2,20 @@
 import { storeToRefs } from "pinia";
 import { computed, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { isMac } from "../../lib/platform";
-import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
-import { useChatsStore } from "../chat/chats-store";
 import type { GridSize } from "./api";
-import { taskKey } from "./task";
-import TaskOutput from "./TaskOutput.vue";
+import { useTaskTerminalsStore } from "./task-terminals-store";
 import TerminalFind from "./TerminalFind.vue";
 import TerminalPane from "./TerminalPane.vue";
 import { useTerminalsStore } from "./terminals-store";
 
 const terminals = useTerminalsStore();
 const { tabs, activeId, error, gridSize, pendingClose, requested, shownTask } = storeToRefs(terminals);
-const { load, open, openRequested, activate, close, requestClose, hideTask } = terminals;
-const chats = useChatsStore();
+const { load, open, openRequested, activate, close, requestClose } = terminals;
+const tasks = useTaskTerminalsStore();
 
+const root = useTemplateRef<HTMLElement>("root");
 const pane = useTemplateRef<InstanceType<typeof TerminalPane>>("pane");
 const find = useTemplateRef<InstanceType<typeof TerminalFind>>("find");
 
@@ -27,21 +25,12 @@ const finding = shallowRef(false);
 let started = false;
 const pendingPaste = shallowRef<string | null>(null);
 
-const message = computed(() => problem.value ?? error.value);
+const message = computed(() => problem.value ?? error.value ?? tasks.error);
 const activeTab = computed(() => tabs.value.find(({ id }) => id === activeId.value));
 const pastedLines = computed(() => pendingPaste.value?.trimEnd().split(/\r\n|\r|\n/).length ?? 0);
 
-/** The background task of the open chat that the sidebar chose. */
-const task = computed(() => {
-  const key = shownTask.value;
-  if (!key) return null;
-  return chats.active?.tasks.find((task) => taskKey(task) === key) ?? null;
-});
-const taskAgent = computed(() => {
-  const chat = chats.active;
-  if (!chat || !task.value) return "";
-  return chats.subagentsOf(chat).find((subagent) => subagent.id === task.value?.subagent)?.provider ?? chat.setup.agent;
-});
+/** A background task of the open chat stands in front of the terminals. */
+const shownId = computed(() => tasks.shownId ?? activeId.value);
 
 async function openTerminal() {
   problem.value = null;
@@ -57,7 +46,7 @@ async function start(measured: GridSize) {
   try {
     await load();
     if (requested.value !== null) await openRequested();
-    else if (tabs.value.length === 0) await open();
+    else if (tabs.value.length === 0 && !shownTask.value) await open();
   } catch (reason) {
     problem.value = String(reason);
   }
@@ -71,7 +60,7 @@ function confirmPaste() {
 }
 
 function showFind() {
-  if (activeId.value === null || task.value) return;
+  if (shownId.value === null) return;
   if (finding.value) find.value?.focus();
   finding.value = true;
 }
@@ -100,52 +89,48 @@ function handleShortcut(event: KeyboardEvent) {
   if (!modifier) return;
   if (event.code === "KeyT") void openTerminal();
   else if (event.code === "KeyW") {
-    if (shownTask.value) hideTask();
+    if (tasks.shownId !== null && shownTask.value) tasks.close(shownTask.value);
     else if (activeId.value !== null) void requestClose(activeId.value);
   } else if (event.code === "KeyF") showFind();
   else return;
   event.preventDefault();
 }
 
-onMounted(() => pane.value?.focus());
+/** Without a terminal the view has it, so that the keys for a new one work. */
+function takeFocus() {
+  if (shownId.value === null) root.value?.focus();
+  else pane.value?.focus();
+}
+
+onMounted(takeFocus);
 // Ready to type after a choice in the sidebar, and after any answer to a question.
-watch(
-  [activeId, pendingClose, pendingPaste, shownTask],
-  () => {
-    if (!shownTask.value) pane.value?.focus();
-  },
-  { flush: "post" },
-);
+watch([shownId, pendingClose, pendingPaste], takeFocus, { flush: "post" });
 </script>
 
 <template>
-  <section class="terminal" aria-label="Terminal" @keydown="handleShortcut">
-    <p v-if="!task && message" class="notice" role="alert">{{ message }}</p>
-    <p v-else-if="!task && activeTab?.failed" class="notice" role="alert">
+  <section ref="root" class="terminal" tabindex="-1" aria-label="Terminal" @keydown="handleShortcut">
+    <p v-if="message" class="notice" role="alert">{{ message }}</p>
+    <p v-else-if="!tasks.shownId && activeTab?.failed" class="notice" role="alert">
       The shell stopped right after it started. Check your shell profile, then open a new terminal.
     </p>
 
     <div class="body">
       <TerminalPane
-        v-show="!task"
         ref="pane"
-        :class="{ unused: activeId === null }"
-        :terminal-id="activeId"
+        :class="{ unused: shownId === null }"
+        :terminal-id="shownId"
         @measured="start"
         @confirm-paste="pendingPaste = $event"
         @error="problem = $event"
       />
-      <TaskOutput v-if="task" :key="taskKey(task)" :task="task" :agent="taskAgent" />
-      <div v-if="ready && activeId === null && !task" class="empty">
+      <div v-if="ready && shownId === null" class="empty">
         <WelcomeBanner />
-        <p>No terminal is open.</p>
-        <Button variant="primary" @click="openTerminal">New terminal</Button>
       </div>
       <TerminalFind
-        v-if="finding && activeId !== null && !task"
+        v-if="finding && shownId !== null"
         ref="find"
         class="find"
-        :terminal-id="activeId"
+        :terminal-id="shownId"
         @close="hideFind"
         @error="problem = $event"
       />
@@ -181,6 +166,7 @@ watch(
   flex-direction: column;
   height: 100%;
   padding-block: var(--space-1) var(--bottom-bar-clearance);
+  outline: none;
 }
 
 .notice {
@@ -207,12 +193,6 @@ watch(
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: var(--space-3);
-  color: var(--text-secondary);
-}
-
-.empty p {
-  margin: 0;
 }
 
 .find {

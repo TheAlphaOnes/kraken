@@ -748,6 +748,7 @@ export const useChatsStore = defineStore("chats", () => {
   return {
     active,
     error,
+    has: (id: string) => all.has(id),
     allChats,
     archivedChats,
     setArchived,

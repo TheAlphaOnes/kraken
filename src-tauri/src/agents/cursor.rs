@@ -1,7 +1,7 @@
 //! Cursor's own agent, through the Agent Client Protocol. Cursor is now Grok
 //! Build, see `grok.rs`, but its program still works for those who have it.
 
-use super::{acp, credit::Credit, driver::Driver};
+use super::{acp, credit::Credit, driver::Driver, tasks::logs::Logs};
 
 pub fn driver() -> Driver {
     Driver {
@@ -26,6 +26,7 @@ pub fn driver() -> Driver {
         history: None,
         past: acp::past_sessions,
         recall: acp::recall,
+        task_logs: Some(|_| Some(Logs::Cursor(std::env::home_dir()?.join(".cursor")))),
         one_shot: None,
     }
 }

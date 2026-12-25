@@ -25,6 +25,7 @@ import FileTree from "../features/project/FileTree.vue";
 import ProjectSearch from "../features/project/ProjectSearch.vue";
 import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
+import { useTaskTerminalsStore } from "../features/terminal/task-terminals-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
 import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
@@ -138,15 +139,17 @@ function showProject() {
 // These can be asked for from any view.
 const { isAdding } = storeToRefs(useAgentsStore());
 const terminals = useTerminalsStore();
+const taskTerminals = useTaskTerminalsStore();
 const { requested, shows } = storeToRefs(terminals);
 watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
 watch(shows, () => (activeView.value = "terminal"));
 watch(requested, (command) => command !== null && (activeView.value = "terminal"));
 
 /** Shows a background task of the open chat in the terminal view. */
-function openTask(key: string) {
+async function openTask(key: string) {
+  // First, because the view opens a shell when it finds nothing to show.
+  await taskTerminals.show(key);
   activeView.value = "terminal";
-  terminals.showTask(key);
 }
 
 async function findFile() {

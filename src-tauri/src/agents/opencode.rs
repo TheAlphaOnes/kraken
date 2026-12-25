@@ -37,6 +37,7 @@ pub fn driver() -> Driver {
         history: Some(history::opencode),
         past: acp::past_sessions,
         recall: acp::recall,
+        task_logs: None,
         one_shot: None,
     }
 }

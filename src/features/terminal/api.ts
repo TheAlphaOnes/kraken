@@ -77,6 +77,9 @@ export const terminalApi = {
   /** Without a project it starts in the home folder. */
   open: (project: string | null, size: GridSize, theme: TerminalTheme) =>
     invoke<number>("terminal_open", { project, size, theme }),
+  /** Shows what a background task prints: `task` of the session `agent`, or of its subagent `of`. */
+  follow: (agent: number, of: string | undefined, task: string, size: GridSize, theme: TerminalTheme) =>
+    invoke<number>("terminal_follow", { agent, of, task, size, theme }),
   setTheme: (id: number, theme: TerminalTheme) => invoke<void>("terminal_set_theme", { id, theme }),
   list: () => invoke<{ id: number; title: string; project: string | null }[]>("terminal_list"),
   close: (id: number) => invoke<void>("terminal_close", { id }),
@@ -86,18 +89,15 @@ export const terminalApi = {
     return { channel: frames.id, done: invoke<void>("terminal_attach", { id, frames }) };
   },
   /** Does nothing when another view has attached in the meantime. */
-  detach: (id: number, channel: number) =>
-    invoke<void>("terminal_detach", { id, frames: channel }),
+  detach: (id: number, channel: number) => invoke<void>("terminal_detach", { id, frames: channel }),
   drawn: (id: number) => invoke<void>("terminal_drawn", { id }),
   input: (id: number, input: TerminalInput) => invoke<void>("terminal_input", { id, input }),
   paste: (id: number, text: string, confirmed: boolean) =>
     invoke<"pasted" | "needsConfirmation">("terminal_paste", { id, text, confirmed }),
   /** Resolves to false when nothing is selected. */
   copy: (id: number) => invoke<boolean>("terminal_copy", { id }),
-  find: (id: number, query: string, step: FindStep) =>
-    invoke<FindResult>("terminal_find", { id, query, step }),
-  linkAt: (id: number, x: number, y: number) =>
-    invoke<TerminalLink | null>("terminal_link_at", { id, x, y }),
+  find: (id: number, query: string, step: FindStep) => invoke<FindResult>("terminal_find", { id, query, step }),
+  linkAt: (id: number, x: number, y: number) => invoke<TerminalLink | null>("terminal_link_at", { id, x, y }),
   /** The newest output, as plain text. */
   text: (id: number) => invoke<string>("terminal_text", { id }),
   isBusy: (id: number) => invoke<boolean>("terminal_is_busy", { id }),

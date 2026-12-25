@@ -17,7 +17,7 @@ export interface TerminalTab {
 }
 
 /** For a shell that nobody looked at yet. The pane changes it. */
-const UNSEEN: GridSize = { cols: 100, rows: 30, cellWidth: 8, cellHeight: 16 };
+export const UNSEEN: GridSize = { cols: 100, rows: 30, cellWidth: 8, cellHeight: 16 };
 const LOOK_EVERY = 2000;
 
 export const titleOf = (tab: TerminalTab) => tab.title.trim() || "Terminal";
@@ -38,7 +38,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
   const pendingClose = shallowRef<number | null>(null);
   /** A command that waits for a terminal of its own. The app shows the terminals for it. */
   const requested = shallowRef<string | null>(null);
-  /** The background task of the open chat that the terminal view shows. */
+  /** The background task that is in front of the terminals. Its own store has the rest. */
   const shownTask = shallowRef<string | null>(null);
   /** Events of a terminal that arrive before `open` has returned its id. */
   const early = new Map<number, TerminalEvent[]>();

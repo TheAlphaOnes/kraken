@@ -52,6 +52,7 @@ pub fn driver() -> Driver {
         past: past_sessions,
         recall,
         // The one that Codex itself has for small work.
+        task_logs: None,
         one_shot: Some(|command| {
             command.args(["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"]);
             command.args(["--model", "gpt-6-luna", "-c", "model_reasoning_effort=\"low\"", "-c", "features.hooks=false"]);
@@ -237,6 +238,8 @@ struct Terminal {
     process: String,
     title: String,
     began: Instant,
+    /// It can still wait for the user, and only then Codex does not tell its process.
+    is_running: bool,
     is_told: bool,
 }
 
@@ -627,15 +630,16 @@ impl Codex {
             "item/started" => {
                 self.leave_terminals(thread, SIDE_BY_SIDE, out);
                 let process = text(item, "/processId").to_owned();
-                if is_command && !process.is_empty() {
+                if is_command {
                     let title = unwrap_shell(text(item, "/command")).to_owned();
-                    let terminal = Terminal { thread: thread.to_owned(), process, title, began: Instant::now(), is_told: false };
+                    let terminal = Terminal { thread: thread.to_owned(), is_running: !process.is_empty(), process, title, began: Instant::now(), is_told: false };
                     self.terminals.insert(text(item, "/id").to_owned(), terminal);
                 }
             }
             "item/commandExecution/outputDelta" => {
                 let tool = text(params, "/itemId");
-                if self.terminals.contains_key(tool) {
+                if let Some(terminal) = self.terminals.get_mut(tool) {
+                    terminal.is_running = true;
                     out.told.push(Told::Output { tool: tool.to_owned(), piece: text(params, "/delta").to_owned() });
                 }
             }
@@ -654,7 +658,8 @@ impl Codex {
     fn leave_terminals(&mut self, thread: &str, age: Duration, out: &mut Output) {
         let is_main = self.thread.as_deref() == Some(thread);
         for (id, terminal) in &mut self.terminals {
-            if terminal.is_told || terminal.thread != thread || terminal.began.elapsed() < age {
+            let is_waiting = !terminal.is_running && !age.is_zero();
+            if is_waiting || terminal.is_told || terminal.thread != thread || terminal.began.elapsed() < age {
                 continue;
             }
             terminal.is_told = true;
@@ -1021,7 +1026,8 @@ impl Protocol for Codex {
     }
 
     fn stop_task(&mut self, task: &str, out: &mut Output) -> bool {
-        let Some(terminal) = self.terminals.get(task) else { return false };
+        // Without its process, the app ends it by itself.
+        let Some(terminal) = self.terminals.get(task).filter(|terminal| !terminal.process.is_empty()) else { return false };
         let params = json!({ "threadId": terminal.thread, "processId": terminal.process });
         out.send(self.calls.call(Call::Other, "thread/backgroundTerminals/terminate", params));
         true
@@ -1061,7 +1067,7 @@ fn words_of(asked: &[Asked]) -> String {
     asked.iter().map(|question| question.text.as_str()).collect::<Vec<_>>().join(" ")
 }
 
-fn unwrap_shell(command: &str) -> &str {
+pub fn unwrap_shell(command: &str) -> &str {
     let Some((shell, script)) = command.split_once(" -lc ") else { return command };
     if shell.contains(' ') {
         return command;
@@ -1163,6 +1169,23 @@ mod tests {
         let out = receive(&mut codex, item("item/completed", "failed"));
         assert!(out.events.is_empty(), "its reply is over");
         assert_eq!(out.told, [Told::Ended { task: "x".into(), status: Status::Failed, output: None }]);
+    }
+
+    #[test]
+    fn a_command_that_the_user_allowed_can_outlive_its_turn() {
+        let item = |method: &str| json!({ "method": method, "params": { "threadId": "T", "item": { "type": "commandExecution",
+            "id": "x", "command": "/bin/zsh -lc 'npm run dev'", "processId": null, "source": "agent", "status": "inProgress" } } });
+        let mut codex = running();
+        receive(&mut codex, item("item/started"));
+        codex.terminals.get_mut("x").unwrap().began -= SIDE_BY_SIDE;
+        let mut out = Output::default();
+        codex.leave_terminals("T", SIDE_BY_SIDE, &mut out);
+        assert!(out.told.is_empty(), "it still waits for the user");
+        let delta = json!({ "method": "item/commandExecution/outputDelta", "params": { "threadId": "T", "itemId": "x", "delta": "ready" } });
+        assert_eq!(receive(&mut codex, delta).told, [Told::Output { tool: "x".into(), piece: "ready".into() }]);
+        let end = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "status": "completed" } } });
+        assert_eq!(receive(&mut codex, end).told, [Told::Detached { tool: "x".into(), task: "x".into(), title: "npm run dev".into() }]);
+        assert!(!codex.stop_task("x", &mut Output::default()), "Codex cannot be asked without its process");
     }
 
     #[test]

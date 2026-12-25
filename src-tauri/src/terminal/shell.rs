@@ -10,6 +10,10 @@ use std::{
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 pub struct Shell {
+    program: Option<Program>,
+}
+
+struct Program {
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     writer: Sender<Vec<u8>>,
@@ -23,6 +27,15 @@ pub struct ShellOutput {
 }
 
 impl Shell {
+    /// Behind a terminal that only shows something.
+    pub fn none() -> Self {
+        Self { program: None }
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.program.is_none()
+    }
+
     pub fn spawn(size: PtySize, folder: Option<PathBuf>, places: Vec<(&'static str, PathBuf)>) -> Result<(Self, ShellOutput), String> {
         let pair = native_pty_system()
             .openpty(size)
@@ -57,25 +70,25 @@ impl Shell {
             .try_clone_reader()
             .map_err(|error| error.to_string())?;
         let writer = pair.master.take_writer().map_err(|error| error.to_string())?;
-        let shell = Self {
+        let program = Program {
             killer: child.clone_killer(),
             pid: child.process_id(),
             writer: start_writer(writer),
             master: pair.master,
         };
-        Ok((shell, ShellOutput { reader, child }))
+        Ok((Self { program: Some(program) }, ShellOutput { reader, child }))
     }
 
     pub fn write(&self, data: impl Into<Vec<u8>>) {
         let data = data.into();
-        if !data.is_empty() {
+        if let Some(program) = self.program.as_ref().filter(|_| !data.is_empty()) {
             // Fails only after the shell has ended, which is reported separately.
-            let _ = self.writer.send(data);
+            let _ = program.writer.send(data);
         }
     }
 
     pub fn resize(&self, size: PtySize) {
-        if let Err(error) = self.master.resize(size) {
+        if let Some(Err(error)) = self.program.as_ref().map(|program| program.master.resize(size)) {
             eprintln!("could not resize the terminal: {error}");
         }
     }
@@ -83,8 +96,10 @@ impl Shell {
     /// Whether something other than the shell itself is running in front.
     pub fn is_busy(&self) -> bool {
         #[cfg(unix)]
-        if let (Some(front), Some(shell)) = (self.master.process_group_leader(), self.pid) {
-            return u32::try_from(front).is_ok_and(|front| front != shell);
+        if let Some(Program { master, pid: Some(shell), .. }) = &self.program
+            && let Some(front) = master.process_group_leader()
+        {
+            return u32::try_from(front).is_ok_and(|front| front != *shell);
         }
         false
     }
@@ -93,7 +108,7 @@ impl Shell {
 impl Drop for Shell {
     fn drop(&mut self) {
         // Fails when the shell has already ended.
-        let _ = self.killer.kill();
+        let _ = self.program.as_mut().map(|program| program.killer.kill());
     }
 }
 

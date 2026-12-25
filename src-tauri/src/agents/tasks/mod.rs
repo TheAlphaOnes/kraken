@@ -1,6 +1,7 @@
 //! What an agent leaves running after the call that started it, such as a server.
 //! Some agents tell about it. For all of them, a look at the processes finds it.
 
+pub mod logs;
 mod processes;
 
 use std::{
@@ -11,10 +12,11 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use logs::Logs;
 use processes::{Machine, Member, Process, World};
 use serde::Serialize;
 
-use super::protocol::{Event, ToolKind};
+use super::{codex::unwrap_shell, protocol::{Event, ToolKind}};
 
 /// Every process of an agent inherits it, so that one that left its parent is still known.
 pub const MARK: &str = "KRAKEN_SESSION_MARK";
@@ -30,7 +32,7 @@ const WORD_TIME: u64 = 10_000;
 /// Not every task prints to a file.
 const MOST_LOOKS: u8 = 3;
 const LONGEST_TITLE: usize = 300;
-const LONGEST_OUTPUT: usize = 16 * 1024;
+const LONGEST_OUTPUT: usize = 256 * 1024;
 /// They serve no page: SSH, databases, and the debugger of Node.
 const NOT_FOR_BROWSERS: [u16; 9] = [22, 3306, 5432, 5433, 6379, 9229, 9230, 11211, 27017];
 /// They stay to make the next call faster. Nobody started them on purpose.
@@ -70,6 +72,37 @@ pub struct Task {
     pub status: Status,
 }
 
+/// What a task printed, as far as the agent tells it.
+#[derive(Default)]
+struct Printed {
+    text: String,
+    /// So many bytes before the text are forgotten.
+    cut: usize,
+}
+
+impl Printed {
+    fn add(&mut self, piece: &str) {
+        self.text.push_str(piece);
+        if self.text.len() > LONGEST_OUTPUT {
+            let cut = self.text.ceil_char_boundary(self.text.len() - LONGEST_OUTPUT / 2);
+            self.text.drain(..cut);
+            self.cut += cut;
+        }
+    }
+
+    fn last_lines(&self) -> String {
+        let start = self.text.len().saturating_sub(processes::LAST_BYTES as usize);
+        processes::readable(&self.text[self.text.ceil_char_boundary(start)..])
+    }
+
+    /// What came after a place, and the place after it.
+    fn read_on(&self, from: Option<u64>) -> (Vec<u8>, u64) {
+        let from = from.map_or(0, |from| usize::try_from(from).unwrap_or(usize::MAX));
+        let start = from.saturating_sub(self.cut).min(self.text.len());
+        (self.text.as_bytes()[start..].to_vec(), (self.cut + self.text.len()) as u64)
+    }
+}
+
 /// What an agent itself says about its tasks.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Told {
@@ -86,9 +119,13 @@ struct Run {
     subagent: Option<String>,
     began: u64,
     ended: Option<u64>,
-    output: String,
+    output: Printed,
     /// The file an agent saves the output of a background command to, when it says so.
     file: Option<PathBuf>,
+    /// What the agent got as the result of the call.
+    result: String,
+    /// The process that it became, when the agent tells that. OpenCode begins it in a service of its own.
+    process: Option<u32>,
 }
 
 /// Processes that began with one call.
@@ -115,7 +152,9 @@ struct Shown {
     file: Option<PathBuf>,
     /// How often the file was looked for.
     looks: u8,
-    output: String,
+    output: Printed,
+    /// Better than nothing, when what it prints cannot be read.
+    result: String,
 }
 
 impl Shown {
@@ -135,6 +174,9 @@ struct State {
     /// The process id of the agent, which is also its group.
     agent: u32,
     mark: String,
+    logs: Option<Logs>,
+    /// What the agent calls it.
+    session: String,
     runs: Vec<Run>,
     /// By their group, or by the first process when they are in the group of the agent.
     jobs: HashMap<u32, Job>,
@@ -183,8 +225,8 @@ fn look_after_all() {
 }
 
 impl Tasks {
-    pub fn new(agent: u32, mark: String, report: Arc<dyn Fn(Event) + Send + Sync>) -> Arc<Self> {
-        let tasks = Arc::new(Self { state: Mutex::new(State { agent, mark, ..State::default() }), report });
+    pub fn new(agent: u32, mark: String, logs: Option<Logs>, report: Arc<dyn Fn(Event) + Send + Sync>) -> Arc<Self> {
+        let tasks = Arc::new(Self { state: Mutex::new(State { agent, mark, logs, ..State::default() }), report });
         let mut all = looked_after();
         all.0.push(Arc::downgrade(&tasks));
         if !std::mem::replace(&mut all.1, true) {
@@ -211,7 +253,7 @@ impl Tasks {
 
     /// What the agent of the session does.
     pub fn watch(&self, event: &Event) {
-        self.state().watch(event, None, now());
+        self.change(|state| state.watch(event, None, now()));
     }
 
     pub fn hear(&self, told: Told) {
@@ -258,7 +300,7 @@ impl Tasks {
                 drop(state);
                 processes::last_lines(&file)
             }
-            None => Ok(processes::readable(&shown.output)),
+            None => Ok(shown.output.last_lines()),
         }
     }
 
@@ -289,6 +331,51 @@ impl Tasks {
     /// Nothing is told about this session any more.
     pub fn forget(&self) {
         self.change(|state| state.shown.clear());
+    }
+}
+
+/// Reads on what a task prints, for a terminal. Does not keep the session alive.
+pub struct Follower {
+    tasks: Weak<Tasks>,
+    id: String,
+    at: Option<u64>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Next {
+    Printed(Vec<u8>),
+    Nothing,
+    Over(Status),
+}
+
+impl Follower {
+    pub fn new(tasks: &Arc<Tasks>, id: String) -> Self {
+        Self { tasks: Arc::downgrade(tasks), id, at: None }
+    }
+
+    pub fn next(&mut self) -> Result<Next, String> {
+        let Some(tasks) = self.tasks.upgrade() else { return Ok(Next::Over(Status::Ended)) };
+        let state = tasks.state();
+        let Some(shown) = state.shown.iter().find(|shown| shown.task.id == self.id) else {
+            return Ok(Next::Over(Status::Ended));
+        };
+        let (status, is_open, file) = (shown.task.status, shown.is_open(), shown.file.clone());
+        let (bytes, at) = match file {
+            Some(file) => {
+                drop(state);
+                processes::read_on(&file, self.at)?
+            }
+            None => shown.output.read_on(self.at),
+        };
+        // Until there is something, it can still turn out to be in a file.
+        if at > 0 {
+            self.at = Some(at);
+        }
+        Ok(match bytes.is_empty() {
+            false => Next::Printed(bytes),
+            true if is_open => Next::Nothing,
+            true => Next::Over(status),
+        })
     }
 }
 
@@ -328,6 +415,7 @@ impl State {
 
     fn watch(&mut self, event: &Event, subagent: Option<&str>, now: u64) {
         match event {
+            Event::Session { id } if subagent.is_none() => self.session.clone_from(id),
             Event::ToolStart { id, kind: ToolKind::Run, target } => match self.runs.iter_mut().find(|run| run.tool == *id) {
                 Some(run) => run.command.clone_from(target),
                 None => self.runs.push(Run {
@@ -336,18 +424,27 @@ impl State {
                     subagent: subagent.map(str::to_owned),
                     began: now,
                     ended: None,
-                    output: String::new(),
+                    output: Printed::default(),
                     file: None,
+                    result: String::new(),
+                    process: None,
                 }),
             },
             Event::ToolEnd { id, output, .. } => {
                 let file = output.as_ref().and_then(|preview| output_file(&preview.output));
                 self.runs.iter_mut().filter(|run| run.tool == *id).for_each(|run| {
                     run.ended = Some(now);
+                    run.process = output.as_ref().and_then(|preview| process_in(&preview.output));
+                    run.result = output.as_ref().map(|preview| preview.output.clone()).unwrap_or_default();
                     if file.is_some() {
                         run.file = file.clone();
                     }
                 });
+                // Claude tells about the task first, and then where its output goes.
+                if let Some(shown) = self.shown.iter_mut().find(|shown| shown.tool == *id && shown.is_open() && file.is_some()) {
+                    shown.file = file;
+                    shown.task.has_output = true;
+                }
             }
             Event::SubagentWork { id, work } => self.watch(work, Some(id), now),
             Event::Done | Event::Failed { .. } | Event::Exited { .. } => {
@@ -372,11 +469,11 @@ impl State {
                         let title = if is_command || title.is_empty() { run.command.clone() } else { title };
                         (title, run.subagent.clone(), std::mem::take(&mut run.output), run.began, run.file.clone())
                     }
-                    None => (title, None, String::new(), now, None),
+                    None => (title, None, Printed::default(), now, None),
                 };
                 self.show(&title, subagent, began, tool, Some(task));
                 if let Some(shown) = self.shown.last_mut() {
-                    shown.task.has_output = !output.is_empty() || file.is_some();
+                    shown.task.has_output = !output.text.is_empty() || file.is_some();
                     shown.output = output;
                     shown.file = file;
                 }
@@ -393,11 +490,7 @@ impl State {
                         None => return,
                     },
                 };
-                output.push_str(&piece);
-                if output.len() > LONGEST_OUTPUT {
-                    let cut = output.ceil_char_boundary(output.len() - LONGEST_OUTPUT / 2);
-                    output.drain(..cut);
-                }
+                output.add(&piece);
             }
             Told::Ended { task, status, output } => {
                 let Some(shown) = self.shown.iter_mut().find(|shown| shown.told.as_ref() == Some(&task) && shown.is_open())
@@ -429,7 +522,7 @@ impl State {
             has_output: false,
             status: Status::Running,
         };
-        self.shown.push(Shown { task, tool, told, job: None, gone_at: None, file: None, looks: 0, output: String::new() });
+        self.shown.push(Shown { task, tool, told, job: None, gone_at: None, file: None, looks: 0, output: Printed::default(), result: String::new() });
     }
 
     /// Finds what runs now.
@@ -458,10 +551,15 @@ impl State {
             };
             let ports = job.members.iter().filter_map(|member| world.ports().get(&member.id)).flatten();
             shown.task.port = ports.filter(|port| !NOT_FOR_BROWSERS.contains(port)).min().copied();
-            if shown.file.is_none() && shown.output.is_empty() && shown.looks < MOST_LOOKS {
+            if shown.file.is_none() && shown.output.text.is_empty() && shown.looks < MOST_LOOKS {
                 shown.looks += 1;
-                shown.file = job.members.iter().find_map(|member| world.output(member.id));
-                shown.task.has_output = shown.file.is_some();
+                let command = logs::Command { session: &self.session, tool: &shown.tool, title: &shown.task.title, members: &job.members };
+                let own = self.logs.as_ref().and_then(|logs| logs.find(&command));
+                shown.file = own.or_else(|| job.members.iter().find_map(|member| world.output(member.id)));
+                if shown.file.is_none() && shown.looks == MOST_LOOKS {
+                    shown.output.add(&shown.result);
+                }
+                shown.task.has_output = shown.file.is_some() || !shown.output.text.is_empty();
             }
         }
         self.shown.retain(|shown| shown.task.ended_at.is_none_or(|ended| now.saturating_sub(ended) < KEEP_TIME));
@@ -485,6 +583,9 @@ impl State {
                 let &(first, top) = path.last().expect("it begins with one");
                 if first == self.agent {
                     break None;
+                }
+                if self.is_named(world, first, top, now) {
+                    break self.begin_job(world, first, top, now);
                 }
                 if let Some(key) = known.get(&member(first, top)) {
                     break Some(*key);
@@ -518,6 +619,14 @@ impl State {
             }
         }
         self.jobs.retain(|_, job| !job.members.is_empty());
+    }
+
+    /// Whether an agent told that this process is its command. Any output can say
+    /// that, so it must also have begun with the call, run the command, and have
+    /// a group of its own, which is what ends with it.
+    fn is_named(&self, world: &dyn World, id: u32, process: &Process, now: u64) -> bool {
+        let mut runs = self.runs.iter().filter(|run| run.process == Some(id) && process.group == id);
+        runs.any(|run| is_during(run, process.started, now) && says(&run.command, &world.command(id)))
     }
 
     /// The call during which something began.
@@ -559,11 +668,13 @@ impl State {
         }
         found.sort_by_key(|(_, _, _, started, _)| *started);
         for (key, title, subagent, started, tool) in found {
-            let file = self.runs.iter().find(|run| run.tool == tool).and_then(|run| run.file.clone());
+            let run = self.runs.iter().find(|run| run.tool == tool);
+            let (file, result) = run.map(|run| (run.file.clone(), run.result.clone())).unwrap_or_default();
             self.show(&title, subagent, started, tool, None);
             if let Some(shown) = self.shown.last_mut() {
                 shown.job = Some(key);
                 shown.file = file;
+                shown.result = result;
                 shown.task.has_output = shown.file.is_some();
             }
         }
@@ -572,9 +683,17 @@ impl State {
 
 /// The file that an agent saves the output of a background command to, when it says so.
 fn output_file(text: &str) -> Option<PathBuf> {
-    let (_, rest) = text.split_once("saved to ")?;
-    let path = PathBuf::from(rest.lines().next()?.trim());
-    path.is_file().then_some(path)
+    // Claude ends the sentence after it, and the others the line.
+    let rest = ["being written to: ", "is streaming to: ", "saved to "].iter().find_map(|words| Some(text.split_once(words)?.1))?;
+    let line = rest.lines().next()?.trim();
+    let sentence = line.split_once(". ").map_or(line, |(path, _)| path);
+    [line, sentence].iter().map(PathBuf::from).find(|path| path.is_file())
+}
+
+/// The process of a command that OpenCode moved to the background.
+fn process_in(text: &str) -> Option<u32> {
+    let rest = text.strip_prefix("Command moved to the background")?;
+    rest.lines().find_map(|line| line.strip_prefix("PID: "))?.trim().parse().ok()
 }
 
 /// The start of a process is only known to the second.
@@ -635,7 +754,7 @@ fn is_task(world: &dyn World, job: &Job, agent: u32) -> bool {
 
 /// The command alone, without the way to its folder.
 fn short(title: &str) -> String {
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title = unwrap_shell(title).split_whitespace().collect::<Vec<_>>().join(" ");
     let rest = title.strip_prefix("cd ").and_then(|rest| rest.split_once("&& ")).map(|(_, rest)| rest.to_owned());
     rest.filter(|rest| !rest.is_empty()).unwrap_or(title).chars().take(LONGEST_TITLE).collect()
 }
@@ -766,6 +885,31 @@ mod tests {
     }
 
     #[test]
+    fn takes_the_process_that_the_agent_names() {
+        let service = (27, 1, 27, 1, &["opencode", "serve"] as &[&str]);
+        let world = Fake::new(&[
+            CLAUDE,
+            service,
+            (500, 27, 500, 11, &["/bin/zsh", "-c", "npm run dev"]),
+            (501, 500, 500, 11, &["node", "vite"]),
+            (600, 1, 600, 11, &["Safari"]),
+            (700, 27, 27, 11, &["/bin/zsh", "-c", "npm run dev"]),
+        ]);
+        let found = |id: u32| {
+            let mut state = State { agent: AGENT, mark: "m".into(), ..State::default() };
+            state.watch(&start("t", "npm run dev"), None, 10_000);
+            let output = format!("Command moved to the background (shell ID: sh_1).\nPID: {id}\nOutput is streaming to: /x\n");
+            let output = Some(super::super::protocol::Preview { output, language: None });
+            state.watch(&Event::ToolEnd { id: "t".into(), failed: false, output }, None, 12_000);
+            state.look(&world, 14_000);
+            state.members_of("1").iter().map(|member| member.id).collect::<Vec<_>>()
+        };
+        assert_eq!(found(500), [500, 501]);
+        assert!(found(600).is_empty(), "not what the call began");
+        assert!(found(700).is_empty(), "its group is that of the service");
+    }
+
+    #[test]
     fn a_shell_that_waits_for_commands_is_no_task() {
         let mut world = Fake::new(&[CLAUDE, (300, 100, 100, 11, &["-zsh", "-i"])]);
         let mut state = after("ls");
@@ -833,6 +977,10 @@ mod tests {
             path.display()
         );
         assert_eq!(output_file(&text), Some(path.clone()));
+        let claude = format!("Command running in background with ID: b1. Output is being written to: {}. You will be notified when it completes.", path.display());
+        assert_eq!(output_file(&claude), Some(path.clone()));
+        let opencode = format!("PID: 5\nOutput is streaming to: {}\nYou will be notified", path.display());
+        assert_eq!(output_file(&opencode), Some(path.clone()));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -863,6 +1011,44 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[test]
+    fn follows_what_a_task_prints() {
+        let path = std::env::temp_dir().join(format!("kraken-task-follow-{}.txt", std::process::id()));
+        let tasks = Tasks::new(AGENT, "m".into(), None, Arc::new(|_| {}));
+        tasks.watch(&start("t", "npm run dev"));
+        tasks.hear(Told::Detached { tool: "t".into(), task: "b".into(), title: "Serve".into() });
+        let mut follower = Follower::new(&tasks, "1".into());
+        assert_eq!(follower.next(), Ok(Next::Nothing));
+
+        // Claude names the file after it told about the task.
+        std::fs::write(&path, "one\n").unwrap();
+        let said = format!("Output is being written to: {}. You will be notified", path.display());
+        let output = Some(super::super::protocol::Preview { output: said, language: None });
+        tasks.watch(&Event::ToolEnd { id: "t".into(), failed: false, output });
+        assert!(tasks.state().tasks()[0].has_output);
+        assert_eq!(follower.next(), Ok(Next::Printed(b"one\n".to_vec())));
+        assert_eq!(follower.next(), Ok(Next::Nothing));
+        std::fs::write(&path, "one\ntwo\n").unwrap();
+        tasks.hear(Told::Ended { task: "b".into(), status: Status::Failed, output: None });
+        assert_eq!(follower.next(), Ok(Next::Printed(b"two\n".to_vec())));
+        assert_eq!(follower.next(), Ok(Next::Over(Status::Failed)));
+        std::fs::remove_file(&path).unwrap();
+        tasks.forget();
+        assert_eq!(follower.next(), Ok(Next::Over(Status::Ended)));
+    }
+
+    #[test]
+    fn reads_on_after_a_part_is_forgotten() {
+        let mut printed = Printed::default();
+        printed.add("ab");
+        assert_eq!(printed.read_on(None), (b"ab".to_vec(), 2));
+        printed.add("c");
+        assert_eq!(printed.read_on(Some(2)), (b"c".to_vec(), 3));
+        printed.add(&"x".repeat(LONGEST_OUTPUT));
+        assert!(printed.cut > 3);
+        assert_eq!(printed.read_on(Some(3)), (printed.text.clone().into_bytes(), LONGEST_OUTPUT as u64 + 3));
+    }
+
     /// A server that the test starts itself, in the way of an agent.
     #[cfg(unix)]
     #[test]
@@ -884,7 +1070,7 @@ time.sleep(60)
         let (sender, events) = channel();
         let sender = Mutex::new(sender);
         let report = Arc::new(move |event| drop(sender.lock().unwrap().send(event)));
-        let tasks = Tasks::new(agent.id(), "real".into(), report);
+        let tasks = Tasks::new(agent.id(), "real".into(), None, report);
         tasks.watch(&start("t", r#"echo begun; trap "" TERM; sleep 987 & sleep 986; sleep 985"#));
         thread::sleep(Duration::from_millis(1500));
         tasks.watch(&end("t"));

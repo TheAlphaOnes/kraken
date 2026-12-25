@@ -25,7 +25,7 @@ pub mod registry;
 mod sarvam;
 pub mod rpc;
 pub mod session;
-mod tasks;
+pub mod tasks;
 pub mod team;
 pub mod tool_server;
 pub mod writer;
@@ -46,6 +46,7 @@ use history::{Day, Spent};
 use past::{PastSession, Said};
 use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
+use tasks::Follower;
 use team::Team;
 pub use team::is_own_tool;
 use tool_server::ToolServer;
@@ -94,6 +95,11 @@ impl Agents {
             .get(&id)
             .cloned()
             .ok_or_else(|| "This agent has ended.".to_owned())
+    }
+
+    /// What a background task prints, for a terminal.
+    pub fn follow_task(&self, id: u32, of: Option<&str>, task: String) -> Result<Follower, String> {
+        Ok(self.get(id)?.session_of(of)?.follow_task(task))
     }
 
     /// For a page that is loaded again, which cannot reach its old sessions.
