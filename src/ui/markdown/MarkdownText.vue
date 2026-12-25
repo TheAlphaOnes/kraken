@@ -1,17 +1,31 @@
 <script setup lang="ts">
 import { computed, type FunctionalComponent } from "vue";
-import { renderBlock, renderPage, splitBlocks, type PageActions } from "./render";
+import { createSplitter, renderBlock, renderPage, type PageActions, type References } from "./render";
 
-const { source, page } = defineProps<{
+const { source, page, isWriting } = defineProps<{
   source: string;
   /** For a whole file and not a message. */
   page?: PageActions;
+  /** An agent still adds to it. */
+  isWriting?: boolean;
 }>();
 
-const blocks = computed(() => (page ? [] : splitBlocks(source)));
+const split = createSplitter();
+const blocks = computed(() => (page ? { sources: [], references: {} } : split(source)));
+/** Those that come later appear softly. The earlier ones are there when a chat opens. */
+const firstCount = blocks.value.sources.length;
 
-const Block: FunctionalComponent<{ source: string }> = (props) => renderBlock(props.source);
-Block.props = ["source"];
+interface BlockProps {
+  source: string;
+  references: References;
+  isWriting: boolean;
+}
+const Block: FunctionalComponent<BlockProps> = (props) => {
+  const nodes = renderBlock(props.source, props.references, props.isWriting);
+  // A single node takes the class of its block.
+  return nodes.length > 1 ? nodes : (nodes[0] ?? null);
+};
+Block.props = ["source", "references", "isWriting"];
 const Page: FunctionalComponent = () => page && renderPage(source, page);
 </script>
 
@@ -19,7 +33,14 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
   <div class="markdown" :class="{ page }">
     <Page v-if="page" />
     <!-- Blocks only ever get added at the end, so the position identifies them. -->
-    <Block v-for="(block, i) in blocks" :key="i" :source="block" />
+    <Block
+      v-for="(block, i) in blocks.sources"
+      :key="i"
+      :class="{ fresh: i >= firstCount }"
+      :source="block"
+      :references="blocks.references"
+      :is-writing="!!isWriting && i === blocks.sources.length - 1"
+    />
   </div>
 </template>
 
@@ -40,15 +61,40 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
   margin: 0;
 }
 
+/* Closer to what it is about than to what came before. */
 .markdown :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  margin-bottom: calc(-1 * var(--space-1));
   padding-top: var(--space-2);
   font-size: var(--text-body);
   font-weight: 650;
   line-height: 1.35;
 }
 
-.markdown :deep(:is(h1, h2)) {
+.markdown > :deep(:is(h1, h2, h3, h4, h5, h6):first-child) {
+  padding-top: 0;
+}
+
+.markdown :deep(h1) {
+  font-size: var(--text-subtitle);
+}
+
+.markdown :deep(h2) {
   font-size: var(--text-heading);
+}
+
+.markdown :deep(:is(h5, h6)) {
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
+.fresh {
+  animation: appear 0.3s var(--ease-out);
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
 
 .page {
@@ -120,13 +166,37 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
 
 .markdown :deep(a) {
   color: var(--accent-text);
-  text-decoration-color: var(--border-strong);
+  text-decoration: none;
   text-underline-offset: 3px;
   cursor: pointer;
 }
 
-.markdown :deep(a:hover) {
-  text-decoration-color: currentColor;
+.markdown :deep(a:is(:hover, :focus-visible)) {
+  text-decoration: underline;
+}
+
+/* A file. Its icon marks it, so it needs no color of a link. */
+.markdown :deep(a.local) {
+  color: inherit;
+}
+
+/* The icon stays with its name when a line ends. */
+.markdown :deep(a.local:has(> code)) {
+  display: inline-block;
+}
+
+.markdown :deep(a.local > code) {
+  padding-inline: 0;
+  background: none;
+}
+
+.markdown :deep(.folder) {
+  color: var(--text-secondary);
+}
+
+/* Several paragraphs in a list item, a quote or a note. */
+.markdown :deep(:is(li:not(.task), blockquote) > * + *:not(ul, ol)) {
+  margin-top: var(--space-2);
 }
 
 .markdown :deep(blockquote) {
@@ -142,11 +212,9 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
   border-top: 1px solid var(--border-default);
 }
 
-.markdown :deep(.table) {
-  overflow-x: auto;
-}
-
+/* Wide tables scroll, so that no column gets too narrow to read. */
 .markdown :deep(table) {
+  width: max-content;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
@@ -155,6 +223,13 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
   padding: var(--space-2) var(--space-4) var(--space-2) 0;
   border-bottom: 1px solid var(--border-default);
   text-align: left;
+  vertical-align: top;
+  max-width: 24rem;
+  overflow-wrap: break-word;
+}
+
+.markdown :deep(tr:last-child > td) {
+  border-bottom: 0;
 }
 
 .markdown :deep(th) {
