@@ -53,11 +53,11 @@ function find(): Range[] {
   return found;
 }
 
-function mark() {
+function mark(goes = true) {
   const range = matches.value[current.value];
   CSS.highlights?.set(ALL, new Highlight(...matches.value));
   CSS.highlights?.set(CURRENT, new Highlight(...(range ? [range] : [])));
-  if (range) emit("go", () => range.startContainer.parentElement?.scrollIntoView({ block: "center" }));
+  if (range && goes) emit("go", () => range.startContainer.parentElement?.scrollIntoView({ block: "center" }));
 }
 
 // The last match is the one closest to what the user reads.
@@ -74,12 +74,27 @@ function step(by: number) {
   mark();
 }
 
-function focus() {
+/** Code gets its colors late, in new elements. The words that were marked in the old ones are gone then. */
+const observer = new MutationObserver(() => {
+  if (!matches.value.some(({ collapsed }) => collapsed)) return;
+  const isLost = matches.value[current.value]?.collapsed;
+  matches.value = find();
+  current.value = Math.max(0, Math.min(current.value, matches.value.length - 1));
+  mark(isLost);
+});
+
+/** With a text, looks for that. */
+function focus(text?: string) {
+  if (text) query.value = text;
   field.value?.focus();
   field.value?.select();
 }
-onMounted(focus);
+onMounted(() => {
+  if (content) observer.observe(content, { childList: true, subtree: true });
+  focus();
+});
 onBeforeUnmount(() => {
+  observer.disconnect();
   CSS.highlights?.delete(ALL);
   CSS.highlights?.delete(CURRENT);
 });

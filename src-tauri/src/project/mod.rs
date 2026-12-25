@@ -403,9 +403,12 @@ pub async fn project_picture(projects: State<'_, Projects>, project: String, pat
     with_root(projects, project, move |root| files::picture(root, &path)).await
 }
 
-/// Counts the searches. A new one ends the one before.
+/// Counts the searches of each kind. A new one ends the one before.
 #[derive(Default)]
-pub struct Searches(Arc<AtomicU32>);
+pub struct Searches {
+    files: Arc<AtomicU32>,
+    chats: Arc<AtomicU32>,
+}
 
 #[tauri::command]
 pub async fn project_search(
@@ -414,7 +417,7 @@ pub async fn project_search(
     project: String,
     query: search::Query,
 ) -> Result<search::Found, String> {
-    let latest = searches.0.clone();
+    let latest = searches.files.clone();
     let this = latest.fetch_add(1, Ordering::Relaxed) + 1;
     with_root(projects, project, move |root| {
         search::search(root, &query, || latest.load(Ordering::Relaxed) != this)
@@ -526,6 +529,22 @@ pub async fn kraken_list(
     shelf: Shelf,
 ) -> Result<Vec<Item>, String> {
     with_root(projects, project, move |root| kraken::list(root, shelf)).await
+}
+
+/// Where something was said, in the chats of several projects.
+#[tauri::command]
+pub async fn kraken_search(
+    projects: State<'_, Projects>,
+    searches: State<'_, Searches>,
+    folders: Vec<String>,
+    text: String,
+) -> Result<Vec<search::Said>, String> {
+    let roots = folders.iter().map(|folder| projects.root(folder)).collect::<Result<Vec<_>, _>>()?;
+    let latest = searches.chats.clone();
+    let this = latest.fetch_add(1, Ordering::Relaxed) + 1;
+    spawn_blocking(move || search::search_chats(&roots, &text, || latest.load(Ordering::Relaxed) != this))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
