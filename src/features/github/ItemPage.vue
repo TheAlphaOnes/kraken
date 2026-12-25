@@ -186,7 +186,7 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
   margin-top: var(--space-4);
   outline: none;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
 }
 
 .paper {
@@ -371,6 +371,21 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
 .problem {
   margin: 0;
   color: var(--text-danger);
+}
+
+/* In the right sidebar. */
+@container center (max-width: 520px) {
+  .paper {
+    padding-inline: var(--space-4);
+  }
+
+  .header {
+    flex-wrap: wrap;
+  }
+
+  .title {
+    font-size: var(--text-heading);
+  }
 }
 
 @keyframes breathe {

@@ -5,6 +5,9 @@ import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import SessionList from "../../ui/SessionList.vue";
 import { useDrawingsStore } from "./drawings-store";
 
+/** The user wants to see a drawing, and not only the list. */
+const emit = defineEmits<{ open: [] }>();
+
 const store = useDrawingsStore();
 const { drawings, active } = storeToRefs(store);
 const { create, open, rename, remove } = store;
@@ -35,8 +38,8 @@ function confirmRemoval() {
     renames
     :items="items"
     :active-id="active?.id ?? null"
-    @create="create"
-    @select="open"
+    @create="(create(), emit('open'))"
+    @select="(open($event), emit('open'))"
     @rename="rename"
     @remove="requestRemoval"
   />

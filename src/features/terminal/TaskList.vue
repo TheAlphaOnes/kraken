@@ -14,6 +14,8 @@ import { useTaskTerminalsStore } from "./task-terminals-store";
 /** What the agents of the open chat left running, below the terminals of the user. */
 const { activeKey } = defineProps<{ activeKey: string | null }>();
 
+const emit = defineEmits<{ open: [] }>();
+
 const OUTCOMES = { running: "", stopping: "Stopping…", ended: "Ended", failed: "Failed", stopped: "Stopped" };
 
 const store = useTaskTerminalsStore();
@@ -44,7 +46,7 @@ function confirmStop() {
           class="open"
           :title="task.title"
           :aria-current="key === activeKey ? 'true' : undefined"
-          @click="store.show(key)"
+          @click="(store.show(key), emit('open'))"
         >
           <AgentLogo class="logo" :agent="agent" :size="14" />
           <span class="name">{{ task.title }}</span>
