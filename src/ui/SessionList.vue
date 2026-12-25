@@ -11,7 +11,15 @@ export interface SessionItem {
   preview?: string | null;
 }
 
-const { items, activeId, title, createLabel, removeLabel, shortcut, renames = false } = defineProps<{
+const {
+  items,
+  activeId,
+  title,
+  createLabel,
+  removeLabel,
+  shortcut,
+  renames = false,
+} = defineProps<{
   items: SessionItem[];
   activeId: string | null;
   title: string;
@@ -260,6 +268,10 @@ function finishRename(save: boolean) {
 
 .detail {
   flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--accent-text);
   font-size: 12px;
 }

@@ -5,7 +5,9 @@ const { title, description } = defineProps<{ title: string; description?: string
 <template>
   <div class="row">
     <div class="text">
-      <p class="title">{{ title }}</p>
+      <slot name="title">
+        <p class="title">{{ title }}</p>
+      </slot>
       <p v-if="description" class="description">{{ description }}</p>
     </div>
     <slot />

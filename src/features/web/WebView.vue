@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Refresh } from "reicon-vue";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Gear, Refresh, User, UserAdd } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import { isCovered } from "../../ui/covers";
+import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
 import IconButton from "../../ui/IconButton.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
 import { useProjectStore } from "../project/project-store";
@@ -12,11 +13,13 @@ import { shortAddress, toAddress } from "./address";
 import { webApi } from "./api";
 import { useWebStore } from "./web-store";
 
+const emit = defineEmits<{ manage: [] }>();
+
 const LOOK_EVERY = 1000;
 
 const store = useWebStore();
 const settings = useSettingsStore();
-const { active, isShown, pressed } = storeToRefs(store);
+const { active, isShown, pressed, profile, profiles } = storeToRefs(store);
 const { openPath } = storeToRefs(useProjectStore());
 
 const room = useTemplateRef<HTMLElement>("room");
@@ -36,6 +39,32 @@ async function toField() {
   field.value?.select();
 }
 const tell = (reason: unknown) => void (failure.value = String(reason));
+
+const menu = shallowRef<{ x: number; y: number } | null>(null);
+function manage() {
+  store.isManaging = true;
+  emit("manage");
+}
+const profileButton = useTemplateRef<HTMLButtonElement>("profileButton");
+const choices = computed<MenuItem[]>(() => [
+  ...profiles.value.map(({ id, name }) => ({
+    label: name,
+    icon: id === profile.value.id ? Check : User,
+    run: () => void store.useProfile(id).catch(tell),
+  })),
+  { label: "New profile", icon: UserAdd, run: () => void store.useProfile(store.addProfile()).catch(tell) },
+  { label: "Manage profiles", icon: Gear, run: manage },
+]);
+
+function openMenu() {
+  const box = profileButton.value?.getBoundingClientRect();
+  if (box) menu.value = { x: box.left, y: box.bottom + 4 };
+}
+
+function closeMenu(isCancelled: boolean) {
+  menu.value = null;
+  if (isCancelled) profileButton.value?.focus();
+}
 
 // What the user types stays, also when the page goes on meanwhile.
 watch(
@@ -199,6 +228,21 @@ onBeforeUnmount(() => {
           @keydown.esc.stop="giveUp"
         />
       </form>
+      <button
+        ref="profileButton"
+        type="button"
+        class="profile"
+        aria-haspopup="menu"
+        :aria-expanded="!!menu"
+        :aria-label="`Profile: ${profile.name}`"
+        title="Profile"
+        :disabled="!openPath"
+        @click="openMenu"
+      >
+        <User :size="14" aria-hidden="true" />
+        <span v-if="profile.id" class="profile-name">{{ profile.name }}</span>
+      </button>
+      <ContextMenu v-if="menu" v-bind="menu" label="Profile" :items="choices" @close="closeMenu" />
       <IconButton
         small
         :icon="ArrowUpRight"
@@ -264,6 +308,43 @@ onBeforeUnmount(() => {
 
 .field::placeholder {
   color: var(--text-tertiary);
+}
+
+.profile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 28px;
+  max-width: 140px;
+  height: 28px;
+  padding-inline: 7px;
+  border: 0;
+  border-radius: var(--radius-small);
+  outline: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
+.profile:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.profile:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.profile svg {
+  flex: none;
+}
+
+.profile-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .progress {

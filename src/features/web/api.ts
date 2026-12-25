@@ -21,7 +21,7 @@ export type WebEvent = { id: string } & (
 
 export const webApi = {
   /** `false` when the page was there already. */
-  open: (id: string, url: string) => invoke<boolean>("web_open", { id, url }),
+  open: (id: string, url: string, profile: string | null) => invoke<boolean>("web_open", { id, url, profile }),
   show: (id: string, place: Place) => invoke<void>("web_show", { id, place }),
   hideAll: () => invoke<void>("web_show", { id: null, place: null }),
   /** `null` gives the keys back to the app. */
@@ -30,8 +30,10 @@ export const webApi = {
   step: (id: string, step: Step) => invoke<void>("web_step", { id, step }),
   look: (id: string) => invoke<{ url: string | null; canGoBack: boolean; canGoForward: boolean }>("web_look", { id }),
   close: (id: string) => invoke<void>("web_close", { id }),
-  /** Removes the cookies, the logins and the cache of all pages. */
-  clear: () => invoke<void>("web_clear"),
+  /** Removes the cookies, the logins and the cache of a profile. */
+  clear: (profile: string | null) => invoke<void>("web_clear", { profile }),
+  /** Deletes all that a profile kept. */
+  removeProfile: (profile: string) => invoke<void>("web_remove_profile", { profile }),
   /** Fails with the reason why the server of an address does not answer. */
   probe: (url: string) => invoke<void>("web_probe", { url }),
   openOutside: (url: string) => openUrl(url),

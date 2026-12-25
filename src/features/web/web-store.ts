@@ -7,9 +7,19 @@ import { webApi, type Step, type WebEvent } from "./api";
 
 const KEY = "kraken.web";
 
+/** Logins, cookies and a cache of its own. Every project has all of them. */
+export interface WebProfile {
+  /** `null` is the first one, which always stays. */
+  id: string | null;
+  name: string;
+}
+
+const FIRST: WebProfile = { id: null, name: "Default" };
+
 export interface WebPage {
   id: string;
   project: string;
+  profile: string | null;
   /** Empty until the user goes somewhere. */
   url: string;
   title: string;
@@ -20,16 +30,30 @@ export interface WebPage {
   problem: string | null;
 }
 
-type Saved = Pick<WebPage, "id" | "project" | "url" | "title">;
+type Saved = Pick<WebPage, "id" | "project" | "profile" | "url" | "title">;
 
-function readSaved(): { pages: Saved[]; active: [string, string][] } {
+interface SavedWeb {
+  pages: Saved[];
+  active: [string, string][];
+  profiles: WebProfile[];
+  chosen: [string, string | null][];
+}
+
+function readSaved(): SavedWeb {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  let saved: Partial<Record<keyof SavedWeb, unknown>> = {};
   try {
-    const { pages, active } = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
-    return { pages: Array.isArray(pages) ? pages : [], active: Array.isArray(active) ? active : [] };
+    saved = JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {};
   } catch {
     // A damaged list of tabs is not worth an error. Start without them.
-    return { pages: [], active: [] };
   }
+  return {
+    // Those from before there were profiles name none.
+    pages: list(saved.pages).map((page: Saved) => ({ ...page, profile: page.profile ?? null })),
+    active: list(saved.active),
+    profiles: list(saved.profiles),
+    chosen: list(saved.chosen),
+  };
 }
 
 const fresh = (page: Saved): WebPage => ({
@@ -49,19 +73,35 @@ export const useWebStore = defineStore("web", () => {
   const all = shallowReactive(new Map(saved.pages.map((page) => [page.id, fresh(page)])));
   /** The page in front of each project. */
   const activeIds = shallowReactive(new Map(saved.active));
+  const added = shallowRef(saved.profiles);
+  const profiles = computed(() => [FIRST, ...added.value]);
+  /** What the user chose last in each project, for its next page. */
+  const chosen = shallowReactive(new Map(saved.chosen));
   const { openPath } = storeToRefs(useProjectStore());
   const pages = computed(() => [...all.values()].filter(({ project }) => project === openPath.value));
   const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
+  /** That of the page in front, and of the next new one. */
+  const profile = computed(() => {
+    const id = active.value ? active.value.profile : chosen.get(openPath.value ?? "");
+    return profiles.value.find((profile) => profile.id === id) ?? FIRST;
+  });
   /** Whether the Web view is in front. The app tells. */
   const isShown = shallowRef(false);
+  /** The user comes to the settings for the profiles. */
+  const isManaging = shallowRef(false);
   /** A key that was pressed in a page and is for the app. */
   const pressed = shallowRef<{ code: string } | null>(null);
   /** Those that the Rust process has. */
   const opened = new Map<string, Promise<boolean>>();
 
-  watch([all, activeIds], () => {
-    const kept: Saved[] = [...all.values()].map(({ id, project, url, title }) => ({ id, project, url, title }));
-    localStorage.setItem(KEY, JSON.stringify({ pages: kept, active: [...activeIds] }));
+  watch([all, activeIds, added, chosen], () => {
+    const kept: SavedWeb = {
+      pages: [...all.values()].map(({ id, project, profile, url, title }) => ({ id, project, profile, url, title })),
+      active: [...activeIds],
+      profiles: added.value,
+      chosen: [...chosen],
+    };
+    localStorage.setItem(KEY, JSON.stringify(kept));
   });
 
   function update(id: string, change: Partial<WebPage>) {
@@ -75,7 +115,7 @@ export const useWebStore = defineStore("web", () => {
   function ensure(id: string, url: string): Promise<boolean> {
     let opening = opened.get(id);
     if (opening) return opening.then(() => false);
-    opening = webApi.open(id, url);
+    opening = webApi.open(id, url, all.get(id)?.profile ?? null);
     opened.set(id, opening);
     opening.catch(() => opened.delete(id));
     return opening;
@@ -146,7 +186,7 @@ export const useWebStore = defineStore("web", () => {
     const project = openPath.value;
     if (!project) return;
     const id = crypto.randomUUID();
-    all.set(id, fresh({ id, project, url: "", title: "" }));
+    all.set(id, fresh({ id, project, profile: profile.value.id, url: "", title: "" }));
     activeIds.set(project, id);
     if (url) void go(id, url);
   }
@@ -167,6 +207,11 @@ export const useWebStore = defineStore("web", () => {
       if (next) activeIds.set(page.project, next);
       else activeIds.delete(page.project);
     }
+    await leave(id);
+  }
+
+  /** Closes what the Rust process has of a page. */
+  async function leave(id: string) {
     const opening = opened.get(id);
     opened.delete(id);
     // One that never opened has nothing to close.
@@ -177,6 +222,44 @@ export const useWebStore = defineStore("web", () => {
       )
     )
       await webApi.close(id);
+  }
+
+  /** Loads the page in front again with the logins of another profile. */
+  async function useProfile(id: string | null) {
+    const project = openPath.value;
+    if (!project) return;
+    chosen.set(project, id);
+    const page = active.value;
+    if (!page || page.profile === id) return;
+    // The engine cannot change it in a page that is there, so a new one takes its place in the list.
+    const next = fresh({ id: crypto.randomUUID(), project, profile: id, url: page.url, title: page.title });
+    const rows = [...all.values()].map((row) => (row.id === page.id ? next : row));
+    all.clear();
+    for (const row of rows) all.set(row.id, row);
+    activeIds.set(project, next.id);
+    await leave(page.id);
+  }
+
+  function addProfile(): string {
+    const names = new Set(profiles.value.map(({ name }) => name));
+    let number = profiles.value.length + 1;
+    while (names.has(`Profile ${number}`)) number += 1;
+    const id = crypto.randomUUID();
+    added.value = [...added.value, { id, name: `Profile ${number}` }];
+    return id;
+  }
+
+  function renameProfile(id: string, name: string) {
+    added.value = added.value.map((profile) => (profile.id === id ? { id, name } : profile));
+  }
+
+  /** Its pages close first. The profile stays in the list until its logins are really gone. */
+  async function removeProfile(id: string) {
+    const own = [...all.values()].filter((page) => page.profile === id);
+    await Promise.all(own.map((page) => close(page.id)));
+    await webApi.removeProfile(id);
+    for (const [project, profile] of chosen) if (profile === id) chosen.delete(project);
+    added.value = added.value.filter((profile) => profile.id !== id);
   }
 
   function handle(event: WebEvent) {
@@ -205,6 +288,13 @@ export const useWebStore = defineStore("web", () => {
     /** Those of the open project. */
     pages,
     active,
+    profiles,
+    profile,
+    useProfile,
+    addProfile,
+    renameProfile,
+    removeProfile,
+    isManaging,
     isShown,
     pressed,
     create,
