@@ -122,7 +122,9 @@ defineExpose({
   display: flex;
   height: 100%;
   padding-block: var(--space-2);
-  overflow: hidden;
+  /* Not `hidden`: a hidden box can still be scrolled by scrollIntoView, such as
+     when a closed sidebar's file row asks to be shown. */
+  overflow: clip;
 }
 
 .edge-zone {
@@ -193,7 +195,7 @@ defineExpose({
   border-radius: var(--radius-large);
   background: var(--bg-panel);
   box-shadow: var(--shadow-panel);
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* With the gap above it, keeps the window movable while a view fills the

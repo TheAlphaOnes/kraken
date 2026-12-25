@@ -157,6 +157,12 @@ function resizeByKey(event: KeyboardEvent) {
   left: calc(var(--space-3) / -2);
 }
 
+/* A closed panel is only the gap. Its content must not stick out and become
+   scrollable overflow of the shell. */
+.closed {
+  overflow: clip;
+}
+
 .closed .resizer {
   display: none;
 }
