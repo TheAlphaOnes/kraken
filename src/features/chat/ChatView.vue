@@ -503,7 +503,8 @@ function startNew() {
   gap: calc(var(--space-6) + var(--space-2));
   max-width: var(--composer-width);
   margin-inline: auto;
-  padding-inline: var(--space-4);
+  /* Room for the marks at the left edge, as far as the space beside the messages does not give it. */
+  padding-inline: clamp(var(--space-4), 36px - (100% - var(--composer-width)) / 2, 36px) var(--space-4);
 }
 
 .messages:not(:empty) {
