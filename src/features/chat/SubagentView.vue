@@ -42,7 +42,7 @@ const task = computed<UserMessage>(() => ({
 </script>
 
 <template>
-  <section class="subagent" :aria-label="`Subagent: ${subagent.task}`" @keydown.esc="emit('close')">
+  <section class="subagent" :aria-label="`Subagent: ${subagent.task}`" @keydown.esc.prevent="emit('close')">
     <header class="header" data-tauri-drag-region>
       <IconButton small :icon="ArrowLeft" :label="`Back to ${chatTitle}`" @click="emit('close')" />
       <span class="chat">{{ chatTitle }}</span>

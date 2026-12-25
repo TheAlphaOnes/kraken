@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
 import { Edit } from "reicon-vue";
+import CopyButton from "../../ui/CopyButton.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { clockTime } from "../../lib/age";
 import AttachmentList from "./AttachmentList.vue";
@@ -13,10 +14,8 @@ const emit = defineEmits<{ edit: [] }>();
 /** Pasted logs and files would push the replies far apart. */
 const LONG_TEXT = 1400;
 const MANY_LINES = 16;
-const isLong = computed(() => {
-  const text = messageText(message);
-  return text.length > LONG_TEXT || text.split("\n").length > MANY_LINES;
-});
+const text = computed(() => messageText(message));
+const isLong = computed(() => text.value.length > LONG_TEXT || text.value.split("\n").length > MANY_LINES);
 const isWhole = shallowRef(false);
 </script>
 
@@ -37,6 +36,7 @@ const isWhole = shallowRef(false);
     </button>
     <div class="actions">
       <span v-if="message.sentAt" class="time">{{ clockTime(message.sentAt) }}</span>
+      <CopyButton v-if="text" :text="text" label="Copy message" />
       <IconButton v-if="canEdit" small :icon="Edit" label="Edit" @click="emit('edit')" />
     </div>
   </article>
