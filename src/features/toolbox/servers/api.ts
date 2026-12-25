@@ -52,6 +52,14 @@ export interface Clash {
   isManaged: boolean;
 }
 
+/** A server that an agent gets in a new session. */
+export interface ReachableServer {
+  name: string;
+  /** It is in the settings of the agent, and not in the list of the app. */
+  isOwn: boolean;
+  needsSignIn: boolean;
+}
+
 /** A server in the settings of an agent. */
 export interface FoundServer {
   key: string;
@@ -85,6 +93,7 @@ export const serversApi = {
   /** Starts it to ask for its tools. The list then has them, or what went wrong. */
   check: (project: string, id: string) => invoke<void>("server_check", { project, id }),
   clashes: (project: string, agents: string[]) => invoke<Clash[]>("server_clashes", { project, agents }),
+  reachable: (project: string, agent: string) => invoke<ReachableServer[]>("server_reachable", { project, agent }),
   found: (project: string) => invoke<{ servers: FoundServer[]; problems: string[] }>("server_found", { project }),
   /** Copies those with these keys. Returns how many. */
   import: (project: string, keys: string[]) => invoke<number>("server_import", { project, keys }),

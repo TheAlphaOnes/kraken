@@ -4,6 +4,7 @@ import type { ChatAction } from "../features/chat/composer/commands";
 import type { Mention } from "../features/chat/conversation";
 import { useGithubStore } from "../features/git/github-store";
 import { baseName, useProjectStore } from "../features/project/project-store";
+import { serversApi } from "../features/toolbox/servers/api";
 import { terminalApi } from "../features/terminal/api";
 import { titleOf, useTerminalsStore } from "../features/terminal/terminals-store";
 import { GITHUB_VIEW, SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, VIEWS, type ViewId } from "./views";
@@ -24,12 +25,30 @@ export function useChatActions(activeView: Ref<ViewId>): ChatAction[] {
   );
 }
 
-export async function findMentions(): Promise<Mention[]> {
+/** The MCP servers that the agent has. */
+async function findServers(agent: string): Promise<Mention[]> {
+  const project = useProjectStore().openPath;
+  if (!project) return [];
+  const servers = await serversApi.reachable(project, agent).catch((reason) => {
+    // The rest can still be named, and the page of the servers tells what is wrong.
+    console.error(reason);
+    return [];
+  });
+  return servers.map(({ name, isOwn, needsSignIn }) => ({
+    kind: "server",
+    id: name,
+    label: name,
+    note: needsSignIn ? "Needs you to sign in, in the toolbox" : isOwn ? "From the settings of the agent" : "From the toolbox",
+  }));
+}
+
+export async function findMentions(agent: string): Promise<Mention[]> {
   // Loaded on first use, because the drawing engine is large.
   const { useDrawingsStore } = await import("../features/diagrams/drawings-store");
   const drawings = useDrawingsStore();
-  const files = await useProjectStore().listFiles();
+  const [servers, files] = await Promise.all([findServers(agent), useProjectStore().listFiles()]);
   return [
+    ...servers,
     ...useTerminalsStore().tabs.map((tab) => ({
       kind: "terminal" as const,
       id: String(tab.id),

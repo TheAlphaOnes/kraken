@@ -44,7 +44,8 @@ const { chat, actions, findMentions, readMention } = defineProps<{
   chat: Chat;
   /** Commands of the app, offered after a slash. */
   actions: ChatAction[];
-  findMentions: () => Promise<Mention[]>;
+  /** What the user can name after `@`, for the agent with this id. */
+  findMentions: (agent: string) => Promise<Mention[]>;
   /** Adds what the agent cannot look up itself. */
   readMention: (mention: Mention) => Promise<Mention>;
 }>();
