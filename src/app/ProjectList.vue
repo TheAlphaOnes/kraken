@@ -32,8 +32,9 @@ import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { useSidebarStore } from "./sidebar-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
-import { projectApi, type CloneSnapshot, type CloneStage, type ProjectInfo } from "../features/project/api";
+import { projectApi, type CloneSnapshot, type CloneStage, type Match, type ProjectInfo } from "../features/project/api";
 import { useCloneStore } from "../features/project/clone-store";
+import { searchChats } from "../features/project/kraken-api";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
 import Button from "../ui/Button.vue";
@@ -47,6 +48,13 @@ const emit = defineEmits<{ chat: []; project: [] }>();
 /** Older sessions are behind a button, when there are enough of them to need one. */
 const FEW = 8;
 const WORTH_HIDING = 4;
+
+/** One letter is in every chat. */
+const SHORTEST_TEXT = 2;
+/** So that a fast writer does not start a search with each letter. */
+const SEARCH_DELAY = 120;
+/** The words that were found must be in view, and the list is narrow. */
+const LETTERS_BEFORE = 14;
 
 const store = useProjectStore();
 const { projects, openPath, isReady, error } = storeToRefs(store);
@@ -131,17 +139,47 @@ function toggleSubagents(chat: Chat): void {
   else expanded.add(chat.id);
 }
 
-const sessions = computed(() => {
-  const scoped = projectFilter.value
-    ? allSessions.value.filter((chat) => chat.project === projectFilter.value)
-    : allSessions.value;
+/** Where the words of the search were said, by the id of the chat. */
+const said = shallowRef<ReadonlyMap<string, Match>>(new Map());
+let lastSearch = 0;
+
+async function searchMessages(text: string) {
+  const mine = ++lastSearch;
+  try {
+    const found = text.length < SHORTEST_TEXT ? [] : await searchChats([...available.value], text);
+    if (mine !== lastSearch) return;
+    said.value = new Map(found.map(({ chat, match }) => [chat, match]));
+  } catch (reason) {
+    if (mine === lastSearch) error.value = String(reason);
+  }
+}
+
+watch(
+  () => query.value.trim(),
+  (text, _, onCleanup) => {
+    lastSearch++; // What is on its way is about older words.
+    if (!text) said.value = new Map();
+    const timer = window.setTimeout(() => void searchMessages(text), SEARCH_DELAY);
+    onCleanup(() => window.clearTimeout(timer));
+  },
+);
+
+function shortened(before: string): string {
+  const letters = [...before];
+  return letters.length > LETTERS_BEFORE ? `…${letters.slice(-LETTERS_BEFORE).join("")}` : before;
+}
+
+/** First the chats with the words in their name, then those where they were said. */
+function matching(chats: Chat[]): Chat[] {
   const wanted = query.value.trim().toLowerCase();
+  const scoped = projectFilter.value ? chats.filter((chat) => chat.project === projectFilter.value) : chats;
   if (!wanted) return scoped;
-  return scoped.filter((chat) => {
-    const project = projects.value.find(({ path }) => path === chat.project)?.name ?? baseName(chat.project);
-    return chat.title.toLowerCase().includes(wanted) || project.toLowerCase().includes(wanted);
-  });
-});
+  const isNamed = (chat: Chat) =>
+    chat.title.toLowerCase().includes(wanted) || projectName(chat.project).toLowerCase().includes(wanted);
+  return [...scoped.filter(isNamed), ...scoped.filter((chat) => !isNamed(chat) && said.value.has(chat.id))];
+}
+
+const sessions = computed(() => matching(allSessions.value));
 
 /** What the user types can be the name of a project, to see only that one. */
 const projectMatches = computed(() => {
@@ -186,7 +224,7 @@ const hiddenCount = computed(() => {
 });
 
 const archivedRows = computed(() =>
-  archived.value.flatMap((chat) => {
+  matching(archived.value).flatMap((chat) => {
     const project = projects.value.find(({ path }) => path === chat.project);
     return project ? [{ chat, project }] : [];
   }),
@@ -204,6 +242,7 @@ async function openChat({ id, project }: Chat) {
   await store.open(project);
   if (openPath.value !== project) return;
   chats.open(id);
+  if (query.value && said.value.has(id)) chats.wanted = { chat: id, text: query.value.trim() };
   emit("chat");
 }
 
@@ -408,8 +447,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
         v-model="query"
         class="field"
         type="text"
-        placeholder="Search"
-        aria-label="Search sessions and projects"
+        placeholder="Search in chats"
+        aria-label="Search sessions, their messages and projects"
         autocomplete="off"
         spellcheck="false"
         @keydown.enter="takeFirst"
@@ -480,7 +519,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
       <p>No sessions yet.</p>
       <Button @click="newChat">New chat</Button>
     </div>
-    <p v-else-if="sessions.length === 0 && emptyProjects.length === 0 && query && projectMatches.length === 0" class="note">
+    <p v-else-if="rows.length === 0 && emptyProjects.length === 0 && query && projectMatches.length === 0" class="note">
       Nothing matches your search.
     </p>
 
@@ -600,6 +639,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
                   <ChevronDown v-if="expanded.has(chat.id)" :size="12" />
                   <ChevronRight v-else :size="12" />
                 </span>
+              </span>
+              <span v-if="query && said.get(chat.id)" class="line second said">
+                <span class="project-name"
+                  >{{ shortened(said.get(chat.id)!.before) }}<mark class="found">{{ said.get(chat.id)!.found }}</mark
+                  >{{ said.get(chat.id)!.after }}</span
+                >
               </span>
             </button>
             <span class="actions">
@@ -866,6 +911,18 @@ function rhythmOf({ messages }: Chat): Rhythm {
   font-size: 12px;
 }
 
+/* What was said, with the words of the search. */
+.said {
+  height: 18px;
+  color: var(--text-secondary);
+}
+
+.found {
+  border-radius: 3px;
+  background: var(--bg-match);
+  color: var(--text-primary);
+}
+
 .branch-mark {
   flex: none;
   margin-right: calc(-1 * var(--space-1));
@@ -878,7 +935,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
   transition: color var(--duration-fast) var(--ease-out);
 }
 
-button .project-name:hover {
+button .project-name[title]:hover {
   color: var(--text-primary);
 }
 

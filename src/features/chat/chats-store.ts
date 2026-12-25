@@ -136,6 +136,9 @@ export const useChatsStore = defineStore("chats", () => {
     if (chat) chat.unseen = undefined;
   });
 
+  /** Words that a chat shows as soon as it is open. */
+  const wanted = shallowRef<{ chat: string; text: string } | null>(null);
+
   /** The open chat shows its browser. */
   const isBrowserShown = shallowRef(false);
 
@@ -755,6 +758,7 @@ export const useChatsStore = defineStore("chats", () => {
     subagentsOf,
     runningTasks,
     shownSubagent,
+    wanted,
     isBrowserShown,
     seenId,
     showSubagent,

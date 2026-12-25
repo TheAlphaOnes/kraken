@@ -124,6 +124,7 @@ pub fn run() {
             project::github::github_check_out,
             project::github::github_publish,
             project::kraken_list,
+            project::kraken_search,
             project::kraken_read,
             project::kraken_write,
             project::kraken_rename,
