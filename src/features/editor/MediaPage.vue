@@ -106,10 +106,12 @@ function measureFilm({ target }: Event) {
 }
 
 .frame {
-  display: grid;
+  display: flex;
   flex: 0 1 auto;
-  place-items: center;
+  align-items: center;
+  justify-content: center;
   max-width: 100%;
+  max-height: 100%;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -129,6 +131,8 @@ function measureFilm({ target }: Event) {
 
 .picture,
 .film {
+  width: auto;
+  height: auto;
   min-width: 0;
   max-width: 100%;
   min-height: 0;
