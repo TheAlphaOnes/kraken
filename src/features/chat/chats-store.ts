@@ -8,6 +8,7 @@ import { gitOf, sumOf, type Earlier } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
+import { agentApi } from "./agents/api";
 import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
 import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession } from "./chat-file";
@@ -18,6 +19,7 @@ import {
   applyEvent,
   chatSubagents,
   chatTitle,
+  gistOf,
   closeApproval,
   closeReply,
   endReply,
@@ -77,6 +79,8 @@ export interface Chat {
   context?: Context;
   /** What its agents left running, and what ended a moment ago. Not saved, because they end with the app. */
   tasks: BackgroundTask[];
+  /** The agent looks for a name. Not saved. */
+  isNaming?: boolean;
   /** Its last reply ended while the user looked at something else. Not saved. */
   unseen?: "done" | "failed";
   /** The port with the picture of its browser, while that is open. Not saved. */
@@ -418,6 +422,24 @@ export const useChatsStore = defineStore("chats", () => {
       await save(id);
     } catch (reason) {
       error.value = String(reason);
+    }
+  }
+
+  /** Lets the agent of the chat name it after what it is about now. A reply that runs is not disturbed. */
+  async function nameByContent(id: string): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || chat.isNaming) return;
+    const before = chat.title;
+    error.value = null;
+    chat.isNaming = true;
+    try {
+      const title = await agentApi.writeTitle(chat.project, chat.setup.agent, gistOf(chat.messages));
+      // A name that the user gave meanwhile stays.
+      if (chat.title === before) await rename(id, title);
+    } catch (reason) {
+      error.value = `Could not name “${before}”: ${reason instanceof Error ? reason.message : String(reason)}`;
+    } finally {
+      chat.isNaming = false;
     }
   }
 
@@ -1215,6 +1237,7 @@ export const useChatsStore = defineStore("chats", () => {
     createIn,
     branch,
     rename,
+    nameByContent,
     remove,
     closeAll,
     send,

@@ -648,7 +648,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
             >
               <span class="line first">
                 <AgentLogo class="logo" :agent="chat.setup.agent" :size="14" />
-                <span class="title">{{ chat.title }}</span>
+                <span class="title">{{ chat.isNaming ? "Finding a name…" : chat.title }}</span>
                 <span class="state">
                   <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
                   <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working">
