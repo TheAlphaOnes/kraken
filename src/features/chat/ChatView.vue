@@ -80,7 +80,52 @@ async function goTo(index: number) {
   leave(() => message?.scrollIntoView({ block: "start" }));
 }
 
+/** Goes to the message of the user before or after the place that is read. */
+function goToOwn(by: 1 | -1) {
+  const [room, list] = [scroller.value, content.value];
+  if (!room || !list) return;
+  const isBeyond = (index: number) => {
+    const message = list.children[index - start.value];
+    if (!message) return by < 0; // Too far up to be in the page.
+    const place = room.getBoundingClientRect().top + parseFloat(getComputedStyle(message).scrollMarginTop);
+    return (message.getBoundingClientRect().top - place) * by > 2; // Places are not whole pixels.
+  };
+  const found = chat.messages.flatMap(({ role }, index) => (role === "user" && isBeyond(index) ? [index] : []));
+  const next = by < 0 ? found.pop() : found[0];
+  // After the last one comes the end of the chat.
+  if (by > 0 && (next === undefined || isFollowing.value)) follow();
+  else if (next !== undefined) void goTo(next);
+}
+
+/** Whether nothing else wants the key: no menu, no dialog, and no field but an empty message box. */
+function isFree(event: KeyboardEvent): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
+  if (document.querySelector("dialog[open], [role=menu]")) return false;
+  const target = event.target as Element;
+  // The editor there marks each Escape as handled, also when it did nothing.
+  if (composer.value?.isIdleAt(target)) return true;
+  return !event.defaultPrevented && !target.closest("input, textarea, select, [contenteditable]");
+}
+
+function handleEscape(event: KeyboardEvent) {
+  if (event.repeat || !isFree(event)) return;
+  // Without a view, another page is in the place of the chat.
+  if (subagent.value) chats.shownSubagent = null;
+  else if (!view.value) return;
+  else if (isFinding.value) closeFind();
+  else if (chat.isWorking) chats.stop(chat.id);
+  else return;
+  event.preventDefault();
+}
+
 function handleKey(event: KeyboardEvent) {
+  if (event.key === "Escape") return handleEscape(event);
+  const by = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+  if (by !== 0) {
+    if (!event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || !view.value || !isFree(event)) return;
+    event.preventDefault();
+    return goToOwn(by);
+  }
   if (event.code !== "KeyF" || !hasMainModifier(event) || event.shiftKey || event.altKey) return;
   if (!content.value || chat.messages.length === 0) return;
   event.preventDefault();

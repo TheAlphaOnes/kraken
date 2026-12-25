@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
+import { isMac } from "../../lib/platform";
 import { messageText, replyText, type Message } from "./conversation";
 
 /** A short line for each message of the user, at the edge of the chat. */
@@ -16,6 +17,8 @@ const emit = defineEmits<{ go: [index: number] }>();
 const FEWEST = 2;
 /** More than the card shows. */
 const LONGEST = 300;
+
+const KEYS = isMac ? "⌥↑ and ⌥↓" : "Alt+Up and Alt+Down";
 
 const marks = computed(() => messages.flatMap((message, index) => (message.role === "user" ? [index] : [])));
 const list = useTemplateRef<HTMLElement>("list");
@@ -88,6 +91,12 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
 });
 
+function closeCard(event: KeyboardEvent) {
+  if (looked.value === null) return;
+  event.preventDefault();
+  looked.value = null;
+}
+
 function move(by: number) {
   const next = Math.min(marks.value.length - 1, Math.max(0, (looked.value ?? current.value) + by));
   (list.value?.children[next] as HTMLElement | undefined)?.focus();
@@ -95,7 +104,14 @@ function move(by: number) {
 </script>
 
 <template>
-  <nav v-if="marks.length >= FEWEST" class="marks" aria-label="Your messages" @pointerleave="looked = null">
+  <nav
+    v-if="marks.length >= FEWEST"
+    class="marks"
+    aria-label="Your messages"
+    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+    :title="`Go between your messages with ${KEYS}`"
+    @pointerleave="looked = null"
+  >
     <div
       ref="list"
       class="list"
@@ -104,7 +120,7 @@ function move(by: number) {
       @focusout="looked = null"
       @keydown.up.prevent="move(-1)"
       @keydown.down.prevent="move(1)"
-      @keydown.esc="looked = null"
+      @keydown.esc="closeCard"
     >
       <button
         v-for="(index, mark) in marks"

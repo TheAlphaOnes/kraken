@@ -1,12 +1,19 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useClock } from "../../lib/clock";
 import BrailleLoader from "./BrailleLoader.vue";
-import { currentWork, type AgentMessage } from "./conversation";
+import { currentWork, formatDuration, type AgentMessage } from "./conversation";
 
 const { message } = defineProps<{ message: AgentMessage }>();
 const emit = defineEmits<{ stop: [] }>();
 
 const work = computed(() => currentWork(message));
+
+const now = useClock(() => true);
+const time = computed(() => {
+  const { startedAt } = message;
+  return startedAt ? formatDuration(Math.max(0, Math.floor((now.value - startedAt) / 1000))) : "";
+});
 </script>
 
 <template>
@@ -14,7 +21,8 @@ const work = computed(() => currentWork(message));
     <BrailleLoader :rhythm="work.rhythm" />
     <span class="label" role="status">{{ work.label }}</span>
     <span v-if="work.detail" class="detail">{{ work.detail }}</span>
-    <button type="button" class="stop" @click="emit('stop')">Stop</button>
+    <span v-if="time" class="time">{{ time }}</span>
+    <button type="button" class="stop" title="Stop (Esc)" @click="emit('stop')">Stop</button>
   </div>
 </template>
 
@@ -37,6 +45,12 @@ const work = computed(() => currentWork(message));
   color: var(--text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .stop {

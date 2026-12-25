@@ -42,7 +42,7 @@ const task = computed<UserMessage>(() => ({
 </script>
 
 <template>
-  <section class="subagent" :aria-label="`Subagent: ${subagent.task}`" @keydown.esc="emit('close')">
+  <section class="subagent" :aria-label="`Subagent: ${subagent.task}`" @keydown.esc.prevent="emit('close')">
     <header class="header" data-tauri-drag-region>
       <IconButton small :icon="ArrowLeft" :label="`Back to ${chatTitle}`" @click="emit('close')" />
       <span class="chat">{{ chatTitle }}</span>
@@ -63,7 +63,11 @@ const task = computed<UserMessage>(() => ({
         <UserMessageView :message="task" />
         <article class="agent" :aria-label="subagent.agent" :aria-busy="isRunning">
           <template v-for="(block, i) in blocks" :key="i">
-            <MarkdownText v-if="block.type === 'text'" :source="block.text" />
+            <MarkdownText
+              v-if="block.type === 'text'"
+              :source="block.text"
+              :is-writing="isRunning && i === blocks.length - 1"
+            />
             <SubagentsBlock v-else-if="block.type === 'subagents'" :agents="block.agents" :provider="provider" />
             <WorkBlock v-else :steps="block.steps" :is-running="isRunning && i === blocks.length - 1" />
           </template>
