@@ -1,5 +1,7 @@
 # KrakenCode
 
+One harness for controlled software development, not blind prompting. The key to good software is a system that the user knows and trusts, and that is what is missing today. Code is cheap now; system design, architecture and security are the expensive part. So the user works out the system in the app together with the agents, and the agents then build it. Judge each feature by whether the user knows and trusts their system more with it.
+
 Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package manager: pnpm.
 
 ## Commands
