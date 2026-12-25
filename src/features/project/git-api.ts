@@ -30,6 +30,16 @@ export interface Change {
   removed: number | null;
 }
 
+export interface LineSum {
+  added: number;
+  removed: number;
+}
+
+export function sumOf(changes: readonly Change[]): LineSum {
+  const sum = (key: "added" | "removed") => changes.reduce((total, change) => total + (change[key] ?? 0), 0);
+  return { added: sum("added"), removed: sum("removed") };
+}
+
 /** What the files are compared with. Null is the last commit. */
 export type Scope =
   /** Everything that the branch adds, committed or not. */
@@ -37,6 +47,13 @@ export type Scope =
   /** What one commit did. */
   | { type: "commit"; commit: string }
   | null;
+
+/** What one reply did, by its snapshots. */
+export interface ReplyScope {
+  type: "reply";
+  before: string;
+  after: string;
+}
 
 export interface Commit {
   name: string;
@@ -117,11 +134,11 @@ export function gitOf(project: string) {
     worktreeSetup: () => invoke<WorktreeSetup & { suggestions: string[] }>("git_worktree_setup", { project }),
     changeWorktreeSetup: (setup: WorktreeSetup) => invoke<void>("git_change_worktree_setup", { project, setup }),
     /** Null when the project is not in Git. */
-    changes: (scope: Scope = null) => invoke<Change[] | null>("git_changes", { project, scope }),
+    changes: (scope: Scope | ReplyScope = null) => invoke<Change[] | null>("git_changes", { project, scope }),
     /** The last ones, the newest first. */
     commits: () => invoke<Commit[]>("git_commits", { project }),
     /** Empty for a file that is large or not text. */
-    patch: ({ path, from }: Pick<Change, "path" | "from">, scope: Scope = null, ignoresSpace = false) =>
+    patch: ({ path, from }: Pick<Change, "path" | "from">, scope: Scope | ReplyScope = null, ignoresSpace = false) =>
       invoke<string>("git_patch", { project, path, from, scope, look: { ignoresSpace } }),
     /** Remembers every file. Null when the project is not in Git. */
     snapshot: () => invoke<string | null>("git_snapshot", { project }),

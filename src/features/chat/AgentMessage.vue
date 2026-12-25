@@ -87,6 +87,7 @@ function reply() {
         @answer="emit('answer', approval, $event)"
       />
     </template>
+    <FilesChanged v-if="isWorking && message.files?.paths.length" :files="message.files" is-working />
     <WorkStatus v-if="isWorking" class="status" :message="message" @stop="emit('stop')" />
     <p v-if="message.status === 'stopped'" class="note">You stopped this reply.</p>
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">
@@ -94,7 +95,7 @@ function reply() {
     </p>
     <Button v-if="message.status === 'failed' && canRetry" class="retry" @click="emit('retry')">Try again</Button>
 
-    <FilesChanged v-if="!isWorking && message.files?.paths.length" :files="message.files" />
+    <FilesChanged v-if="!isWorking && message.files?.paths.length" :files="message.files" :is-working="false" />
 
     <div v-if="text" class="actions" :class="{ last: isLast }">
       <CopyButton :text="text" label="Copy reply" />

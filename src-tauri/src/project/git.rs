@@ -148,6 +148,19 @@ pub fn switch(root: &Path, name: &str, is_new: bool) -> Result<(), String> {
     run_for(LONG_PATIENCE, root, None, &["switch", how, name], b"").map(drop)
 }
 
+/// Where Git keeps what is open here, and what all worktrees of the repository share.
+pub(super) fn folders(root: &Path) -> Option<[PathBuf; 2]> {
+    if !has_git(root) {
+        return None;
+    }
+    let args = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"];
+    let output = run(root, None, &args, b"").inspect_err(|error| eprintln!("cannot find the folder of Git: {error}")).ok()?;
+    let output = String::from_utf8_lossy(&output);
+    // The watcher tells the real path.
+    let mut folders = output.lines().map(|line| Path::new(line).canonicalize().unwrap_or_else(|_| line.into()));
+    Some([folders.next()?, folders.next()?])
+}
+
 /// The folder of the whole repository, or of the worktree.
 pub(super) fn top(root: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(first_line(&run(root, None, &["rev-parse", "--show-toplevel"], b"")?)))
@@ -188,6 +201,8 @@ pub enum Scope {
     Base { base: String },
     /// What one commit did.
     Commit { commit: String },
+    /// What one reply did, by its snapshots.
+    Reply { before: String, after: String },
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -216,6 +231,21 @@ pub fn commits(root: &Path) -> Result<Vec<Commit>, String> {
         Some(Commit { name: name.to_owned(), subject: subject.to_owned(), author: author.to_owned(), time })
     });
     Ok(commits.collect())
+}
+
+/// The two sides of a scope that no longer changes.
+fn ends(root: &Path, scope: &Scope) -> Result<[String; 2], String> {
+    match scope {
+        Scope::Commit { commit } => around(root, commit),
+        Scope::Reply { before, after } => {
+            for tree in [before, after] {
+                check_tree(tree)?;
+                run(root, None, &["cat-file", "-e", &format!("{tree}^{{tree}}")], b"").map_err(|_| GONE.to_owned())?;
+            }
+            Ok([before.clone(), after.clone()])
+        }
+        Scope::Base { .. } => Err("The files can still change.".to_owned()),
+    }
 }
 
 /// A commit, and the one before it. The first one has nothing before it.
@@ -247,8 +277,8 @@ pub fn changes_in(root: &Path, scope: Option<&Scope>) -> Result<Option<Vec<Chang
         None if !has_git(root) => Ok(None),
         None => changes_since(root, &last_commit(root)?, &[RENAMES]).map(Some),
         Some(Scope::Base { base }) => changes_since(root, &beginning(root, base)?, &[RENAMES]).map(Some),
-        Some(Scope::Commit { commit }) => {
-            let [before, after] = around(root, commit)?;
+        Some(scope @ (Scope::Commit { .. } | Scope::Reply { .. })) => {
+            let [before, after] = ends(root, scope)?;
             let output = run(root, None, &with_diff(&[RENAMES, "--raw", "--numstat", "-z", &before, &after]), b"")?;
             let mut changes = read_changes(&output);
             changes.sort_by(|a, b| a.path.cmp(&b.path));
@@ -266,11 +296,11 @@ pub fn patch_in(root: &Path, path: &str, from: Option<&str>, scope: Option<&Scop
         None if from.is_none() && !look.ignores_space => patch(root, path),
         None => patch_since(root, &paths, &last_commit(root)?, more).map(readable),
         Some(Scope::Base { base }) => patch_since(root, &paths, &beginning(root, base)?, more).map(readable),
-        Some(Scope::Commit { commit }) => {
+        Some(scope @ (Scope::Commit { .. } | Scope::Reply { .. })) => {
             for path in &paths {
                 files::join(root, path)?;
             }
-            let [before, after] = around(root, commit)?;
+            let [before, after] = ends(root, scope)?;
             Ok(readable(run(root, None, &with_diff(&[more, &[&before, &after, "--"], &paths].concat()), b"")?))
         }
     }
@@ -397,6 +427,8 @@ pub fn put_back(root: &Path, wanted: Vec<Earlier>) -> Result<String, String> {
     Ok(now)
 }
 
+/// A snapshot goes after two weeks or more.
+const GONE: &str = "Git no longer has the files from before this message.";
 pub(super) const NO_GIT: &str = "This folder is not in Git, so nothing remembers how its files were.";
 
 pub(super) fn has_git(root: &Path) -> bool {
@@ -428,7 +460,7 @@ fn compare(root: &Path, before: &str, after: &str) -> Result<HashMap<String, Kin
     check_tree(before)?;
     check_tree(after)?;
     let args = ["diff-tree", "-r", "-z", "--name-status", "--no-renames", "--relative", "--ignore-submodules", before, after];
-    let output = run(root, None, &args, b"").map_err(|_| "Git no longer has the files from before this message.".to_owned())?;
+    let output = run(root, None, &args, b"").map_err(|_| GONE.to_owned())?;
     let mut words = words(&output);
     let mut files = HashMap::new();
     while let (Some(status), Some(path)) = (words.next(), words.next()) {
@@ -663,6 +695,26 @@ pub(super) mod tests {
         repo.commit();
         assert_eq!(commits(&root).unwrap().len(), 3);
         assert_eq!(commits(&repo.0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn shows_what_one_reply_did() {
+        let repo = Repo::new("reply");
+        let root = repo.root();
+        repo.commit();
+        let before = snapshot(&root).unwrap().unwrap();
+        repo.write("app/new.txt", "new\n");
+        repo.write("app/a.txt", "one\n2\n");
+        // Also when it is committed on the way.
+        repo.commit();
+        let after = snapshot(&root).unwrap().unwrap();
+        repo.write("app/a.txt", "later\n");
+        let reply = Scope::Reply { before: before.clone(), after };
+        let expected = vec![change("a.txt", Kind::Changed, 1, 1), change("new.txt", Kind::Added, 1, 0)];
+        assert_eq!(changes_in(&root, Some(&reply)).unwrap(), Some(expected));
+        assert!(patch_in(&root, "a.txt", None, Some(&reply), Look::default()).unwrap().contains("-two\n+2"));
+        let gone = Scope::Reply { before, after: "0".repeat(40) };
+        assert_eq!(changes_in(&root, Some(&gone)).unwrap_err(), GONE);
     }
 
     #[test]

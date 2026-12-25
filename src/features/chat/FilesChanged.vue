@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed, inject, shallowRef } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { ChevronRight } from "reicon-vue";
-import { OPEN_LOCAL } from "../../ui/markdown/local-links";
-import { gitOf, type Earlier } from "../project/git-api";
+import LineCount from "../changes/LineCount.vue";
+import { gitOf, type Change, type Earlier } from "../project/git-api";
+import FileDiff from "./FileDiff.vue";
 import type { ChangedFiles } from "./conversation";
 
-/** The files that one reply changed, with a way back. */
-const { files } = defineProps<{ files: ChangedFiles }>();
+/** The files that one reply changed, with their diffs and a way back. */
+const { files, isWorking } = defineProps<{
+  files: ChangedFiles;
+  /** More can follow, so there is nothing to undo yet. */
+  isWorking: boolean;
+}>();
 
-const open = inject(OPEN_LOCAL, null);
+const lines = computed(() => ({ added: files.added ?? null, removed: files.removed ?? null }));
 const count = computed(() => (files.paths.length === 1 ? "1 file" : `${files.paths.length} files`));
 
 /** Set after an undo, to take that back too. */
@@ -28,6 +33,20 @@ async function run(action: () => Promise<void>) {
     isBusy.value = false;
   }
 }
+
+const changes = shallowRef<Change[]>([]);
+const scope = computed(() =>
+  files.after ? { type: "reply" as const, before: files.before, after: files.after } : null,
+);
+watch([isOpen, scope], async ([isOpen, wanted]) => {
+  if (!isOpen || !wanted) return;
+  try {
+    const found = (await gitOf(files.place).changes(wanted)) ?? [];
+    if (scope.value === wanted) changes.value = found;
+  } catch (reason) {
+    note.value = String(reason);
+  }
+});
 
 const undo = () =>
   run(async () => {
@@ -53,15 +72,16 @@ const redo = () =>
   <div class="changed">
     <button type="button" class="summary" :aria-expanded="isOpen" @click="isOpen = !isOpen">
       {{ undone ? `Undid the changes in ${count}` : `Changed ${count}` }}
+      <LineCount v-if="!undone" :change="lines" />
       <ChevronRight class="chevron" :size="14" aria-hidden="true" />
     </button>
-    <button type="button" class="action" :disabled="isBusy" @click="undone ? redo() : undo()">
+    <button v-if="!isWorking" type="button" class="action" :disabled="isBusy" @click="undone ? redo() : undo()">
       {{ undone ? "Bring them back" : "Undo" }}
     </button>
     <span v-if="note" class="note" role="status">{{ note }}</span>
     <ul v-if="isOpen" class="list">
-      <li v-for="path in files.paths" :key="path">
-        <button type="button" class="path" :title="path" @click="open?.(path)">{{ path }}</button>
+      <li v-for="change in changes" :key="change.path">
+        <FileDiff v-if="scope" :place="files.place" :change="change" :scope="scope" />
       </li>
     </ul>
   </div>
@@ -100,15 +120,12 @@ const redo = () =>
 
 .list {
   flex-basis: 100%;
-  max-height: 240px;
   margin: var(--space-1) 0 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
 .summary,
-.path,
 .action {
   padding: 0;
   border: 0;
@@ -116,18 +133,6 @@ const redo = () =>
   background: none;
   color: inherit;
   font: inherit;
-}
-
-.path {
-  max-width: 100%;
-  overflow: hidden;
-  font: 12px/22px var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.path:hover {
-  color: var(--accent-text);
 }
 
 .action {
