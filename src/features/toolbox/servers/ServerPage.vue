@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
           server.tools || server.problem ? "Check again" : "Check"
         }}</Button>
       </div>
-      <p v-if="problem" class="about problem" role="alert">{{ problem }}</p>
+      <p v-if="problem || store.problem" class="about problem" role="alert">{{ problem || store.problem }}</p>
 
       <template v-if="server.id === BROWSER && !server.installCommand">
         <h3 class="label">Settings</h3>

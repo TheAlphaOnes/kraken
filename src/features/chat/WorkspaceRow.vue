@@ -4,6 +4,7 @@ import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vu
 import { Check, Folder, FolderConnection, X } from "reicon-vue";
 import LineCount from "../changes/LineCount.vue";
 import { useGithubStore } from "../git/github-store";
+import { useOpeningStore } from "../git/opening-store";
 import PullRequestChip from "../git/PullRequestChip.vue";
 import { UNFINISHED } from "../git/publish-api";
 import { useSyncStore } from "../git/sync-store";
@@ -29,6 +30,10 @@ const { pullRequest } = storeToRefs(useGithubStore());
 
 const worktrees = useWorktreesStore();
 const terminals = useTerminalsStore();
+const opening = useOpeningStore();
+/** Those of other projects are not shown here. */
+const openingPull = computed(() => (opening.now?.project === chat.project ? opening.now : null));
+const failedPull = computed(() => (opening.failed?.project === chat.project ? opening.failed : null));
 
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
@@ -95,6 +100,7 @@ async function restore() {
 /** What did not go as expected when the worktree was made. */
 const notes = computed(() => worktrees.notes.get(chat.worktree ?? "") ?? []);
 const setup = computed(() => terminals.running.get(chat.worktree ?? ""));
+const failedSetup = computed(() => terminals.failed.get(chat.worktree ?? ""));
 
 async function show() {
   open();
@@ -138,6 +144,10 @@ function handleKey(event: KeyboardEvent) {
         <p v-for="note in notes" :key="note">{{ note }}</p>
       </div>
       <IconButton small :icon="X" label="Hide" @click="worktrees.notes.delete(chat.worktree!)" />
+    </div>
+    <div v-if="failedPull" class="notes" role="alert">
+      <p>Pull request #{{ failedPull.number }} did not open. {{ failedPull.reason }}</p>
+      <IconButton small :icon="X" label="Hide" @click="opening.failed = null" />
     </div>
     <!-- Nothing to choose any more, so the icon is enough. -->
     <span
@@ -231,8 +241,23 @@ function handleKey(event: KeyboardEvent) {
     >
       {{ apartText }}
     </button>
+    <span v-if="openingPull" class="opening" role="status">
+      <span class="working" data-progress>{{
+        opening.isStopping ? "Stopping…" : `Opening pull request #${openingPull.number}…`
+      }}</span>
+      <button v-if="!opening.isStopping" type="button" class="quiet" @click="opening.stop()">Stop</button>
+    </span>
     <button
-      v-if="setup !== undefined"
+      v-if="failedSetup !== undefined"
+      type="button"
+      class="quiet apart setup-failed"
+      title="The command for a new worktree failed. Show it in the terminal"
+      @click="terminals.show(failedSetup)"
+    >
+      Setup failed
+    </button>
+    <button
+      v-else-if="setup !== undefined"
       type="button"
       class="quiet apart setup"
       title="Show it in the terminal"
@@ -303,6 +328,18 @@ function handleKey(event: KeyboardEvent) {
   overflow-wrap: anywhere;
 }
 
+.opening {
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.setup-failed {
+  color: var(--text-danger);
+}
+
+.working,
 .setup > span {
   animation: breathe 1.6s ease-in-out infinite;
 }

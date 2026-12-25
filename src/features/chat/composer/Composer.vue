@@ -18,7 +18,13 @@ import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
 import { useProjectStore } from "../../project/project-store";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import AttachmentList from "../AttachmentList.vue";
-import { attachmentFromFile, attachmentFromFolder, attachmentFromPath, releasePreview } from "../attachments";
+import {
+  attachmentFromFile,
+  attachmentFromFolder,
+  attachmentFromPath,
+  problemWith,
+  releasePreview,
+} from "../attachments";
 import type { Context, Draft } from "../chats-store";
 import type { Mention, Reply, UserMessage } from "../conversation";
 import QuotedReply from "../QuotedReply.vue";
@@ -195,6 +201,7 @@ function take(): Draft | null {
   const draft = { command, content, attachments: attachments.value, replyTo: replyTo.value };
   replyTo.value = undefined;
   attachments.value = []; // The message owns them now.
+  attachProblems.value = [];
   editor.value.commands.clearContent(true);
   return draft;
 }
@@ -215,11 +222,21 @@ function append(content: UserMessage["content"]) {
 
 function attachFiles(files: FileList | null | undefined): boolean {
   if (!files?.length) return false;
-  attachments.value = [...attachments.value, ...Array.from(files, attachmentFromFile)];
+  void addFiles([...files]);
   return true;
 }
 
+/** The files that could not be attached, and why. */
+const attachProblems = shallowRef<string[]>([]);
+async function addFiles(files: File[]) {
+  const problems = await Promise.all(files.map(problemWith));
+  const good = files.filter((_, i) => !problems[i]);
+  attachments.value = [...attachments.value, ...good.map(attachmentFromFile)];
+  attachProblems.value = problems.filter((problem) => problem !== null);
+}
+
 async function attachPaths(paths: string[]) {
+  attachProblems.value = [];
   const known = new Set(attachments.value.map(({ path }) => path));
   const folders = new Set(await droppedFolders(paths));
   const added = await Promise.all(
@@ -316,6 +333,12 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
       removable
       @remove="detach"
     />
+    <div v-if="attachProblems.length > 0" class="attach-problem" role="alert">
+      <div>
+        <p v-for="text in attachProblems" :key="text">{{ text }}</p>
+      </div>
+      <IconButton small :icon="X" label="Hide" @click="attachProblems = []" />
+    </div>
     <EditorContent class="editor" :editor="editor" />
     <div class="row">
       <IconButton :icon="Add" label="Attach" aria-haspopup="menu" @click="openAttachMenu" />
@@ -421,6 +444,21 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 
 .file-picker {
   display: none;
+}
+
+.attach-problem {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) 0 var(--space-4);
+  color: var(--text-danger);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.attach-problem p {
+  margin: 0;
 }
 
 .editor {

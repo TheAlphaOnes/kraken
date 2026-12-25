@@ -193,12 +193,13 @@ impl Gh {
     }
 
     fn run(&self, args: &[&str], input: &[u8]) -> Result<String, String> {
-        self.run_for(Some(PATIENCE), args, input)
+        let output = program::run("GitHub", &mut self.command(args), Some(PATIENCE), input)?;
+        Ok(String::from_utf8_lossy(&output).into_owned())
     }
 
-    fn run_for(&self, patience: Option<Duration>, args: &[&str], input: &[u8]) -> Result<String, String> {
-        let output = program::run("GitHub", &mut self.command(args), patience, input)?;
-        Ok(String::from_utf8_lossy(&output).into_owned())
+    /// A transfer, which takes as long as it takes.
+    fn run_stoppable(&self, args: &[&str]) -> Result<(), String> {
+        program::run_stoppable("GitHub", &mut self.command(args), None, b"").map(drop)
     }
 
     fn json(&self, args: &[&str]) -> Result<Value, String> {
@@ -378,7 +379,7 @@ impl Gh {
 
     /// `gh` knows how to get the branch, also from a fork.
     fn check_out(&self, number: u64) -> Result<(), String> {
-        self.run_for(None, &["pr", "checkout", &number.to_string()], b"").map(drop)
+        self.run_stoppable(&["pr", "checkout", &number.to_string()])
     }
 
     fn publish(&self, name: &str, is_private: bool) -> Result<(), String> {
@@ -388,7 +389,7 @@ impl Gh {
             return Err("Use letters, digits, “-”, “_” and “.” for the name.".to_owned());
         }
         let who = if is_private { "--private" } else { "--public" };
-        self.run_for(None, &["repo", "create", name, who, "--source", ".", "--remote", "origin", "--push"], b"").map(drop)
+        self.run_stoppable(&["repo", "create", name, who, "--source", ".", "--remote", "origin", "--push"])
     }
 }
 
@@ -901,8 +902,9 @@ pub async fn github_check_out(
     number: u64,
 ) -> Result<Worktree, String> {
     let (home, config) = (projects.worktrees()?, config_folder(&app)?);
+    let key = format!("{project}#{number}");
     let made = with_root(projects.clone(), project, move |root| {
-        let mut made = check_out(Gh::find(root)?, &home, number)?;
+        let mut made = program::stoppable(&key, || check_out(Gh::find(root)?, &home, number))?;
         worktrees::prepare(root, &mut made, worktrees::setup_of(&config, root));
         worktrees::hold_command(&mut made);
         Ok(made)
@@ -919,9 +921,10 @@ pub async fn github_check_out(
 
 #[tauri::command]
 pub async fn github_publish(projects: State<'_, Projects>, project: String, name: String, is_private: bool) -> Result<(), String> {
+    let key = project.clone();
     with_root(projects, project, move |root| {
         let top = git::top(root)?;
-        Gh::find(&top)?.publish(&name, is_private)
+        program::stoppable(&key, || Gh::find(&top)?.publish(&name, is_private))
     })
     .await
 }
