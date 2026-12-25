@@ -112,6 +112,7 @@ const INTERRUPT: &str = "interrupt";
 const LIMITS: &str = "limits";
 const STOP_TASK: &str = "stop-task";
 const TO_BACKGROUND: &str = "to-background";
+const TAKE_BACK: &str = "take-back";
 
 fn control(id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
@@ -290,6 +291,8 @@ struct Claude {
     is_stopping: bool,
     /// A prompt of the user has no result yet.
     is_prompted: bool,
+    /// The ids of messages for the running reply that Claude did not read yet.
+    steers: Vec<String>,
     /// Claude began this reply by itself, and the chat knows it.
     has_woken: bool,
     /// How the turn ended, while subagents still work in the background. They wake Claude.
@@ -331,6 +334,7 @@ impl Claude {
             is_running: false,
             is_stopping: false,
             is_prompted: false,
+            steers: Vec::new(),
             has_woken: false,
             outcome: None,
             commands: HashMap::new(),
@@ -488,13 +492,35 @@ impl Claude {
             self.outcome = Some(Event::Done);
             return;
         }
-        self.is_prompted = false;
         let event = if self.is_stopping { Event::Done } else { outcome(result) };
+        if event != Event::Done {
+            self.take_back(out);
+        } else if !self.steers.is_empty() {
+            // It came too late for this turn, and begins the next one.
+            return;
+        }
+        self.is_prompted = false;
         if event == Event::Done && !self.is_stopping && self.has_background() {
             self.outcome = Some(event);
             out.emit(Event::Resting);
         } else {
             self.finish(event, out);
+        }
+    }
+
+    /// What Claude did not read yet would begin a turn that nobody expects.
+    fn take_back(&mut self, out: &mut Output) {
+        for id in self.steers.drain(..) {
+            out.send(control(TAKE_BACK, json!({ "subtype": "cancel_async_message", "message_uuid": id })));
+        }
+    }
+
+    /// Claude waits for these. In the background they go on, and it is free for something else.
+    fn free_from_subagents(&self, out: &mut Output) {
+        for (tool, (_, place)) in &self.subagents {
+            if *place == Place::Foreground {
+                out.send(control(TO_BACKGROUND, json!({ "subtype": "background_tasks", "tool_use_id": tool })));
+            }
         }
     }
 
@@ -805,18 +831,7 @@ impl Protocol for Claude {
         self.is_running = true;
         self.is_stopping = false;
         self.has_text = false;
-        let images = prompt.images.iter().map(|image| {
-            let source = json!({ "type": "base64", "media_type": image.media_type, "data": image.data });
-            json!({ "type": "image", "source": source })
-        });
-        let content: Vec<Value> =
-            images.chain([json!({ "type": "text", "text": prompt.written() })]).collect();
-        let message = json!({
-            "type": "user",
-            "message": { "role": "user", "content": content },
-            "parent_tool_use_id": null,
-            "uuid": new_id(),
-        });
+        let message = user_message(&prompt, new_id());
         self.is_prompted = true;
         if prompt.model != self.model {
             self.change(json!({ "subtype": "set_model", "model": prompt.model }), out);
@@ -837,6 +852,22 @@ impl Protocol for Claude {
         } else {
             self.waiting = Some(message);
         }
+    }
+
+    fn steer(&mut self, prompt: &Prompt, out: &mut Output) -> bool {
+        let is_busy = self.is_running && !self.is_stopping && self.waiting.is_none() && self.outcome.is_none();
+        // It would wait for the answer to an open question, and a command gets a turn of its own.
+        let is_asking = self.questions.values().any(|question| !question.is_of_subagent);
+        if !is_busy || is_asking || prompt.command.is_some() || !prompt.skills.is_empty() {
+            return false;
+        }
+        let Some(id) = new_id() else { return false };
+        let mut message = user_message(prompt, Some(id.clone()));
+        message["priority"] = json!("next");
+        out.send(message);
+        self.steers.push(id);
+        self.free_from_subagents(out);
+        true
     }
 
     fn receive(&mut self, message: &Value, out: &mut Output) {
@@ -882,6 +913,14 @@ impl Protocol for Claude {
                 }
             }
             "control_response" => self.changed(message, out),
+            "command_lifecycle" if text(message, "/state") == "started" => {
+                let id = text(message, "/command_uuid");
+                if let Some(index) = self.steers.iter().position(|steer| steer == id) {
+                    self.steers.remove(index);
+                    self.has_text = false;
+                    out.emit(Event::Steered);
+                }
+            }
             "rate_limit_event" => {
                 if let Some(window) = changed_limit(&message["rate_limit_info"]) {
                     out.emit(Event::Limits { windows: vec![window] });
@@ -937,15 +976,12 @@ impl Protocol for Claude {
             self.finish(Event::Done, out);
         } else if self.is_running {
             self.is_stopping = true;
+            self.take_back(out);
             if self.outcome.is_some() {
                 self.finish(Event::Done, out);
             } else {
                 // The interrupt ends what Claude waits for, but not what is in the background.
-                for (tool, (_, place)) in &self.subagents {
-                    if *place == Place::Foreground {
-                        out.send(control(TO_BACKGROUND, json!({ "subtype": "background_tasks", "tool_use_id": tool })));
-                    }
-                }
+                self.free_from_subagents(out);
                 out.send(control(INTERRUPT, json!({ "subtype": "interrupt" })));
             }
         }
@@ -977,6 +1013,20 @@ impl Protocol for Claude {
 
 /// Where a turn comes from that no prompt began.
 const TASK_ENDED: &str = "task-notification";
+
+fn user_message(prompt: &Prompt, id: Option<String>) -> Value {
+    let images = prompt.images.iter().map(|image| {
+        let source = json!({ "type": "base64", "media_type": image.media_type, "data": image.data });
+        json!({ "type": "image", "source": source })
+    });
+    let content: Vec<Value> = images.chain([json!({ "type": "text", "text": prompt.written() })]).collect();
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": content },
+        "parent_tool_use_id": null,
+        "uuid": id,
+    })
+}
 
 /// With it, Claude tells which of the messages a result answers.
 fn new_id() -> Option<String> {
@@ -1476,6 +1526,38 @@ mod tests {
         assert_eq!(receive(&mut claude, system("task_notification", stopped)).events, [ended("a", true)]);
         let late = receive(&mut claude, ask("third"));
         assert!(late.events.is_empty() && late.messages[0]["response"]["response"]["behavior"] == "deny");
+    }
+
+    #[test]
+    fn takes_a_message_in_the_middle_of_a_reply() {
+        let steer = |claude: &mut Claude| {
+            let mut out = Output::default();
+            assert!(claude.steer(&Prompt::default(), &mut out));
+            assert_eq!(out.messages[0]["priority"], "next");
+            out.messages[0]["uuid"].as_str().unwrap().to_owned()
+        };
+        let read = |id: &str| json!({ "type": "command_lifecycle", "command_uuid": id, "state": "started" });
+        let mut claude = claude();
+        let id = steer(&mut claude);
+        assert_eq!(receive(&mut claude, read(&id)).events, [Event::Steered]);
+        assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Done]);
+        assert!(!claude.steer(&Prompt::default(), &mut Output::default()), "no reply runs");
+
+        // Too late for the turn, so the reply goes on with one more.
+        claude.prompt(Prompt::default(), &mut Output::default());
+        let id = steer(&mut claude);
+        assert!(receive(&mut claude, result(json!({}))).events.is_empty());
+        assert_eq!(receive(&mut claude, read(&id)).events, [Event::Steered]);
+        assert_eq!(receive(&mut claude, system("init", json!({}))).events, [Event::Session { id: "S".into() }]);
+        assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Done]);
+
+        claude.prompt(Prompt::default(), &mut Output::default());
+        let id = steer(&mut claude);
+        let mut out = Output::default();
+        claude.stop(&mut out);
+        assert_eq!(out.messages[0]["request"], json!({ "subtype": "cancel_async_message", "message_uuid": id }));
+        let interrupted = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true });
+        assert_eq!(receive(&mut claude, interrupted).events, [Event::Done]);
     }
 
     #[test]

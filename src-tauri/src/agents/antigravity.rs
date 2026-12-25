@@ -42,6 +42,10 @@ pub fn driver() -> Driver {
 struct Antigravity;
 
 impl Dialect for Antigravity {
+    fn takes_more(&self) -> bool {
+        true
+    }
+
     fn commands_outlive_prompt(&self) -> bool {
         true
     }
@@ -108,6 +112,17 @@ mod tests {
         assert_eq!(receive(&mut agent, update(text)).events, [Event::Text { text: "Built.".into() }]);
         let context = Event::Context { used: 9000, size: Some(1_048_576) };
         assert_eq!(receive(&mut agent, usage()).events, [context, Event::Done]);
+    }
+
+    #[test]
+    fn a_second_prompt_takes_the_place_of_the_first() {
+        let mut agent = running();
+        let mut out = Output::default();
+        assert!(agent.steer(&Prompt::default(), &mut out));
+        assert_eq!(out.messages[0]["method"], "session/prompt");
+        assert_eq!(receive(&mut agent, serde_json::from_str(ANSWERED).unwrap()).events, [Event::Steered]);
+        let answered = json!({ "id": 5, "result": { "stopReason": "end_turn" } });
+        assert_eq!(receive(&mut agent, answered).events, [Event::Done]);
     }
 
     #[test]

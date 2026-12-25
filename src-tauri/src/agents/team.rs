@@ -87,6 +87,8 @@ struct State {
     is_replying: bool,
     /// How many replies ended. Nobody hears the answer to a call from before.
     ends: u32,
+    /// How often the user wrote to the agent while it worked.
+    nudges: u32,
     is_risky: bool,
     /// Only looks and plans.
     is_planning: bool,
@@ -174,6 +176,12 @@ impl Team {
     }
 
     /// The user stopped the reply. The children go on.
+    /// The user wrote to the agent, which must not go on waiting before it reads that.
+    pub fn nudge(&self) {
+        self.state().nudges += 1;
+        self.changed.notify_all();
+    }
+
     pub fn stop(&self) {
         self.end_reply(&mut self.state());
     }
@@ -382,6 +390,8 @@ impl Team {
             // The browser is that of the chat, which hears of it by itself.
             Event::Woke
             | Event::Resting
+            | Event::Steered
+            | Event::NotSteered
             | Event::Browser { .. }
             | Event::Context { .. }
             | Event::Limits { .. }
@@ -416,7 +426,7 @@ impl Team {
             return Err(format!("There is no agent with the id “{id}”."));
         }
         let is_wanted = |id: &String| ids.is_empty() || ids.contains(id);
-        let ends = state.ends;
+        let (ends, nudges) = (state.ends, state.nudges);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let is_working =
@@ -424,7 +434,7 @@ impl Team {
             if state.ends != ends {
                 return Err("The reply is over.".to_owned());
             }
-            if !is_working || left.is_zero() {
+            if !is_working || left.is_zero() || state.nudges != nudges {
                 break;
             }
             state = self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
