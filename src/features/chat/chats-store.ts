@@ -56,6 +56,8 @@ export interface Chat {
   setup: Setup;
   /** Those of the file, until its messages are read. */
   savedSubagents: Subagent[];
+  /** The ids of those that the user cleared from the list. Their work stays in the messages. */
+  cleared?: string[];
   /** The messages of an older chat are read when it is opened. */
   isLoaded: boolean;
   /** There is a file. */
@@ -151,6 +153,35 @@ export const useChatsStore = defineStore("chats", () => {
   function subagentsOf(chat: Chat): Subagent[] {
     return chat.isLoaded ? chatSubagents(chat.messages) : chat.savedSubagents;
   }
+
+  /** Without those that the user cleared. One that works again is back. */
+  function listedSubagents(chat: Chat): Subagent[] {
+    const cleared = new Set(chat.cleared);
+    return subagentsOf(chat).filter(({ id, status }) => status === "running" || !cleared.has(id));
+  }
+
+  async function setCleared(id: string, change: (cleared: Set<string>) => void): Promise<void> {
+    const chat = all.get(id);
+    if (!chat) return;
+    const cleared = new Set(chat.cleared);
+    change(cleared);
+    chat.cleared = [...cleared];
+    try {
+      await loadMessages(chat); // The file is written as a whole.
+      await save(id);
+    } catch (reason) {
+      error.value = `Could not save “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
+    }
+  }
+
+  /** Takes finished subagents out of the list. */
+  const clearSubagents = (id: string, subagents: string[]) =>
+    setCleared(id, (cleared) => subagents.forEach((subagent) => cleared.add(subagent)));
+  const bringBackSubagents = (id: string, subagents: string[]) =>
+    setCleared(id, (cleared) => subagents.forEach((subagent) => cleared.delete(subagent)));
+
+  /** The open chat shows the list of its subagents. */
+  const isManagingSubagents = shallowRef(false);
 
   /** The subagent whose work the open chat shows. Null shows the chat. */
   const shownSubagent = shallowRef<string | null>(null);
@@ -312,6 +343,7 @@ export const useChatsStore = defineStore("chats", () => {
     isResuming.value = false;
     activeIds.set(chat.project, id);
     shownSubagent.value = null;
+    isManagingSubagents.value = false;
     isBrowserShown.value = false;
     error.value = null;
     loadMessages(chat).catch((reason) => {
@@ -399,12 +431,12 @@ export const useChatsStore = defineStore("chats", () => {
       await loadMessages(chat);
       const end = from ? chat.messages.findIndex((message) => message.id === from) + 1 : chat.messages.length;
       const now = Date.now();
-      const { title, project, setup, worktree } = chat;
+      const { title, project, setup, worktree, cleared } = chat;
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
       const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
       // One without messages gets its name from the first one.
-      const known = messages.length > 0 ? { ...header, messages, branchOf: title } : {};
+      const known = messages.length > 0 ? { ...header, messages, cleared, branchOf: title } : {};
       const created = add(project, { ...known, worktree, setup: { ...setup } });
       open(created.id);
       await save(created.id);
@@ -1219,6 +1251,10 @@ export const useChatsStore = defineStore("chats", () => {
     archivedChats,
     setArchived,
     subagentsOf,
+    listedSubagents,
+    clearSubagents,
+    bringBackSubagents,
+    isManagingSubagents,
     runningTasks,
     shownSubagent,
     wanted,

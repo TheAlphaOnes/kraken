@@ -14,7 +14,13 @@ import AgentMessage from "./AgentMessage.vue";
 import AssignMenu from "./AssignMenu.vue";
 import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Assignee, type Chat, type Draft } from "./chats-store";
-import { RENAME_COMMAND, RESUME_COMMAND, type ChatAction } from "./composer/commands";
+import {
+  CLEAR_SUBAGENTS_COMMAND,
+  RENAME_COMMAND,
+  RESUME_COMMAND,
+  SUBAGENTS_COMMAND,
+  type ChatAction,
+} from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import { useDraftStore } from "./composer/draft-store";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
@@ -26,6 +32,7 @@ import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
 import { useShownMessages } from "./use-shown-messages";
 import { useStickToBottom } from "./use-stick-to-bottom";
+import SubagentsPage from "./SubagentsPage.vue";
 import SubagentView from "./SubagentView.vue";
 import TrustQuestion from "./TrustQuestion.vue";
 import UserMessage from "./UserMessage.vue";
@@ -249,10 +256,23 @@ function resume() {
   chats.isResuming = true;
 }
 
+/** Opens the list too, so that the user sees what went and can bring it back. */
+function clearSubagents() {
+  const finished = chats.listedSubagents(chat).filter(({ status }) => status !== "running");
+  chats.isManagingSubagents = true;
+  if (finished.length > 0)
+    void chats.clearSubagents(
+      chat.id,
+      finished.map(({ id }) => id),
+    );
+}
+
 const ownActions = computed<ChatAction[]>(() => [
   // Without a message there is nothing to name it after.
   ...(chat.messages.length > 0 ? [{ ...RENAME_COMMAND, run: () => void chats.nameByContent(chat.id) }] : []),
   { ...RESUME_COMMAND, run: resume },
+  { ...SUBAGENTS_COMMAND, run: () => (chats.isManagingSubagents = true) },
+  { ...CLEAR_SUBAGENTS_COMMAND, run: clearSubagents },
   ...actions,
 ]);
 
@@ -277,6 +297,7 @@ function startNew() {
     @close="chats.shownSubagent = null"
     @stop="chats.stopSubagent(chat.id, subagent.id)"
   />
+  <SubagentsPage v-else-if="chats.isManagingSubagents" :chat="chat" @close="chats.isManagingSubagents = false" />
   <BrowserPage
     v-else-if="chat.browser && chats.isBrowserShown"
     :port="chat.browser"
