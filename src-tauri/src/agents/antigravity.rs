@@ -6,6 +6,7 @@ use super::{
     child_files::ChildFiles,
     credit::Credit,
     driver::Driver,
+    tasks::logs::Logs,
 };
 
 pub fn driver() -> Driver {
@@ -33,6 +34,7 @@ pub fn driver() -> Driver {
         history: None,
         past: acp::past_sessions,
         recall: acp::recall,
+        task_logs: Some(|_| Some(Logs::Antigravity(std::env::home_dir()?.join(".gemini")))),
         one_shot: None,
     }
 }

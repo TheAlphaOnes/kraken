@@ -14,7 +14,7 @@ use super::{
     past::check_id,
     process::{GRACE, Process, Received},
     protocol::{Choice, Event, Output, Prompt, Protocol},
-    tasks::{FAREWELL, MARK, Tasks},
+    tasks::{FAREWELL, Follower, MARK, Tasks},
 };
 
 pub type Report = Box<dyn Fn(Event) + Send + Sync>;
@@ -52,7 +52,7 @@ impl Session {
             .map_err(|error| format!("Could not start {}: {error}", driver.name))?;
         let protocol = Mutex::new(protocol);
         let report: Arc<dyn Fn(Event) + Send + Sync> = report.into();
-        let tasks = Tasks::new(process.id(), mark, report.clone());
+        let tasks = Tasks::new(process.id(), mark, driver.task_logs.and_then(|logs| logs(driver)), report.clone());
         let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), name: driver.name.clone() });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
@@ -85,6 +85,10 @@ impl Session {
 
     pub fn task_output(&self, id: &str) -> Result<String, String> {
         self.tasks.output(id)
+    }
+
+    pub fn follow_task(&self, id: String) -> Follower {
+        Follower::new(&self.tasks, id)
     }
 
     pub fn end(&self, grace: Duration) {
@@ -158,7 +162,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::{
-        super::{driver::built_in, team::Team, tool_server::ToolServer},
+        super::{driver::built_in, tasks::Next, team::Team, tool_server::ToolServer},
         *,
     };
 
@@ -190,6 +194,7 @@ mod tests {
         let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_team { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
         let stay = std::env::var("KRAKEN_STAY").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
+        let mut tasks = Vec::new();
         team.begin_reply(&Prompt::default());
         session
             .prompt(Prompt {
@@ -203,6 +208,7 @@ mod tests {
             let event = events.recv_timeout(Duration::from_secs(90)).expect("the agent went silent");
             println!("{event:?}");
             match event {
+                Event::Tasks { tasks: known, .. } => tasks = known,
                 Event::Approval(approval) => {
                     // The first option of every question.
                     let answers = approval.questions.iter();
@@ -218,7 +224,6 @@ mod tests {
             }
         }
         let Some(stay) = stay else { return };
-        let mut tasks = Vec::new();
         for (time, has_to_stop) in [(stay, true), (Duration::from_secs(10), false)] {
             let end = std::time::Instant::now() + time;
             while let Ok(event) = events.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
@@ -229,6 +234,11 @@ mod tests {
             }
             for task in tasks.iter().filter(|task| has_to_stop && task.ended_at.is_none()) {
                 println!("output of {}: {:?}", task.title, session.task_output(&task.id));
+                let mut follower = session.follow_task(task.id.clone());
+                println!("in its terminal: {:?}", follower.next().map(|next| match next {
+                    Next::Printed(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                    other => format!("{other:?}"),
+                }));
                 session.stop_task(&task.id).unwrap();
             }
         }

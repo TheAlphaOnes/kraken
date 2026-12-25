@@ -39,9 +39,11 @@ use portable_pty::PtySize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 use super::{
+    follow,
     frame::Encoder,
     images::{self, ImageFilter},
     input::InputEncoder,
+    logo,
     protocol::{
         Event, FindResult, FindStep, Input, Link, PasteResult, PointerAction, PointerButton,
         PointerInput, Size, Theme,
@@ -49,6 +51,7 @@ use super::{
     shell::{Shell, ShellOutput},
     text::{self, Match},
 };
+use crate::agents::tasks::Follower;
 
 /// How the terminal describes itself. Programs look for Sixel images here.
 const DEVICE_ATTRIBUTES: DeviceAttributes = DeviceAttributes {
@@ -78,6 +81,7 @@ const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(16);
 /// Output is read in small steps, so a key press never waits long behind it.
 const READ_SIZE: usize = 64 * 1024;
 const QUEUED_READS: usize = 8;
+const HIDDEN_CURSOR: &[u8] = b"\x1b[?25l";
 /// A shell that fails sooner than this never really started.
 const FAILED_START: Duration = Duration::from_secs(1);
 
@@ -87,7 +91,7 @@ pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
 /// Of the output that an agent gets to see.
 const MOST_LINES: usize = 200;
 
-enum Message {
+pub enum Message {
     Output(Vec<u8>),
     Attach(FrameChannel),
     /// Carries the channel to stop, because a newer view may have attached since.
@@ -121,11 +125,22 @@ impl Session {
     ) -> std::result::Result<Self, String> {
         let size = size.clamped();
         let (shell, output) = Shell::spawn(pty_size(size), folder, places)?;
+        let session = Self::start(id, size, theme, shell, events.clone())?;
+        read_output(id, output, session.messages.clone(), events);
+        Ok(session)
+    }
+
+    /// Shows what a background task prints.
+    pub fn follow(id: u32, size: Size, theme: Theme, task: Follower) -> std::result::Result<Self, String> {
+        // Its title and its bell are not those of a shell.
+        let session = Self::start(id, size.clamped(), theme, Shell::none(), Arc::new(|_| {}))?;
+        follow::follow(task, session.messages.clone(), Arc::downgrade(&session.title));
+        Ok(session)
+    }
+
+    fn start(id: u32, size: Size, theme: Theme, shell: Shell, events: EventSink) -> std::result::Result<Self, String> {
         let (messages, inbox) = sync_channel(QUEUED_READS);
         let title = Arc::new(Mutex::new(String::new()));
-
-        read_output(id, output, messages.clone(), events.clone());
-
         let (started, start) = channel();
         let shared_title = title.clone();
         thread::Builder::new()
@@ -288,6 +303,10 @@ impl Engine {
         // the app read files, because output can come from another machine.
         terminal.set_kitty_image_storage_limit(IMAGE_MEMORY)?;
 
+        // Before the first prompt, so that it stays above it.
+        let is_read_only = shell.is_none();
+        terminal.vt_write(&if is_read_only { HIDDEN_CURSOR.to_vec() } else { logo::draw(size, theme.cursor) });
+
         let output = shell.clone();
         let size_source = reported_size.clone();
         let bell = events;
@@ -311,7 +330,11 @@ impl Engine {
                     report_title(title);
                 }
             })?
-            .on_clipboard_write(|_, write| {
+            .on_clipboard_write(move |_, write| {
+                // The user did not start what printed this.
+                if is_read_only {
+                    return Err(ClipboardWriteError::Unsupported);
+                }
                 let text = write.contents().find(|content| content.mime.starts_with("text/"));
                 let text = text.ok_or(ClipboardWriteError::Unsupported)?;
                 set_clipboard(text.data.to_owned()).map_err(|_| ClipboardWriteError::IoError)
@@ -625,6 +648,9 @@ impl Engine {
     }
 
     fn paste(&mut self, text: String, confirmed: bool) -> Result<PasteResult> {
+        if self.shell.is_none() {
+            return Ok(PasteResult::Pasted);
+        }
         let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE)?;
         // A program with bracketed paste sees line breaks as text. The end
         // marker of such a paste stays unsafe, and the encoder removes it.

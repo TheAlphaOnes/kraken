@@ -23,7 +23,7 @@ export type LocalEvent =
   | Exclude<AgentEvent, { type: "approval" }>
   | ({ type: "approval" } & Omit<Approval, "answer">)
   /** All background tasks. `of` is the subagent of another agent that they belong to. */
-  | { type: "tasks"; of?: string; tasks: Omit<BackgroundTask, "source" | "stop" | "output">[] }
+  | { type: "tasks"; of?: string; tasks: Omit<BackgroundTask, "source" | "stop" | "output" | "follow">[] }
   /** The browser of the chat is open. Its picture comes from this port. */
   | { type: "browser"; port: number }
   /** The agent works although nobody asked. This has an end of its own. */

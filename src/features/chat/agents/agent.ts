@@ -1,3 +1,4 @@
+import type { GridSize, TerminalTheme } from "../../terminal/api";
 import type { AgentEvent, Message } from "../conversation";
 
 /** What the chat needs from anything that can answer. */
@@ -107,6 +108,8 @@ export interface BackgroundTask {
   stop: () => Promise<void>;
   /** The last lines that it printed. */
   output: () => Promise<string>;
+  /** Opens a terminal that shows what it prints, and returns the id of that. */
+  follow: (size: GridSize, theme: TerminalTheme) => Promise<number>;
 }
 
 /** What comes from an agent also between two replies. */

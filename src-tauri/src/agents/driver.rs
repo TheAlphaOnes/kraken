@@ -15,6 +15,7 @@ use super::{
     opencode,
     past::{PastSession, Said},
     protocol::{Limits, Listing, Offer, Protocol},
+    tasks::logs::Logs,
     writer::OneShot,
 };
 
@@ -51,6 +52,8 @@ pub struct Driver {
     pub past: fn(&Driver, &Path) -> Result<Vec<PastSession>, String>,
     /// What was said in one of them.
     pub recall: fn(&Driver, &Path, &str) -> Result<Vec<Said>, String>,
+    /// `None` when the agent tells what its background tasks print, or where.
+    pub task_logs: Option<fn(&Driver) -> Option<Logs>>,
     /// `None` when the agent only knows sessions, see `writer.rs`.
     pub one_shot: Option<OneShot>,
 }

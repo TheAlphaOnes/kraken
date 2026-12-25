@@ -1,9 +1,11 @@
 //! Terminal tabs. The webview draws them; the shells and their state live here,
 //! so they keep running when the view is hidden or reloaded.
 
+mod follow;
 mod frame;
 mod images;
 mod input;
+mod logo;
 mod protocol;
 mod session;
 mod shell;
@@ -19,7 +21,7 @@ use std::{
 };
 
 use protocol::{FindResult, FindStep, Input, Link, PasteResult, SessionInfo, Size, Theme};
-use crate::project::Projects;
+use crate::{agents::Agents, project::Projects};
 use session::{FrameChannel, Session};
 use tauri::{AppHandle, Emitter, State, async_runtime::spawn_blocking};
 
@@ -29,6 +31,8 @@ struct Tab {
     /// The project it belongs to. Without one it starts in the home folder.
     project: Option<String>,
     session: Arc<Session>,
+    /// It shows a background task of an agent, and has no shell.
+    is_task: bool,
 }
 
 #[derive(Default)]
@@ -86,13 +90,35 @@ pub async fn terminal_open(
         .tabs
         .lock()
         .map_err(|error| error.to_string())?
-        .insert(id, Tab { project, session: Arc::new(session) });
+        .insert(id, Tab { project, session: Arc::new(session), is_task: false });
     Ok(id)
 }
 
+/// Opens a terminal that shows a background task: `task` of the session `agent`,
+/// or of its subagent `of`. Closing it does not stop the task.
+#[tauri::command]
+pub async fn terminal_follow(
+    terminals: State<'_, Terminals>,
+    agents: State<'_, Agents>,
+    agent: u32,
+    of: Option<String>,
+    task: String,
+    size: Size,
+    theme: Theme,
+) -> Result<u32, String> {
+    let follower = agents.follow_task(agent, of.as_deref(), task)?;
+    let id = terminals.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let session = blocking(move || Session::follow(id, size, theme, follower)).await?;
+    let tab = Tab { project: None, session: Arc::new(session), is_task: true };
+    terminals.tabs.lock().map_err(|error| error.to_string())?.insert(id, tab);
+    Ok(id)
+}
+
+/// The shells, for a page that was just loaded. Its agents have ended, and so have their tasks.
 #[tauri::command]
 pub async fn terminal_list(terminals: State<'_, Terminals>) -> Result<Vec<SessionInfo>, String> {
-    let tabs = terminals.tabs.lock().map_err(|error| error.to_string())?;
+    let mut tabs = terminals.tabs.lock().map_err(|error| error.to_string())?;
+    tabs.retain(|_, tab| !tab.is_task);
     Ok(tabs
         .iter()
         .map(|(id, tab)| SessionInfo {

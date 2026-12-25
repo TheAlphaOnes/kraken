@@ -82,6 +82,7 @@ pub fn driver() -> Driver {
         history: Some(history::claude),
         past: past::of_claude,
         recall: past::recall_claude,
+        task_logs: None,
         one_shot: Some(|command| {
             command.args(["-p", "--output-format", "text", "--model", "haiku", "--tools", "", "--strict-mcp-config"]);
             command.args(["--disable-slash-commands", "--no-session-persistence"]);

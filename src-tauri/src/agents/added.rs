@@ -102,6 +102,7 @@ impl Added {
             history: None,
             past: acp::past_sessions,
             recall: acp::recall,
+            task_logs: None,
             one_shot: None,
         }
     }

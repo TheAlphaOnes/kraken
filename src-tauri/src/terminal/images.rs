@@ -255,7 +255,7 @@ fn fit(
 }
 
 /// Writes the image in Kitty's format, at the cursor.
-fn draw(image: &RgbaImage, (cols, rows): (Option<u32>, Option<u32>), out: &mut Vec<u8>) {
+pub fn draw(image: &RgbaImage, (cols, rows): (Option<u32>, Option<u32>), out: &mut Vec<u8>) {
     let data = STANDARD.encode(image.as_raw());
     let mut chunks = data.as_bytes().chunks(KITTY_CHUNK).peekable();
     let mut control = format!("a=T,q=2,f=32,s={},v={}", image.width(), image.height());

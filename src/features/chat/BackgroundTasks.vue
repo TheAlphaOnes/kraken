@@ -7,6 +7,7 @@ import { useClock } from "../../lib/clock";
 import IconButton from "../../ui/IconButton.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import { usePopup } from "../../ui/use-popup";
+import { keyOf } from "../terminal/task-terminals-store";
 import AgentLogo from "./AgentLogo.vue";
 import type { BackgroundTask } from "./agents/agent";
 import { useChatsStore, type Chat } from "./chats-store";
@@ -24,7 +25,11 @@ const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
 const list = useTemplateRef<HTMLElement>("list");
 const pendingStop = shallowRef<BackgroundTask | null>(null);
-const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close"), () => pendingStop.value !== null);
+const { isOpen, open, leave, handleFocusOut } = usePopup(
+  root,
+  () => emit("close"),
+  () => pendingStop.value !== null,
+);
 
 const running = computed(() => chats.runningTasks(chat));
 const summary = computed(() => {
@@ -35,7 +40,6 @@ const summary = computed(() => {
 const now = useClock(() => isOpen.value && running.value.length > 0);
 const problem = shallowRef("");
 
-const keyOf = (task: BackgroundTask) => `${task.source}:${task.id}`;
 const subagentOf = (task: BackgroundTask) => chats.subagentsOf(chat).find((subagent) => subagent.id === task.subagent);
 
 function about(task: BackgroundTask): string {
