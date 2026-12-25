@@ -2,7 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
 import { Magnifier } from "reicon-vue";
-import { testNotification } from "../../lib/notify";
+import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
@@ -58,7 +58,7 @@ const ROWS = {
   notifiesWithSound: { title: "Sound", description: "Plays with each notification." },
   testNotification: {
     title: "Test",
-    description: `If nothing shows, turn off your Focus or Do Not Disturb, and allow ${import.meta.env.DEV && isMac ? "Terminal (this is a development build)" : "KrakenCode"} in the notification settings of your computer.`,
+    description: `If nothing shows, allow ${import.meta.env.DEV && isMac ? "Terminal (this is a development build)" : "KrakenCode"} in the settings of your computer, and turn off your Focus.`,
   },
   editorFontSize: { title: "Text size", description: "In pixels, for every open file." },
   wrap: { title: "Wrap long lines", description: "Shows a long line on several lines. The file stays as it is." },
@@ -124,6 +124,11 @@ const testProblem = shallowRef("");
 async function sendTest() {
   testProblem.value = "";
   await testNotification().catch((reason) => (testProblem.value = `The system refused it: ${reason}`));
+}
+
+async function openSystemSettings() {
+  testProblem.value = "";
+  await openNotificationSettings().catch((reason) => (testProblem.value = String(reason)));
 }
 
 /** The button is where the user left, so the page scrolls back to it. */
@@ -235,7 +240,10 @@ function restart() {
             :title="ROWS.testNotification.title"
             :description="testProblem || ROWS.testNotification.description"
           >
-            <Button @click="sendTest">Send a test</Button>
+            <div class="test">
+              <Button @click="openSystemSettings">Open settings</Button>
+              <Button @click="sendTest">Send a test</Button>
+            </div>
           </SettingRow>
         </div>
       </section>
@@ -457,5 +465,10 @@ function restart() {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
   }
+}
+
+.test {
+  display: flex;
+  gap: var(--space-2);
 }
 </style>

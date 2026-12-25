@@ -2,6 +2,8 @@
 //! A click opens the chat, so far on macOS. A development build sends in the name of the
 //! terminal: a click on one of KrakenCode could start another copy that is installed.
 
+use std::process::Command;
+
 use tauri::{AppHandle, Runtime, UserAttentionType, Window, command};
 
 /// `chat` opens with a click. Without one it is a test, which also shows while the app is in front.
@@ -20,6 +22,30 @@ pub async fn notify<R: Runtime>(
     // Moves the icon in the Dock once, or marks the one in the taskbar.
     window.request_user_attention(Some(UserAttentionType::Informational)).map_err(|error| error.to_string())?;
     show(app, window, title, body, has_sound, chat)
+}
+
+/// The page of the system where the user allows them. macOS asks only once, and shows nothing until they do.
+#[command]
+pub async fn notify_settings<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    let (program, address) = if cfg!(target_os = "macos") {
+        ("open", format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={}", sender(&app)))
+    } else if cfg!(windows) {
+        ("explorer", "ms-settings:notifications".to_owned())
+    } else {
+        return Err("Open the settings of your computer, and allow notifications there.".to_owned());
+    };
+    let mut child = Command::new(program)
+        .arg(address)
+        .spawn()
+        .map_err(|error| format!("Could not open the settings of your computer: {error}"))?;
+    // It ends at once. Without this, it would stay in the list of processes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// In whose name macOS shows them.
+fn sender<R: Runtime>(app: &AppHandle<R>) -> &str {
+    if tauri::is_dev() { "com.apple.Terminal" } else { &app.config().identifier }
 }
 
 /// How many chats wait, on the icon of the app. A Focus of the system does not hide it.
@@ -44,9 +70,8 @@ fn show<R: Runtime>(
     use mac_notification_sys::{Notification, NotificationResponse, set_application};
     use tauri::Emitter;
 
-    let name = if tauri::is_dev() { "com.apple.Terminal" } else { &app.config().identifier };
     // Only the first call sets it, and the others tell that it is set.
-    let _ = set_application(name);
+    let _ = set_application(sender(&app));
     // This waits until the user clicks it or it goes away.
     std::thread::spawn(move || {
         let mut notification = Notification::new();
