@@ -308,7 +308,6 @@ function startNew() {
           :messages="chat.queue"
           :steering="chat.steering"
           :is-working="chat.isWorking"
-          :can-steer="agent.canSteer"
           @send="chats.sendNow(chat.id, $event)"
           @move-up="chats.moveWaitingUp(chat.id, $event)"
           @edit="editWaiting"
