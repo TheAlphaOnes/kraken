@@ -156,9 +156,9 @@ defineExpose({
 .panel-body {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  /* Keeps the width still when the list grows a scrollbar. */
-  scrollbar-gutter: stable;
+  /* Always has the place of the thin scrollbar, so that the width stays still when the
+     list grows. WebKit would keep 17px for it with `scrollbar-gutter`. */
+  overflow-y: scroll;
 }
 
 /* The bottom-right tentacles, faint behind the panel's content. */
