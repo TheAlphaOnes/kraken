@@ -75,6 +75,13 @@ impl Session {
         Ok(is_taken)
     }
 
+    /// Whether the agent can give back a message that it did not read yet.
+    pub fn take_back(&self, later: usize) -> Result<bool, String> {
+        let mut is_asked = false;
+        self.with(|protocol, out| is_asked = protocol.take_back(later, out))?;
+        Ok(is_asked)
+    }
+
     pub fn answer(&self, approval: &str, choice: Choice) -> Result<(), String> {
         self.with(|protocol, out| protocol.answer(approval, choice, out))
     }
@@ -175,7 +182,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::{
-        super::{driver::built_in, tasks::Next, team::Team, tool_server::ToolServer},
+        super::{driver::built_in, tasks::Next, team::{Team, Work}, tool_server::ToolServer},
         *,
     };
 
@@ -186,6 +193,8 @@ mod tests {
     /// `KRAKEN_STOP=5` stops the reply so many seconds after a subagent began, which has to go on. With `KRAKEN_STAY`,
     /// what still works after that time is stopped alone.
     /// `KRAKEN_STEER=3` sends a second message so many seconds after the first tool, subagent or text.
+    /// With `KRAKEN_BACK=1` it is asked back one second later, and must not be read.
+    /// `KRAKEN_ASSIGN=codex` gives work of the user to that agent, and more to the same session when it is done.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -225,6 +234,18 @@ mod tests {
         let (began, mut stop_at) = (std::time::Instant::now(), None);
         let is_steered = steer.is_some();
         let mut has_read = false;
+        let takes_back = std::env::var("KRAKEN_BACK").is_ok();
+        let mut is_back = false;
+        let mut known = None;
+        let assignee = std::env::var("KRAKEN_ASSIGN").ok().map(|id| find(&id));
+        let assign = |text: &str, earlier: Option<String>| {
+            let prompt = Prompt { text: text.to_owned(), ..Prompt::default() };
+            let work = Work { title: text.to_owned(), prompt, earlier, knows_mode: false };
+            team.assign(assignee.clone().unwrap(), work).unwrap();
+        };
+        if assignee.is_some() {
+            assign("Remember the word PLUM. Answer only with OK.", None);
+        }
         let mut subagents = std::collections::HashSet::new();
         let follow = |subagents: &mut std::collections::HashSet<String>, event: &Event| match event {
             Event::SubagentStart { id, .. } => drop(subagents.insert(id.clone())),
@@ -245,6 +266,7 @@ mod tests {
             };
             println!("{:.1} {event:?}", began.elapsed().as_secs_f32());
             has_read |= event == Event::Steered;
+            is_back |= event == Event::TakenBack;
             if matches!(event, Event::ToolStart { .. } | Event::SubagentStart { .. } | Event::Text { .. })
                 && let Some(wait) = steer.take()
             {
@@ -255,6 +277,10 @@ mod tests {
                     let is_taken = session.steer(&Prompt { text, ..Prompt::default() });
                     println!("{:.1} --- steer {is_taken:?}", began.elapsed().as_secs_f32());
                     team.nudge();
+                    if takes_back {
+                        thread::sleep(Duration::from_secs(1));
+                        println!("{:.1} --- take back {:?}", began.elapsed().as_secs_f32(), session.take_back(0));
+                    }
                 });
             }
             follow(&mut subagents, &event);
@@ -270,12 +296,38 @@ mod tests {
                         session.answer(&approval.id, choice).unwrap();
                     }
                 }
+                Event::SubagentSession { session, .. } => known = Some(session),
                 Event::Done => break,
                 Event::Failed { message } | Event::Exited { message } => panic!("{message}"),
                 _ => {}
             }
         }
-        assert_eq!(is_steered, has_read, "the second message");
+        assert_eq!(is_steered, has_read || is_back, "the second message");
+        assert_eq!(is_back, takes_back);
+        if assignee.is_some() {
+            // Also between two replies.
+            let mut answers = Vec::new();
+            let deadline = Duration::from_secs(90);
+            while answers.len() < 2 {
+                let Some(news) = team.news() else {
+                    match events.recv_timeout(deadline).expect("the subagent went silent") {
+                        Event::SubagentSession { session, .. } => known = Some(session),
+                        event => println!("{:.1} assigned: {event:?}", began.elapsed().as_secs_f32()),
+                    }
+                    continue;
+                };
+                println!("{news}");
+                known = known.or_else(|| events.try_iter().find_map(|event| match event {
+                    Event::SubagentSession { session, .. } => Some(session),
+                    _ => None,
+                }));
+                if answers.is_empty() {
+                    assign("Which word did I ask you to remember?", Some(known.clone().expect("a session")));
+                }
+                answers.push(news);
+            }
+            assert!(answers[1].contains("PLUM"), "it goes on with the same session");
+        }
         let Some(stay) = stay else { return };
         for (time, has_to_stop) in [(stay, true), (Duration::from_secs(10), false)] {
             let end = std::time::Instant::now() + time;

@@ -92,8 +92,8 @@ onBeforeUnmount(() => {
       @contextmenu.prevent
     >
       <button
-        v-for="item in items"
-        :key="item.label"
+        v-for="(item, i) in items"
+        :key="i"
         type="button"
         class="item"
         :class="{ danger: item.isDanger, off: item.reason }"
