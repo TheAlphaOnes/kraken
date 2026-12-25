@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { ArrowDown, ArrowUp, Check, Folder, FolderConnection, X } from "reicon-vue";
+import LineCount from "../changes/LineCount.vue";
 import { useGithubStore } from "../git/github-store";
 import PullRequestChip from "../git/PullRequestChip.vue";
 import { UNFINISHED } from "../git/publish-api";
@@ -22,7 +23,7 @@ const emit = defineEmits<{ close: []; openChanges: []; add: [text: string] }>();
 
 const chats = useChatsStore();
 const git = useGitStore();
-const { head } = storeToRefs(git);
+const { head, written } = storeToRefs(git);
 const { sync } = storeToRefs(useSyncStore());
 const { pullRequest } = storeToRefs(useGithubStore());
 
@@ -46,6 +47,12 @@ const folder = computed(() => chat.worktree ?? chat.project);
 const fixedText = computed(() => `${chat.worktree ? "Worktree" : "Current checkout"}: ${folder.value}`);
 /** Where a worktree can begin. */
 const start = computed(() => head.value?.branch ?? head.value?.commit ?? "");
+
+/** What is not committed yet. */
+const writtenText = computed(() => {
+  if (!written.value?.files || chat.worktreeFrom) return "";
+  return `${written.value.files === 1 ? "1 file" : `${written.value.files} files`} not committed`;
+});
 
 /** New commits here and on the server. Those of a branch that nobody has seen count too. */
 const apart = computed(() => (chat.worktreeFrom || !sync.value?.remote ? null : sync.value));
@@ -203,6 +210,16 @@ function handleKey(event: KeyboardEvent) {
       @click="emit('openChanges')"
     >
       Unfinished {{ UNFINISHED[sync.unfinished] }}
+    </button>
+    <button
+      v-if="written && writtenText"
+      type="button"
+      class="quiet apart"
+      :title="writtenText"
+      @click="emit('openChanges')"
+    >
+      {{ written.files === 1 ? "1 file" : `${written.files} files` }}
+      <LineCount :change="written" />
     </button>
     <button
       v-if="apartText"

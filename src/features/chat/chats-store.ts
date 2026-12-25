@@ -4,7 +4,7 @@ import { beforeLeaving } from "../../lib/leaving";
 import { notify, showCount } from "../../lib/notify";
 import { useSettingsStore } from "../../lib/settings";
 import { krakenOf } from "../project/kraken-api";
-import { gitOf, type Earlier } from "../project/git-api";
+import { gitOf, sumOf, type Earlier } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
@@ -95,6 +95,9 @@ const SAVE_DELAY = 2000;
 const SAVE_REST = 50;
 /** Agents that wait for a next message. Each one is a running program. */
 const MOST_WAITING = 3;
+
+/** Before the files are looked at again, while an agent works. */
+const FILES_DELAY = 700;
 
 /** The chats of each project, in `.kraken/chats`. A reply goes on while another chat is open. */
 export const useChatsStore = defineStore("chats", () => {
@@ -595,9 +598,11 @@ export const useChatsStore = defineStore("chats", () => {
   /** Nothing for a reply that changed no files. */
   async function compare({ place, before }: ChangedFiles, until?: string): Promise<ChangedFiles | undefined> {
     try {
-      const after = until ?? (await gitOf(place).snapshot()) ?? undefined;
-      const touched = await gitOf(place).touched([{ before, after }]);
-      return touched.length > 0 ? { place, before, after, paths: touched.map(({ path }) => path) } : undefined;
+      const after = until ?? (await gitOf(place).snapshot());
+      if (!after || after === before) return;
+      const changes = (await gitOf(place).changes({ type: "reply", before, after })) ?? [];
+      if (changes.length === 0) return;
+      return { place, before, after, paths: changes.map(({ path }) => path), ...sumOf(changes) };
     } catch (reason) {
       console.error("Could not tell which files the reply changed.", reason);
     }
@@ -668,6 +673,24 @@ export const useChatsStore = defineStore("chats", () => {
     /** The part before each message that the agent read on the way. Its tools can still run. */
     const earlier: AgentMessage[] = [];
 
+    let isLooking = false;
+    let hasToLook = false;
+    /** Shows what the agent wrote so far, whatever it wrote it with. */
+    async function lookAtFiles(): Promise<void> {
+      hasToLook = true;
+      if (isLooking) return;
+      isLooking = true;
+      while (hasToLook) {
+        hasToLook = false;
+        // Tools often end together.
+        await new Promise((resolve) => setTimeout(resolve, FILES_DELAY));
+        const part = message;
+        const files = part.status === "working" && part.files && (await compare(part.files));
+        if (files && part.status === "working") part.files = files;
+      }
+      isLooking = false;
+    }
+
     const abort = new AbortController();
     running.set(chat.id, abort);
     chat.isWorking = true;
@@ -726,6 +749,7 @@ export const useChatsStore = defineStore("chats", () => {
         note(chat, agentInCharge, event);
         // It may take now what it did not when it began, or while it asked something.
         if (message.parts.length !== length) void steerWaiting(chat);
+        if ((event.type === "subagentWork" ? event.work : event).type === "toolEnd") void lookAtFiles();
       }
       message.status = "done";
     } catch (reason) {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Change } from "../project/git-api";
 
-const { change } = defineProps<{ change: Change }>();
+const { change } = defineProps<{ change: Pick<Change, "added" | "removed"> }>();
 </script>
 
 <template>
