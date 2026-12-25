@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
-import { isMac } from "../../lib/platform";
 import { messageText, replyText, type Message } from "./conversation";
 
 /** A short line for each message of the user, at the edge of the chat. */
@@ -17,8 +16,6 @@ const emit = defineEmits<{ go: [index: number] }>();
 const FEWEST = 2;
 /** More than the card shows. */
 const LONGEST = 300;
-
-const KEYS = isMac ? "⌥↑ and ⌥↓" : "Alt+Up and Alt+Down";
 
 const marks = computed(() => messages.flatMap((message, index) => (message.role === "user" ? [index] : [])));
 const list = useTemplateRef<HTMLElement>("list");
@@ -109,13 +106,11 @@ function move(by: number) {
     class="marks"
     aria-label="Your messages"
     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-    :title="`Go between your messages with ${KEYS}`"
     @pointerleave="looked = null"
   >
     <div
       ref="list"
       class="list"
-      :class="{ open: looked !== null }"
       @scroll.passive="looked = null"
       @focusout="looked = null"
       @keydown.up.prevent="move(-1)"
@@ -156,7 +151,7 @@ function move(by: number) {
   transform: translateY(-50%);
 }
 
-/* The marks are as wide as the space beside the messages, and grow over them. */
+/* The marks stay in the space beside the messages, also when they grow. */
 .list {
   position: relative;
   max-height: 40vh;
@@ -179,18 +174,14 @@ function move(by: number) {
   background: none;
 }
 
-.open .mark {
-  width: 32px;
-}
-
 .mark::before {
-  width: 24px;
+  width: 8px;
   height: 2px;
   border-radius: 1px;
   background: var(--text-tertiary);
   content: "";
-  opacity: 0.5;
-  transform: scaleX(0.34);
+  opacity: 0.35;
+  transform: scaleX(0.5);
   transform-origin: left;
   transition:
     transform var(--duration-fast) var(--ease-out),
@@ -203,12 +194,12 @@ function move(by: number) {
 }
 
 .close::before {
-  transform: scaleX(0.45);
+  transform: scaleX(0.65);
 }
 
 .near::before {
   opacity: 0.8;
-  transform: scaleX(0.66);
+  transform: scaleX(0.8);
 }
 
 .looked::before {
@@ -219,7 +210,7 @@ function move(by: number) {
 
 .card {
   position: absolute;
-  left: 36px;
+  left: var(--space-4);
   width: max-content;
   max-width: 320px;
   padding: var(--space-3);
