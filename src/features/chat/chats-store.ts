@@ -20,6 +20,9 @@ import {
   chatTitle,
   closeApproval,
   closeReply,
+  endReply,
+  hasRunning,
+  isOfSubagent,
   type AgentEvent,
   type AgentMessage,
   type Approval,
@@ -143,6 +146,10 @@ export const useChatsStore = defineStore("chats", () => {
   const isBrowserShown = shallowRef(false);
 
   const runningTasks = ({ tasks }: Chat): BackgroundTask[] => tasks.filter(({ endedAt }) => endedAt === undefined);
+
+  /** The agent works, or one of its subagents does after the reply. */
+  const isActive = ({ isWorking, messages }: Chat): boolean =>
+    isWorking || messages.some((message) => hasRunning(message));
 
   const isWaiting = ({ messages }: Chat): boolean => {
     const last = messages[messages.length - 1];
@@ -425,7 +432,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Whether an agent works in a folder now. */
   const isBusy = (folder: string): boolean =>
-    [...all.values()].some((chat) => chat.isWorking && (chat.worktree ?? chat.project) === folder);
+    [...all.values()].some((chat) => isActive(chat) && (chat.worktree ?? chat.project) === folder);
 
   function remove(id: string): void {
     const chat = all.get(id);
@@ -464,6 +471,8 @@ export const useChatsStore = defineStore("chats", () => {
   const running = new Map<string, AbortController>();
   /** Chats whose reply was stopped to send the next message at once. */
   const hurried = new Set<string>();
+  /** Chats whose reply only waits for its subagents, which do not end with it. */
+  const resting = new Set<string>();
   /** Who answers in each chat, the last used at the end. */
   const connections = new Map<string, { agent: string; connection: Connection }>();
 
@@ -498,7 +507,44 @@ export const useChatsStore = defineStore("chats", () => {
       woke: () => {
         if (!running.has(chat.id)) void goOn(chat, agent);
       },
+      later: (event) => {
+        note(chat, agent, event);
+        if (event.type === "subagentEnd") dropTasks(chat);
+      },
+      gone: () => {
+        for (const message of chat.messages) {
+          if (message.role !== "agent" || !(hasRunning(message) || message.approvals.length > 0)) continue;
+          closeReply(message, Date.now());
+          saveSoon(chat.id);
+        }
+        dropTasks(chat);
+      },
+      problem: (message) => (error.value = message),
     };
+  }
+
+  function lastReply({ messages }: Chat, isWanted: (message: AgentMessage) => boolean = () => true) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message?.role === "agent" && isWanted(message)) return message;
+    }
+  }
+
+  /** Adds an event to the last reply, or to the earlier one whose subagent it is about. */
+  function note(chat: Chat, { name }: Agent, event: AgentEvent): void {
+    const id = event.type.startsWith("subagent") && "id" in event ? event.id : null;
+    const owner = (id && lastReply(chat, (message) => hasRunning(message, id))) || lastReply(chat);
+    if (!owner) return;
+    applyEvent(owner, event, Date.now());
+    saveSoon(chat.id);
+    if (event.type === "approval") void notify("answer", `${event.agent ?? name} needs your answer`, chat);
+  }
+
+  /** Those of a subagent from another agent end with it. */
+  function dropTasks(chat: Chat): void {
+    const ended = chatSubagents(chat.messages).filter(({ provider, status }) => provider && status !== "running");
+    const ids = new Set(ended.map(({ id }) => id));
+    chat.tasks = chat.tasks.filter(({ subagent }) => !subagent || !ids.has(subagent));
   }
 
   function disconnect(id: string): void {
@@ -510,11 +556,11 @@ export const useChatsStore = defineStore("chats", () => {
     connections.delete(id);
   }
 
-  /** A chat whose agent was closed goes on with a new one, which gets the messages. Its background tasks would end. */
+  /** A chat whose agent was closed goes on with a new one, which gets the messages. Its subagents and background tasks would end. */
   function closeOldest(): void {
     const isIdle = (id: string) => {
       const chat = all.get(id);
-      return !running.has(id) && (!chat || runningTasks(chat).length === 0);
+      return !running.has(id) && (!chat || (!isActive(chat) && runningTasks(chat).length === 0));
     };
     const waiting = [...connections.keys()].filter(isIdle);
     waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
@@ -577,12 +623,14 @@ export const useChatsStore = defineStore("chats", () => {
     begin: (signal: AbortSignal) => Promise<AsyncIterable<AgentEvent> | AgentEvent[]>,
   ): Promise<void> {
     const { id: agentId, name: agent } = agentInCharge;
+    const before = lastReply(chat);
     chat.messages.push({
       id: crypto.randomUUID(),
       role: "agent",
       agent,
       parts: [],
-      approvals: [],
+      // Those of subagents that still work. Open questions stand at the end of the chat.
+      approvals: before?.approvals.splice(0) ?? [],
       status: "working",
       startedAt: Date.now(),
     });
@@ -598,7 +646,7 @@ export const useChatsStore = defineStore("chats", () => {
       // The agent begins with the first event, so this is how the files were before.
       message.files = await remember(chat.worktree ?? chat.project);
       for await (const event of abort.signal.aborted ? [] : events) {
-        if (abort.signal.aborted) break;
+        if (abort.signal.aborted && !isOfSubagent(event)) break;
         if (event.type === "context") {
           chat.context = { agent: agentId, used: event.used, size: event.size };
           continue;
@@ -611,18 +659,23 @@ export const useChatsStore = defineStore("chats", () => {
           limits.change(agentId, event.windows);
           continue;
         }
-        applyEvent(message, event, Date.now());
-        saveSoon(chat.id);
-        if (event.type === "approval") void notify("answer", `${event.agent ?? agent} needs your answer`, chat);
+        if (event.type === "resting") {
+          resting.add(chat.id);
+          if (chat.queue.length > 0) hurry(chat.id);
+          continue;
+        }
+        if (!isOfSubagent(event)) resting.delete(chat.id);
+        note(chat, agentInCharge, event);
       }
       message.status = "done";
     } catch (reason) {
       message.status = abort.signal.aborted ? "stopped" : "failed";
       if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
     } finally {
-      if (abort.signal.aborted) message.status = "stopped";
+      const wasResting = resting.delete(chat.id);
+      if (abort.signal.aborted) message.status = wasResting ? "done" : "stopped";
       message.endedAt = Date.now();
-      closeReply(message, message.endedAt);
+      endReply(message, message.endedAt);
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
@@ -630,9 +683,7 @@ export const useChatsStore = defineStore("chats", () => {
       void save(chat.id);
       closeOldest();
     }
-    // Subagents of other agents live as long as the reply, and so do their tasks.
-    const subagents = new Set(chatSubagents([message]).flatMap(({ id, provider }) => (provider ? [id] : [])));
-    chat.tasks = chat.tasks.filter(({ subagent }) => !subagent || !subagents.has(subagent));
+    dropTasks(chat);
     const goesOn = hurried.delete(chat.id) || message.status === "done";
     if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
     else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
@@ -657,6 +708,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (chat.isWorking) {
       chat.queue.push(message);
       void save(id);
+      if (resting.has(id)) hurry(id);
       return;
     }
     chat.messages.push(message);
@@ -691,6 +743,10 @@ export const useChatsStore = defineStore("chats", () => {
     if (!chat || !message) return;
     chat.queue = [message, ...chat.queue.filter((other) => other !== message)];
     if (!chat.isWorking) return sendNext(chat);
+    hurry(id);
+  }
+
+  function hurry(id: string): void {
     hurried.add(id);
     stop(id);
   }
@@ -709,12 +765,25 @@ export const useChatsStore = defineStore("chats", () => {
   function retry(id: string): void {
     const chat = all.get(id);
     if (!chat || chat.isWorking) return;
-    while (chat.messages[chat.messages.length - 1]?.role === "agent") chat.messages.pop();
+    while (chat.messages[chat.messages.length - 1]?.role === "agent") {
+      const removed = chatSubagents(chat.messages.splice(-1));
+      removed.filter(({ status }) => status === "running").forEach((subagent) => void stopSubagent(id, subagent.id));
+    }
     if (chat.messages.length > 0) void reply(chat);
   }
 
+  /** Ends the reply. Its subagents go on, as far as the agent lets them. */
   function stop(id: string): void {
     running.get(id)?.abort();
+  }
+
+  async function stopSubagent(id: string, subagent: string): Promise<void> {
+    try {
+      await connections.get(id)?.connection.stopSubagent(subagent);
+      error.value = null;
+    } catch (reason) {
+      error.value = String(reason);
+    }
   }
 
   function answerApproval(id: string, { id: approval, answer }: Approval, choice: Choice): void {
@@ -766,6 +835,7 @@ export const useChatsStore = defineStore("chats", () => {
     hasSession,
     resumeSession,
     isWaiting,
+    isActive,
     setUp,
     load,
     open,
@@ -785,6 +855,7 @@ export const useChatsStore = defineStore("chats", () => {
     isBusy,
     retry,
     stop,
+    stopSubagent,
     answerApproval,
   };
 });

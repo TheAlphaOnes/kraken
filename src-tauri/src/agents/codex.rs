@@ -229,6 +229,8 @@ enum Question {
 struct Subagent {
     text_item: Option<String>,
     turn: Option<String>,
+    /// The reply that started it is over, and no other one waits for it.
+    is_left: bool,
 }
 
 /// A command that runs. Codex can go on without its end.
@@ -268,7 +270,8 @@ struct Codex {
     text_item: Option<String>,
     /// The changes of each edit, which a question about it does not repeat.
     edits: HashMap<String, (String, Option<Preview>)>,
-    questions: HashMap<String, Question>,
+    /// With the thread that asks.
+    questions: HashMap<String, (String, Question)>,
     /// The commands that run, by the id of their item. They stay when a reply ends.
     terminals: HashMap<String, Terminal>,
     /// What Codex wants to know when its turn is over, and the message that says it.
@@ -323,24 +326,31 @@ impl Codex {
     fn finish(&mut self, event: Event, out: &mut Output) {
         self.is_running = false;
         self.turn = None;
-        self.edits.clear();
-        self.questions.clear();
         self.asked.clear();
         self.asked_item = None;
         self.outcome = None;
-        let failed = matches!(event, Event::Failed { .. });
-        for (id, subagent) in std::mem::take(&mut self.subagents) {
-            // A stop or a failure of the main agent leaves them at work.
-            if let Some(turn) = subagent.turn {
-                let params = json!({ "threadId": id, "turnId": turn });
-                out.send(self.calls.call(Call::Other, "turn/interrupt", params));
-            }
-            out.emit(Event::SubagentEnd { id, failed });
+        // They go on, also after a stop or a failure of the main agent.
+        self.subagents.values_mut().for_each(|subagent| subagent.is_left = true);
+        let left = &self.subagents;
+        if left.is_empty() {
+            self.edits.clear();
         }
+        self.questions.retain(|id, (thread, _)| {
+            let is_open = left.contains_key(thread);
+            if !is_open {
+                out.emit(Event::ApprovalEnd { id: id.clone() });
+            }
+            is_open
+        });
         self.ended.clear();
-        self.child_threads.clear();
-        self.child_names.clear();
+        self.child_threads.retain(|id| left.contains_key(id));
+        self.child_names.retain(|id, _| left.contains_key(id));
         out.emit(event);
+    }
+
+    /// The reply waits for these.
+    fn has_subagents(&self) -> bool {
+        self.subagents.values().any(|subagent| !subagent.is_left)
     }
 
     fn start_turn(&mut self, thread: &str, prompt: Prompt, out: &mut Output) {
@@ -500,8 +510,15 @@ impl Codex {
         // Subagents have threads of their own.
         let thread = text(params, "/threadId");
         self.follow_terminals(thread, method, params, out);
+        if method == "serverRequest/resolved" {
+            let id = params["requestId"].to_string();
+            if self.questions.remove(&id).is_some() {
+                out.emit(Event::ApprovalEnd { id });
+            }
+            return;
+        }
         // A command that ends after its reply has nothing to say there.
-        if !self.is_running && method.starts_with("item/") {
+        if !self.is_running && method.starts_with("item/") && !self.subagents.contains_key(thread) {
             return;
         }
         if self.thread.as_deref() != Some(thread) {
@@ -582,12 +599,6 @@ impl Codex {
                     out.emit(event);
                 }
             }
-            "serverRequest/resolved" => {
-                let id = params["requestId"].to_string();
-                if self.questions.remove(&id).is_some() {
-                    out.emit(Event::ApprovalEnd { id });
-                }
-            }
             "turn/completed" if self.is_running => {
                 let event = match text(params, "/turn/status") {
                     "failed" => {
@@ -598,9 +609,10 @@ impl Codex {
                     }
                     _ => Event::Done,
                 };
-                if event == Event::Done && !self.is_stopping && !self.subagents.is_empty() {
+                if event == Event::Done && !self.is_stopping && self.has_subagents() {
                     self.outcome = Some(event);
                     self.turn = None;
+                    out.emit(Event::Resting);
                 } else if event == Event::Done && !self.is_stopping && !self.asked.is_empty() {
                     self.outcome = Some(event);
                     self.turn = None;
@@ -728,11 +740,16 @@ impl Codex {
     }
 
     fn ensure_subagent(&mut self, id: &str, task: &str, out: &mut Output) {
-        if self.subagents.contains_key(id) || self.ended.contains(id) {
+        if let Some(subagent) = self.subagents.get_mut(id) {
+            // This reply gave it more to do.
+            subagent.is_left &= !self.is_running;
+            return;
+        }
+        if self.ended.contains(id) {
             return;
         }
         let task = if task.is_empty() { "Subagent" } else { task };
-        self.subagents.insert(id.to_owned(), Subagent::default());
+        self.subagents.insert(id.to_owned(), Subagent { is_left: !self.is_running, ..Subagent::default() });
         self.child_threads.insert(id.to_owned());
         self.child_names.entry(id.to_owned()).or_insert_with(|| task.to_owned());
         out.emit(Event::SubagentStart {
@@ -744,12 +761,10 @@ impl Codex {
     }
 
     fn end_subagent(&mut self, id: &str, failed: bool, out: &mut Output) {
-        if self.subagents.remove(id).is_none() {
-            return;
-        }
+        let Some(subagent) = self.subagents.remove(id) else { return };
         self.ended.insert(id.to_owned());
         out.emit(Event::SubagentEnd { id: id.to_owned(), failed });
-        if self.subagents.is_empty() && self.outcome.take().is_some() {
+        if !subagent.is_left && !self.has_subagents() && self.outcome.take().is_some() {
             let prompt = std::mem::take(&mut self.wake);
             if let Some(thread) = self.thread.clone() {
                 self.start_turn(&thread, prompt, out);
@@ -899,9 +914,11 @@ impl Codex {
             }
         };
         let approval = id.to_string();
-        self.questions.insert(approval.clone(), question);
+        let thread = text(params, "/threadId");
+        self.questions.insert(approval.clone(), (thread.to_owned(), question));
         let always = always.map(str::to_owned);
-        out.emit(Event::Approval(Approval { id: approval, agent: None, kind, target, preview, always, options: Vec::new(), questions: Vec::new() }));
+        let agent = self.subagents.contains_key(thread).then(|| "Codex".to_owned());
+        out.emit(Event::Approval(Approval { id: approval, agent, kind, target, preview, always, options: Vec::new(), questions: Vec::new() }));
     }
 }
 
@@ -1002,7 +1019,7 @@ impl Protocol for Codex {
             self.answer_asked(choice, out);
             return;
         }
-        match self.questions.remove(approval) {
+        match self.questions.remove(approval).map(|(_, question)| question) {
             Some(Question::Action { id }) => {
                 let decision = match choice {
                     Choice::Once => "accept",
@@ -1030,6 +1047,16 @@ impl Protocol for Codex {
         let Some(terminal) = self.terminals.get(task).filter(|terminal| !terminal.process.is_empty()) else { return false };
         let params = json!({ "threadId": terminal.thread, "processId": terminal.process });
         out.send(self.calls.call(Call::Other, "thread/backgroundTerminals/terminate", params));
+        true
+    }
+
+    fn stop_subagent(&mut self, id: &str, out: &mut Output) -> bool {
+        let Some(subagent) = self.subagents.get(id) else { return false };
+        if let Some(turn) = &subagent.turn {
+            let params = json!({ "threadId": id, "turnId": turn });
+            out.send(self.calls.call(Call::Other, "turn/interrupt", params));
+        }
+        self.end_subagent(id, true, out);
         true
     }
 
@@ -1350,7 +1377,7 @@ mod tests {
                 "type": "subAgentActivity", "id": "a", "kind": "started", "agentThreadId": "C", "agentPath": "/root/alpha" } } }));
             receive(&mut codex, of("turn/started", "C", json!({ "id": "V" })));
             let end = of("turn/completed", "T", json!({ "status": "completed" }));
-            assert!(receive(&mut codex, end).events.is_empty(), "the subagent still works");
+            assert_eq!(receive(&mut codex, end).events, [Event::Resting], "the subagent still works");
             codex
         };
         let mut codex = launched();
@@ -1366,8 +1393,22 @@ mod tests {
         let mut codex = launched();
         let mut out = Output::default();
         codex.stop(&mut out);
+        assert!(out.messages.is_empty(), "the subagent goes on");
+        assert_eq!(out.events, [Event::Done]);
+        let says = json!({ "method": "item/agentMessage/delta", "params": { "threadId": "C", "itemId": "i", "delta": "Hi" } });
+        assert_eq!(receive(&mut codex, says.clone()).events.len(), 1, "also between two replies");
+        let ask = json!({ "id": 7, "method": "item/commandExecution/requestApproval", "params": { "threadId": "C", "command": "ls" } });
+        let events = receive(&mut codex, ask).events;
+        assert!(matches!(&events[..], [Event::Approval(approval)] if approval.agent.is_some()), "{events:?}");
+        codex.prompt(Prompt::default(), &mut Output::default());
+        let end = of("turn/completed", "T", json!({ "status": "completed" }));
+        assert_eq!(receive(&mut codex, end).events, [Event::Done], "the next reply does not wait for it");
+
+        let mut out = Output::default();
+        assert!(codex.stop_subagent("C", &mut out) && !codex.stop_subagent("C", &mut out));
         assert_eq!(out.messages[0]["params"], json!({ "threadId": "C", "turnId": "V" }));
-        assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: false }, Event::Done]);
+        assert_eq!(out.events, [Event::SubagentEnd { id: "C".into(), failed: true }]);
+        assert!(receive(&mut codex, says).events.is_empty());
     }
 
     #[test]

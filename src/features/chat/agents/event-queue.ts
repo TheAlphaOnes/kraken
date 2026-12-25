@@ -17,6 +17,14 @@ export class EventQueue<T> {
     return this.events.some(isWanted);
   }
 
+  /** Takes out such events, but none after the first that is an end. */
+  take(isWanted: (event: T) => boolean, isEnd: (event: T) => boolean): T[] {
+    const end = this.events.findIndex(isEnd);
+    const before = this.events.splice(0, end < 0 ? this.events.length : end);
+    this.events.unshift(...before.filter((event) => !isWanted(event)));
+    return before.filter(isWanted);
+  }
+
   next(): Promise<T> {
     const event = this.events.shift();
     if (event !== undefined) return Promise.resolve(event);

@@ -187,12 +187,20 @@ export type AgentEvent =
   | ({ type: "approval" } & Approval)
   /** The agent no longer needs the answer. */
   | { type: "approvalEnd"; id: string }
+  /** Only subagents still work, so a next message need not wait. */
+  | { type: "resting" }
   /** Where the agent keeps what was said. With it, the chat can go on later. */
   | { type: "session"; id: string }
   /** How full the memory of the model is, in tokens. */
   | { type: "context"; used: number; size: number | null }
   /** Only the limits that changed. */
   | { type: "limits"; windows: LimitWindow[] };
+
+/** What a subagent does or asks. It can come after the end of the reply that started it. */
+export function isOfSubagent(event: { type: string; agent?: string }): boolean {
+  const { type, agent } = event;
+  return type.startsWith("subagent") || type === "approvalEnd" || (type === "approval" && agent !== undefined);
+}
 
 /** Adds one event to a reply, in place. */
 export function applyEvent(message: AgentMessage, event: AgentEvent, now: number): void {
@@ -306,10 +314,22 @@ function subagentsOf(message: AgentMessage): Subagent[] {
   return message.parts.flatMap((part) => (part.type === "subagents" ? part.agents : []));
 }
 
-/** Ends what is still open when a reply is over, for any reason. */
-export function closeReply(message: AgentMessage, now: number): void {
-  message.approvals = [];
+/** Whether such a subagent works. Without an id, whether any does. */
+export function hasRunning(message: Message, id?: string): boolean {
+  if (message.role !== "agent") return false;
+  return subagentsOf(message).some((agent) => agent.status === "running" && (id === undefined || agent.id === id));
+}
+
+/** Ends what the agent itself did, for any reason. Its subagents go on, and what they ask stays open. */
+export function endReply(message: AgentMessage, now: number): void {
+  message.approvals = message.approvals.filter(({ agent }) => agent !== undefined);
   closeParts(message.parts, now);
+}
+
+/** Ends all that is still open in a reply, because its agent is gone. */
+export function closeReply(message: AgentMessage, now: number): void {
+  endReply(message, now);
+  message.approvals = [];
   for (const subagent of subagentsOf(message)) {
     if (subagent.status === "running") subagent.status = "failed";
     subagent.endedAt ??= now;

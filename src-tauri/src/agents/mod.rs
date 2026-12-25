@@ -333,6 +333,13 @@ pub fn agent_stop(agents: State<'_, Agents>, id: u32) -> Result<(), String> {
     running.session.stop()
 }
 
+/// Stops one subagent. A stop of the reply leaves them at work.
+#[tauri::command]
+pub fn agent_stop_subagent(agents: State<'_, Agents>, id: u32, subagent: String) -> Result<(), String> {
+    let running = agents.get(id)?;
+    if running.team.stop_child(&subagent) { Ok(()) } else { running.session.stop_subagent(&subagent) }
+}
+
 /// Stops one background task. The page only knows its id.
 #[tauri::command]
 pub fn agent_stop_task(agents: State<'_, Agents>, id: u32, of: Option<String>, task: String) -> Result<(), String> {

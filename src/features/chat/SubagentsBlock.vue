@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { ChevronDown } from "reicon-vue";
+import { ChevronDown, X } from "reicon-vue";
 import { useClock } from "../../lib/clock";
+import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import BrailleLoader from "./BrailleLoader.vue";
@@ -13,7 +14,7 @@ const { agents, provider } = defineProps<{
   provider: string;
 }>();
 const store = useAgentsStore();
-const emit = defineEmits<{ open: [id: string] }>();
+const emit = defineEmits<{ open: [id: string]; stop: [id: string] }>();
 
 const MOST_FACES = 3;
 /** The logo already tells the agent, so its name stands in only for an unknown model. */
@@ -47,7 +48,7 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
       <ChevronDown class="chevron" :size="14" aria-hidden="true" />
     </summary>
     <ul class="list">
-      <li v-for="agent in agents" :key="agent.id">
+      <li v-for="agent in agents" :key="agent.id" class="item">
         <button type="button" class="agent" :title="`Open the work of “${agent.task}”`" @click="emit('open', agent.id)">
           <AgentLogo class="logo" :agent="agent.provider ?? provider" :size="13" />
           <span class="task">{{ agent.task }}</span>
@@ -58,6 +59,13 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
           <span v-else class="state" :class="agent.status">{{ agent.status === "failed" ? "Failed" : "Done" }}</span>
           <span class="time">{{ formatDuration(secondsOf([agent], now)) }}</span>
         </button>
+        <IconButton
+          v-if="agent.status === 'running'"
+          small
+          :icon="X"
+          :label="`Stop “${agent.task}”`"
+          @click="emit('stop', agent.id)"
+        />
       </li>
     </ul>
   </details>
@@ -140,13 +148,19 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
   list-style: none;
 }
 
-.agent {
+.item {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  width: calc(100% + 2 * var(--space-2));
-  height: 30px;
   margin-inline: calc(-1 * var(--space-2));
+}
+
+.agent {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  height: 30px;
   padding-inline: var(--space-2);
   border: 0;
   border-radius: var(--radius-small);

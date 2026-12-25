@@ -106,8 +106,9 @@ impl ChildFiles {
         self.launch.is_some() || !self.children.is_empty()
     }
 
-    pub fn forget(&mut self) {
-        self.children.clear();
+    /// Follows only these from now on.
+    pub fn keep(&mut self, is_wanted: impl Fn(&str) -> bool) {
+        self.children.retain(|child| is_wanted(&child.id));
         self.launch = None;
     }
 

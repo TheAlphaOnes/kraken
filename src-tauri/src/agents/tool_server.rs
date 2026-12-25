@@ -184,7 +184,8 @@ fn tools() -> Value {
             "description": format!(
                 "Gives tasks to other coding agents and returns their results. The tasks of one call run at the same time, \
                  in the project folder, so two of them must not edit the same files. When a result says that an agent \
-                 still works, call {} before you end your reply, because the end of your reply stops it.",
+                 still works, call {} for its result, because nothing else tells you when it is done. Agents go on after the end \
+                 of your reply, also when the user stops it, and you can still wait for them in a later one.",
                 team::WAIT
             ),
             "inputSchema": {
@@ -200,7 +201,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Leave it out for all of this reply." },
+                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Leave it out for all." },
                 },
                 "additionalProperties": false,
             },

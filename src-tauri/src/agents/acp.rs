@@ -49,6 +49,9 @@ pub const LAST_LOOK: u32 = 4;
 /// The same for an agent that cannot be asked: a model may take this long to begin.
 const LAST_QUIET_LOOK: u32 = 30;
 
+/// The updates that only come while an agent works.
+const WORK: [&str; 3] = ["agent_message_chunk", "agent_thought_chunk", "tool_call"];
+
 /// The first start of a package can be a long download.
 const START_TIME: Duration = Duration::from_secs(120);
 /// The user signs in with a browser meanwhile.
@@ -102,6 +105,11 @@ pub trait Dialect: Send {
     }
 
     fn says_busy(&self, _error: &str) -> bool {
+        false
+    }
+
+    /// Its subagents go on when its turn is cancelled. Most agents end them, and not all of those say so.
+    fn subagents_outlive_cancel(&self) -> bool {
         false
     }
 
@@ -334,6 +342,7 @@ struct Tool {
 /// What the agent asked permission for, with the names of its answers.
 struct Question {
     id: Value,
+    session: String,
     options: Vec<Value>,
 }
 
@@ -344,6 +353,8 @@ struct Child {
     is_running: bool,
     /// The agent says when it ends, so it is worth waiting for.
     has_state: bool,
+    /// The reply that started it is over, and no other one waits for it.
+    is_left: bool,
     /// The model and the effort, as they were told last.
     setup: (String, String),
 }
@@ -393,6 +404,8 @@ pub struct Acp {
     waiting: Option<Prompt>,
     is_running: bool,
     is_stopping: bool,
+    /// The turn was cancelled, and did not end by itself.
+    is_cancelled: bool,
     /// How the prompt ended, while the work that it started goes on. The agent
     /// then answers again without a prompt, and may not say when that ends.
     outcome: Option<Event>,
@@ -406,6 +419,8 @@ pub struct Acp {
     questions: HashMap<String, Question>,
     /// By the id of their session.
     children: HashMap<String, Child>,
+    /// One of an earlier reply has ended, and the agent can go on with what it found.
+    can_wake: bool,
     /// For an agent that tells about its subagents only there.
     files: Option<ChildFiles>,
     /// The subagents whose model was asked for, and the answers.
@@ -443,6 +458,7 @@ impl Acp {
             waiting: None,
             is_running: false,
             is_stopping: false,
+            is_cancelled: false,
             outcome: None,
             looks: 0,
             launches: Vec::new(),
@@ -450,6 +466,7 @@ impl Acp {
             tools: HashMap::new(),
             questions: HashMap::new(),
             children: HashMap::new(),
+            can_wake: false,
             files: None,
             asked: 0,
             setups: channel(),
@@ -592,7 +609,7 @@ impl Acp {
     }
 
     fn has_to_look(&self) -> bool {
-        self.is_running && (self.asked > 0 || self.files.as_ref().is_some_and(ChildFiles::is_open))
+        (self.is_running || !self.children.is_empty()) && (self.asked > 0 || self.files.as_ref().is_some_and(ChildFiles::is_open))
     }
 
     /// What the agent does not tell by itself about its subagents.
@@ -627,22 +644,47 @@ impl Acp {
         self.is_stopping = false;
         self.waiting = None;
         self.outcome = None;
-        self.launches.clear();
-        if let Some(files) = &mut self.files {
-            files.forget();
-        }
-        self.messages.clear();
-        self.tools.clear();
-        for (_, question) in self.questions.drain() {
-            out.send(cancelled(&question.id));
-        }
         let failed = matches!(event, Event::Failed { .. });
-        for (id, child) in self.children.drain() {
-            if child.is_running {
-                out.emit(Event::SubagentEnd { id, failed });
+        let ends_children = std::mem::take(&mut self.is_cancelled) && !self.dialect.subagents_outlive_cancel();
+        // Those that tell when they end go on.
+        self.children.retain(|id, child| {
+            child.is_left = child.is_running && child.has_state && (child.is_left || !ends_children);
+            if child.is_running && !child.is_left {
+                out.emit(Event::SubagentEnd { id: id.clone(), failed });
             }
+            child.is_left
+        });
+        let left = &self.children;
+        if let Some(files) = &mut self.files {
+            files.keep(|id| left.contains_key(id));
         }
+        self.launches.retain(|(session, _)| left.contains_key(session));
+        self.messages.retain(|session, _| left.contains_key(session));
+        self.tools.retain(|(session, _), _| left.contains_key(session));
+        self.cancel_questions(None, out);
         out.emit(event);
+    }
+
+    /// Those of a subagent that has ended, or those of the main agent, whose subagents go on.
+    fn cancel_questions(&mut self, child: Option<&str>, out: &mut Output) {
+        let children = &self.children;
+        self.questions.retain(|approval, Question { id, session, .. }| {
+            let is_open = child.map_or_else(|| children.get(session).is_some_and(|child| child.is_running), |child| child != session);
+            if !is_open {
+                out.send(cancelled(id));
+                out.emit(Event::ApprovalEnd { id: approval.clone() });
+            }
+            is_open
+        });
+    }
+
+    fn is_left(&self, session: &str) -> bool {
+        self.children.get(session).is_some_and(|child| child.is_left)
+    }
+
+    /// The reply waits for these.
+    fn has_children(&self) -> bool {
+        self.children.values().any(|child| child.is_running && child.has_state && !child.is_left)
     }
 
     /// The prompt is answered. The subagents and commands that it started can
@@ -651,7 +693,7 @@ impl Acp {
         self.look_after_children(out);
         // Such an agent has read what those that ended found.
         let is_followed = self.files.is_some();
-        let goes_on = self.children.values().any(|child| child.has_state && (child.is_running || !is_followed))
+        let goes_on = self.children.values().any(|child| child.has_state && !child.is_left && (child.is_running || !is_followed))
             || self.has_open_command();
         if !goes_on {
             self.finish(event, out);
@@ -665,6 +707,8 @@ impl Acp {
         }
         if self.is_stopping {
             self.stop_the_rest(out);
+        } else if self.has_children() && !self.has_open_command() {
+            out.emit(Event::Resting);
         }
     }
 
@@ -677,19 +721,19 @@ impl Acp {
 
     /// Whether something runs that will tell when it ends.
     fn is_waiting(&self) -> bool {
-        self.children.values().any(|child| child.is_running && child.has_state) || self.has_open_command()
+        self.has_children() || self.has_open_command()
     }
 
-    /// Stops what goes on after the answer to the prompt.
+    /// Stops what the agent itself does after the answer to the prompt.
     fn stop_the_rest(&mut self, out: &mut Output) {
         let Some(session) = self.session.clone() else { return };
-        if self.dialect.busy_question(&session).is_none() {
-            out.send(rpc::notice("session/cancel", json!({ "sessionId": session })));
+        if self.has_children() && !self.has_open_command() {
             self.finish(Event::Done, out);
             return;
         }
-        for (id, _) in self.children.iter().filter(|(_, child)| child.is_running) {
-            out.send(self.calls.call(Call::Leave, "session/close", json!({ "sessionId": id })));
+        if self.dialect.busy_question(&session).is_none() {
+            out.send(rpc::notice("session/cancel", json!({ "sessionId": session })));
+            self.finish(Event::Done, out);
         }
     }
 
@@ -926,7 +970,17 @@ impl Acp {
                 self.recalled.iter_mut().for_each(|recalled| recalled.extend(said.drain(..)));
                 return;
             }
-            _ if !self.is_running => return,
+            _ => {}
+        }
+        if !self.is_running {
+            let ids = [session, text(update, "/sessionId"), text(update, "/subagentSessionId")];
+            if is_root && self.can_wake && WORK.contains(&text(update, "/sessionUpdate")) {
+                self.wake(out);
+            } else if !ids.iter().any(|id| self.children.contains_key(*id)) {
+                return;
+            }
+        }
+        match text(update, "/sessionUpdate") {
             "subagent_update" => return self.child_update(update, out),
             // The names that Cursor has for it.
             "subagent_spawned" | "subagent_state_update" => {
@@ -979,6 +1033,15 @@ impl Acp {
         }
     }
 
+    /// The agent goes on by itself with what a subagent of an earlier reply found.
+    fn wake(&mut self, out: &mut Output) {
+        self.can_wake = false;
+        self.is_running = true;
+        self.outcome = Some(Event::Done);
+        self.looks = 0;
+        out.emit(Event::Woke);
+    }
+
     /// A subagent is announced, or starts or ends its work.
     fn child_update(&mut self, update: &Value, out: &mut Output) {
         let id = text(update, "/sessionId");
@@ -1001,7 +1064,9 @@ impl Acp {
                 self.looks = 0;
                 self.tools.retain(|(session, _), _| session != id);
                 if std::mem::take(&mut child.is_running) {
+                    self.can_wake |= child.is_left && !self.is_running;
                     let failed = text(update, "/state/stopReason") == "error";
+                    self.cancel_questions(Some(id), out);
                     out.emit(Event::SubagentEnd { id: id.to_owned(), failed });
                 }
             }
@@ -1029,6 +1094,7 @@ impl Acp {
         }
         child.is_running = true;
         child.has_state = has_state;
+        child.is_left = !self.is_running;
         let task = if child.title.is_empty() { "Subagent" } else { &child.title };
         out.emit(Event::SubagentStart { id: id.to_owned(), agent: self.name.clone(), task: task.to_owned(), provider: None });
         if let Some(question) = self.dialect.setup_question(id) {
@@ -1088,13 +1154,19 @@ impl Acp {
     }
 
     fn ask(&mut self, id: &Value, params: &Value, out: &mut Output) {
-        if !self.is_running || self.is_stopping {
+        let call = &params["toolCall"];
+        let of_child = |id: &str| self.children.get(id).is_some_and(|child| child.is_running);
+        // OpenCode asks in the main session, and names the subagent in the tool, as `<subagent>:<tool>`.
+        let child = text(call, "/toolCallId").split_once(':').map(|(child, _)| child).filter(|child| of_child(child));
+        let session = child.unwrap_or(text(params, "/sessionId"));
+        // A subagent goes on after a stop.
+        let is_of_child = of_child(session);
+        if !is_of_child && (!self.is_running || self.is_stopping) {
             out.send(cancelled(id));
             return;
         }
         self.looks = 0;
-        let call = &params["toolCall"];
-        let key = (text(params, "/sessionId").to_owned(), text(call, "/toolCallId").to_owned());
+        let key = (session.to_owned(), text(call, "/toolCallId").to_owned());
         let known = self.tools.get(&key).cloned();
         let Tool { kind, target, output, .. } = describe(&self.root, known, call);
         let options = list(params, "/options").to_vec();
@@ -1103,7 +1175,7 @@ impl Acp {
         // Anything else is a question with answers of its own.
         let is_usual = once == 1 && always <= 1 && deny == 1 && once + always + deny == options.len();
         let approval = id.to_string();
-        self.questions.insert(approval.clone(), Question { id: id.clone(), options: options.clone() });
+        self.questions.insert(approval.clone(), Question { id: id.clone(), session: session.to_owned(), options: options.clone() });
         // A question to the user can use the same request, with several ways to say yes.
         // Its subagents ask for themselves. Another server can have a tool with the same name.
         let is_own = kind == ToolKind::Run && team::is_own_tool(&target) && call.to_string().contains(bridge::SERVER);
@@ -1118,7 +1190,7 @@ impl Acp {
         });
         out.emit(Event::Approval(Approval {
             id: approval,
-            agent: None,
+            agent: is_of_child.then(|| self.name.clone()),
             kind,
             target,
             preview: output,
@@ -1185,6 +1257,12 @@ impl Protocol for Acp {
     }
 
     fn prompt(&mut self, prompt: Prompt, out: &mut Output) {
+        self.can_wake = false;
+        if self.is_running {
+            // It went on by itself at the same moment. Both are one reply, and this ends the first part.
+            self.outcome = None;
+            out.emit(Event::Done);
+        }
         self.is_running = true;
         if let Some(message) = self.problem.clone() {
             self.finish(Event::Failed { message }, out);
@@ -1228,7 +1306,7 @@ impl Protocol for Acp {
     }
 
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output) {
-        let Some(Question { id, options }) = self.questions.remove(approval) else { return };
+        let Some(Question { id, options, .. }) = self.questions.remove(approval) else { return };
         let (field, wanted) = match &choice {
             Choice::Once => ("/kind", "allow_once"),
             Choice::Always => ("/kind", "allow_always"),
@@ -1251,15 +1329,26 @@ impl Protocol for Acp {
         {
             self.is_stopping = true;
             if self.outcome.is_none() {
+                self.is_cancelled = true;
                 out.send(rpc::notice("session/cancel", json!({ "sessionId": session })));
             }
-            for (_, question) in self.questions.drain() {
-                out.send(cancelled(&question.id));
-            }
+            self.cancel_questions(None, out);
             if self.outcome.is_some() {
                 self.stop_the_rest(out);
             }
         }
+    }
+
+    fn stop_subagent(&mut self, id: &str, out: &mut Output) -> bool {
+        let Some(session) = self.session.as_deref().filter(|_| self.children.get(id).is_some_and(|child| child.is_running)) else {
+            return false;
+        };
+        // The others have no message for it. Sarvam Code takes a cancel without a turn, and does nothing.
+        if self.dialect.busy_question(session).is_none() {
+            return false;
+        }
+        out.send(self.calls.call(Call::Leave, "session/close", json!({ "sessionId": id })));
+        true
     }
 
     fn patience(&self) -> Option<Duration> {
@@ -1274,7 +1363,8 @@ impl Protocol for Acp {
         match self.session.as_deref().and_then(|session| self.dialect.busy_question(session)) {
             Some((method, params)) => out.send(self.calls.call(Call::IsBusy, method, params)),
             // The agent waits for the user, or for a tool that still runs.
-            None if !self.questions.is_empty() || !self.tools.is_empty() => {}
+            None if self.questions.values().any(|question| !self.is_left(&question.session)) => {}
+            None if self.tools.keys().any(|(session, _)| !self.is_left(session)) => {}
             None => self.looked(false, out),
         }
     }
@@ -1505,7 +1595,7 @@ mod tests {
         assert!(receive(&mut acp, child(Value::Null)).events.is_empty(), "only announced");
         let start = Event::SubagentStart { id: "C".into(), agent: "Pal".into(), task: "Look".into(), provider: None };
         assert_eq!(receive(&mut acp, child(json!({ "state": "running" }))).events, [start]);
-        assert!(receive(&mut acp, json!({ "id": 3, "result": { "stopReason": "end_turn" } })).events.is_empty());
+        assert_eq!(receive(&mut acp, json!({ "id": 3, "result": { "stopReason": "end_turn" } })).events, [Event::Resting]);
         let work = Event::SubagentWork { id: "C".into(), work: Box::new(Event::Text { text: "Hi".into() }) };
         assert_eq!(receive(&mut acp, update("C", says("Hi"))).events, [work]);
         let end = Event::SubagentEnd { id: "C".into(), failed: true };
@@ -1517,6 +1607,32 @@ mod tests {
             acp.look(&mut out);
         }
         assert_eq!(out.events, [Event::Done]);
+    }
+
+    #[test]
+    fn a_subagent_goes_on_unless_its_turn_is_cancelled() {
+        let child = |state: &str| update("S", json!({ "sessionUpdate": "subagent_update", "sessionId": "C", "title": "Look", "state": { "state": state } }));
+        let working = || {
+            let mut acp = opened(json!({ "sessionId": "S" }));
+            prompt(&mut acp, Prompt::default());
+            receive(&mut acp, child("running"));
+            acp
+        };
+        let (mut acp, mut out) = (working(), Output::default());
+        acp.stop(&mut out);
+        assert_eq!(out.messages[0]["method"], "session/cancel");
+        let ended = Event::SubagentEnd { id: "C".into(), failed: false };
+        assert_eq!(receive(&mut acp, json!({ "id": 3, "result": { "stopReason": "cancelled" } })).events, [ended.clone(), Event::Done]);
+
+        let (mut acp, mut out) = (working(), Output::default());
+        receive(&mut acp, json!({ "id": 3, "result": { "stopReason": "end_turn" } }));
+        acp.stop(&mut out);
+        assert_eq!((out.events, out.messages.len()), (vec![Event::Done], 0));
+        assert_eq!(receive(&mut acp, update("C", says("Hi"))).events.len(), 1);
+        prompt(&mut acp, Prompt::default());
+        acp.stop(&mut Output::default());
+        assert_eq!(receive(&mut acp, json!({ "id": 4, "result": { "stopReason": "cancelled" } })).events, [Event::Done], "it has its own turn");
+        assert_eq!(receive(&mut acp, child("idle")).events, [ended]);
     }
 
     #[test]
@@ -1562,7 +1678,7 @@ mod tests {
         acp.answered(Event::Done, &mut out);
         let start = Event::SubagentStart { id: ID.into(), agent: "Sarvam Code".into(), task: "Read it".into(), provider: None };
         let setup = Event::SubagentSetup { id: ID.into(), model: Some("m".into()), effort: Some("high".into()) };
-        assert_eq!(out.events, [start, setup], "the reply waits for it");
+        assert_eq!(out.events, [start, setup, Event::Resting], "the reply waits for it");
 
         writeln!(log, r#"{{"type":"event_msg","payload":{{"type":"agent_message","message":"Done"}}}}"#).unwrap();
         writeln!(log, r#"{{"type":"event_msg","payload":{{"type":"task_complete"}}}}"#).unwrap();

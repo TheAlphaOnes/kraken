@@ -111,6 +111,7 @@ const SERVERS_TIME: Duration = Duration::from_millis(1500);
 const INTERRUPT: &str = "interrupt";
 const LIMITS: &str = "limits";
 const STOP_TASK: &str = "stop-task";
+const TO_BACKGROUND: &str = "to-background";
 
 fn control(id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
@@ -249,7 +250,19 @@ fn ask(driver: &Driver, root: &Path, pointer: &str) -> Result<Vec<Value>, String
 /// A tool that runs now.
 enum Tool {
     Step(Option<Preview>),
-    Subagent,
+    /// With its name.
+    Subagent(String),
+}
+
+/// How a subagent works, next to its main agent.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// Claude waits for it.
+    Foreground,
+    /// Claude goes on, and is woken by its end. The reply stays open for it.
+    Background,
+    /// The reply that started it is over.
+    Left,
 }
 
 /// How long Claude may take to go on after the last of its subagents ended.
@@ -259,6 +272,7 @@ const WAKE_TIME: Duration = Duration::from_secs(5);
 struct Question {
     input: Value,
     suggestions: Vec<Value>,
+    is_of_subagent: bool,
 }
 
 struct Claude {
@@ -282,8 +296,8 @@ struct Claude {
     outcome: Option<Event>,
     /// Commands that Claude still waits for, with their tool and their words, by the id of the task.
     commands: HashMap<String, (String, String)>,
-    /// Those subagents: the id of the task, by the id of the tool.
-    background: HashMap<String, String>,
+    /// The subagents that work: the id of the task, by the id of the tool.
+    subagents: HashMap<String, (String, Place)>,
     /// The model that answers, and how many tokens it has in mind.
     answering: String,
     context: u64,
@@ -320,7 +334,7 @@ impl Claude {
             has_woken: false,
             outcome: None,
             commands: HashMap::new(),
-            background: HashMap::new(),
+            subagents: HashMap::new(),
             answering: String::new(),
             context: 0,
             sizes: HashMap::new(),
@@ -340,16 +354,32 @@ impl Claude {
         self.is_prompted = false;
         self.has_woken = false;
         self.outcome = None;
-        // A stop or a failure leaves them at work.
-        for (id, task) in self.background.drain() {
-            out.send(control(STOP_TASK, json!({ "subtype": "stop_task", "task_id": task })));
-            out.emit(Event::SubagentEnd { id, failed: true });
+        // Those in the background go on, also after a stop. The others end with the turn.
+        self.subagents.retain(|_, (_, place)| *place != Place::Foreground);
+        self.subagents.values_mut().for_each(|(_, place)| *place = Place::Left);
+        let left = &self.subagents;
+        for (id, tool) in &self.tools {
+            if matches!(tool, Tool::Subagent(_)) && !left.contains_key(id) {
+                out.emit(Event::SubagentEnd { id: id.clone(), failed: true });
+            }
         }
-        self.tools.clear();
-        self.inner_tools.clear();
-        self.questions.clear();
-        self.reports.clear();
+        self.tools.retain(|id, _| left.contains_key(id));
+        self.inner_tools.retain(|_, (subagent, _)| left.contains_key(subagent));
+        self.reports.retain(|id| left.contains_key(id));
+        self.logs.retain(|id, _| left.contains_key(id));
+        self.questions.retain(|id, question| {
+            let is_open = question.is_of_subagent && !left.is_empty();
+            if !is_open {
+                out.emit(Event::ApprovalEnd { id: id.clone() });
+            }
+            is_open
+        });
         out.emit(event);
+    }
+
+    /// The reply waits for these.
+    fn has_background(&self) -> bool {
+        self.subagents.values().any(|(_, place)| *place == Place::Background)
     }
 
     fn streamed_event(&mut self, event: &Value, out: &mut Output) {
@@ -422,9 +452,10 @@ impl Claude {
         let input = &block["input"];
         if matches!(name, "Agent" | "Task") {
             let kind = text(input, "/subagent_type");
+            let agent = if kind.is_empty() { "Claude" } else { kind }.to_owned();
             out.emit(Event::SubagentStart {
                 id: id.clone(),
-                agent: if kind.is_empty() { "Claude" } else { kind }.to_owned(),
+                agent: agent.clone(),
                 task: text(input, "/description").to_owned(),
                 provider: None,
             });
@@ -433,7 +464,7 @@ impl Claude {
             if model.is_some() || effort.is_some() {
                 out.emit(Event::SubagentSetup { id: id.clone(), model, effort });
             }
-            self.tools.insert(id, Tool::Subagent);
+            self.tools.insert(id, Tool::Subagent(agent));
             return;
         }
         let (kind, target) = describe(&self.root, name, input);
@@ -459,8 +490,9 @@ impl Claude {
         }
         self.is_prompted = false;
         let event = if self.is_stopping { Event::Done } else { outcome(result) };
-        if event == Event::Done && !self.is_stopping && !self.background.is_empty() {
+        if event == Event::Done && !self.is_stopping && self.has_background() {
             self.outcome = Some(event);
+            out.emit(Event::Resting);
         } else {
             self.finish(event, out);
         }
@@ -483,12 +515,14 @@ impl Claude {
     /// Something runs in the background: a command, or a subagent.
     fn task_message(&mut self, message: &Value, out: &mut Output) {
         let (task, tool) = (text(message, "/task_id").to_owned(), text(message, "/tool_use_id").to_owned());
-        let is_subagent = text(message, "/task_type") == "local_agent" || matches!(self.tools.get(&tool), Some(Tool::Subagent));
+        let is_known = matches!(self.tools.get(&tool), Some(Tool::Subagent(_)));
+        let is_subagent = text(message, "/task_type") == "local_agent" || is_known;
         match text(message, "/subtype") {
             "task_started" if message["ambient"] == true || message["skip_transcript"] == true => {}
             "task_started" if is_subagent => {
-                if message["is_backgrounded"] == true && matches!(self.tools.get(&tool), Some(Tool::Subagent)) {
-                    self.background.insert(tool.clone(), task.clone());
+                if is_known {
+                    let place = if message["is_backgrounded"] == true { Place::Background } else { Place::Foreground };
+                    self.subagents.insert(tool.clone(), (task.clone(), place));
                 }
                 let session = text(message, "/session_id");
                 if let Some(folder) = &self.folder
@@ -507,15 +541,20 @@ impl Claude {
                     out.told.push(Told::Detached { tool, task, title });
                 }
             }
-            // The user or a time limit sent it to the background.
+            // The user, a stop or a time limit sent it to the background.
             "task_updated" if message["patch"]["is_backgrounded"] == true => {
+                if let Some((_, place)) = self.subagents.values_mut().find(|(id, _)| *id == task) {
+                    *place = Place::Background;
+                }
                 if let Some((tool, title)) = self.commands.remove(&task) {
                     out.told.push(Told::Detached { tool, task, title });
                 }
             }
             "task_notification" => {
                 self.commands.remove(&task);
-                if self.background.remove(&tool).is_some() {
+                // Claude tells the end of one that it waits for as that of the tool.
+                if self.subagents.get(&tool).is_some_and(|(_, place)| *place != Place::Foreground) {
+                    self.subagents.remove(&tool);
                     self.tools.remove(&tool);
                     self.reports.remove(&tool);
                     self.tell_setup(&tool, out);
@@ -538,12 +577,13 @@ impl Claude {
     fn end_tool(&mut self, result: &Value, out: &mut Output) {
         let id = text(result, "/tool_use_id").to_owned();
         // Only says that the subagent began. It tells the end by itself.
-        if self.background.contains_key(&id) {
+        if self.subagents.get(&id).is_some_and(|(_, place)| *place != Place::Foreground) {
             return;
         }
+        self.subagents.remove(&id);
         let failed = result["is_error"].as_bool().unwrap_or(false);
         match self.tools.remove(&id) {
-            Some(Tool::Subagent) => {
+            Some(Tool::Subagent(_)) => {
                 self.tell_setup(&id, out);
                 self.logs.remove(&id);
                 // What the subagent reports back is the end of its work. A report
@@ -582,7 +622,7 @@ impl Claude {
 
     /// A message of a subagent, which is not part of the reply itself.
     fn inner(&mut self, subagent: &str, message: &Value, out: &mut Output) {
-        if !matches!(self.tools.get(subagent), Some(Tool::Subagent)) {
+        if !matches!(self.tools.get(subagent), Some(Tool::Subagent(_))) {
             return; // A subagent of a subagent, or one that has ended.
         }
         self.tell_setup(subagent, out);
@@ -624,7 +664,16 @@ impl Claude {
         }
     }
 
+    /// The name of the subagent that asks. One of a subagent of a subagent is not known.
+    fn asker(&self, request: &Value) -> Option<String> {
+        let task = request["agent_id"].as_str()?;
+        let tool = self.subagents.iter().find(|(_, (known, _))| known == task).and_then(|(id, _)| self.tools.get(id));
+        Some(if let Some(Tool::Subagent(name)) = tool { name.clone() } else { "Claude".to_owned() })
+    }
+
     fn ask(&mut self, id: &str, request: &Value, out: &mut Output) {
+        let agent = self.asker(request);
+        let is_of_subagent = agent.is_some();
         let (name, input) = (text(request, "/tool_name"), &request["input"]);
         if name == ASK {
             let questions = list(input, "/questions").iter();
@@ -633,7 +682,7 @@ impl Claude {
             let (kind, target) = describe(&self.root, name, input);
             out.emit(Event::Approval(Approval {
                 id: id.to_owned(),
-                agent: None,
+                agent,
                 kind,
                 target,
                 preview: None,
@@ -641,7 +690,7 @@ impl Claude {
                 options: Vec::new(),
                 questions,
             }));
-            self.questions.insert(id.to_owned(), Question { input: input.clone(), suggestions: Vec::new() });
+            self.questions.insert(id.to_owned(), Question { input: input.clone(), suggestions: Vec::new(), is_of_subagent });
             return;
         }
         let is_once_only = request["suppress_always_allow_rule"].as_bool().unwrap_or(false);
@@ -649,7 +698,7 @@ impl Claude {
         let (kind, target) = describe(&self.root, name, input);
         out.emit(Event::Approval(Approval {
             id: id.to_owned(),
-            agent: None,
+            agent,
             kind,
             target,
             preview: preview(name, input).or_else(|| explanation(name, request)),
@@ -657,7 +706,7 @@ impl Claude {
             options: Vec::new(),
             questions: Vec::new(),
         }));
-        let question = Question { input: input.clone(), suggestions: suggestions.to_vec() };
+        let question = Question { input: input.clone(), suggestions: suggestions.to_vec(), is_of_subagent };
         self.questions.insert(id.to_owned(), question);
     }
 
@@ -794,7 +843,7 @@ impl Protocol for Claude {
         // What a subagent does inside its own work is not part of the reply, and
         // neither is anything that comes after its end.
         let is_inner = message["parent_tool_use_id"].is_string() || !self.is_running;
-        if let (Some(subagent), true) = (message["parent_tool_use_id"].as_str(), self.is_running)
+        if let Some(subagent) = message["parent_tool_use_id"].as_str()
             && matches!(text(message, "/type"), "assistant" | "user")
         {
             self.inner(subagent, message, out);
@@ -812,7 +861,8 @@ impl Protocol for Claude {
             "control_request" => {
                 let (id, request) = (text(message, "/request_id"), &message["request"]);
                 match text(request, "/subtype") {
-                    "can_use_tool" if self.is_running => self.ask(id, request, out),
+                    // A subagent can outlive the reply, and ask later.
+                    "can_use_tool" if self.is_running || (request["agent_id"].is_string() && !self.subagents.is_empty()) => self.ask(id, request, out),
                     "can_use_tool" => {
                         out.send(respond(id, json!({ "behavior": "deny", "message": "Nobody is there to answer." })));
                     }
@@ -856,7 +906,7 @@ impl Protocol for Claude {
     }
 
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output) {
-        let Some(Question { mut input, suggestions }) = self.questions.remove(approval) else { return };
+        let Some(Question { mut input, suggestions, .. }) = self.questions.remove(approval) else { return };
         let answer = match choice {
             Choice::Once => json!({ "behavior": "allow", "updatedInput": input }),
             Choice::Always => {
@@ -890,18 +940,24 @@ impl Protocol for Claude {
             if self.outcome.is_some() {
                 self.finish(Event::Done, out);
             } else {
+                // The interrupt ends what Claude waits for, but not what is in the background.
+                for (tool, (_, place)) in &self.subagents {
+                    if *place == Place::Foreground {
+                        out.send(control(TO_BACKGROUND, json!({ "subtype": "background_tasks", "tool_use_id": tool })));
+                    }
+                }
                 out.send(control(INTERRUPT, json!({ "subtype": "interrupt" })));
             }
         }
     }
 
     fn patience(&self) -> Option<Duration> {
-        (self.outcome.is_some() && self.background.is_empty()).then_some(WAKE_TIME)
+        (self.outcome.is_some() && !self.has_background()).then_some(WAKE_TIME)
     }
 
     /// Claude had nothing to add.
     fn look(&mut self, out: &mut Output) {
-        if self.background.is_empty()
+        if !self.has_background()
             && let Some(event) = self.outcome.take()
         {
             self.finish(event, out);
@@ -911,6 +967,11 @@ impl Protocol for Claude {
     fn stop_task(&mut self, task: &str, out: &mut Output) -> bool {
         out.send(control(STOP_TASK, json!({ "subtype": "stop_task", "task_id": task })));
         true
+    }
+
+    fn stop_subagent(&mut self, id: &str, out: &mut Output) -> bool {
+        let Some((task, _)) = self.subagents.get(id).cloned() else { return false };
+        self.stop_task(&task, out)
     }
 }
 
@@ -1316,7 +1377,7 @@ mod tests {
         assert_eq!(receive(&mut claude, system("init", json!({}))).events, [Event::Woke, session.clone()]);
         let ask = json!({ "type": "control_request", "request_id": "r", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {} } });
         assert!(matches!(receive(&mut claude, ask).events[..], [Event::Approval(_)]), "somebody is there to answer");
-        assert_eq!(receive(&mut claude, of_task()).events, [Event::Done]);
+        assert_eq!(receive(&mut claude, of_task()).events, [Event::ApprovalEnd { id: "r".into() }, Event::Done]);
 
         // The user wrote before the chat knew that Claude goes on. Each reply has its end.
         receive(&mut claude, system("init", json!({})));
@@ -1344,7 +1405,7 @@ mod tests {
             assert!(receive(&mut claude, system("task_started", started)).told.is_empty(), "it has a row of its own");
             let placeholder = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "a", "content": "Async agent launched" }] } });
             assert!(receive(&mut claude, placeholder).events.is_empty());
-            assert!(receive(&mut claude, result(json!({}))).events.is_empty(), "the subagent still works");
+            assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Resting], "the subagent still works");
             claude
         };
         let ended = Event::SubagentEnd { id: "a".into(), failed: false };
@@ -1367,8 +1428,54 @@ mod tests {
 
         let (mut stopped, mut out) = (launched(), Output::default());
         stopped.stop(&mut out);
+        assert!(out.messages.is_empty(), "the subagent goes on");
+        assert_eq!(out.events, [Event::Done]);
+        assert_eq!(receive(&mut stopped, notice()).events, [ended]);
+    }
+
+    /// The shapes are from Claude Code 2.1.358.
+    #[test]
+    fn a_stop_leaves_the_subagents_at_work() {
+        let mut claude = claude();
+        receive(&mut claude, json!({ "type": "assistant", "message": { "id": "m", "content": [{ "type": "tool_use", "id": "a",
+            "name": "Agent", "input": { "description": "Map it", "subagent_type": "Explore" } }, { "type": "tool_use", "id": "b",
+            "name": "Agent", "input": { "description": "Not yet at work" } }] } }));
+        let started = json!({ "task_id": "T", "tool_use_id": "a", "task_type": "local_agent", "is_backgrounded": false });
+        receive(&mut claude, system("task_started", started));
+        let ask = |id: &str| json!({ "type": "control_request", "request_id": id, "request": { "subtype": "can_use_tool",
+            "tool_name": "Bash", "input": { "command": "ls" }, "agent_id": "T" } });
+        receive(&mut claude, ask("first"));
+
+        let mut out = Output::default();
+        claude.stop(&mut out);
+        let sent: Vec<_> = out.messages.iter().map(|message| message["request"].clone()).collect();
+        assert_eq!(sent, [json!({ "subtype": "background_tasks", "tool_use_id": "a" }), json!({ "subtype": "interrupt" })]);
+        receive(&mut claude, system("task_updated", json!({ "task_id": "T", "patch": { "is_backgrounded": true } })));
+        let placeholder = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "a", "content": "Async agent launched" }] } });
+        assert!(receive(&mut claude, placeholder).events.is_empty());
+        let interrupted = json!({ "type": "result", "subtype": "error_during_execution", "is_error": true });
+        let ended = |id: &str, failed| Event::SubagentEnd { id: id.into(), failed };
+        assert_eq!(receive(&mut claude, interrupted).events, [ended("b", true), Event::Done]);
+
+        // Between two replies.
+        let inner = json!({ "type": "assistant", "parent_tool_use_id": "a", "message": { "id": "n", "content": [{ "type": "text", "text": "Hi" }] } });
+        assert_eq!(receive(&mut claude, inner).events.len(), 1);
+        let mut out = Output::default();
+        claude.answer("first", Choice::Once, &mut out);
+        assert_eq!(out.messages[0]["response"]["response"]["behavior"], "allow", "it was open before the stop");
+        let events = receive(&mut claude, ask("second")).events;
+        assert!(matches!(&events[..], [Event::Approval(approval)] if approval.agent.as_deref() == Some("Explore")), "{events:?}");
+
+        // Nor does the end of the next reply end it, and that does not wait for it.
+        claude.prompt(Prompt::default(), &mut Output::default());
+        assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Done]);
+        let mut out = Output::default();
+        assert!(claude.stop_subagent("a", &mut out) && !claude.stop_subagent("b", &mut out));
         assert_eq!(out.messages[0]["request"], json!({ "subtype": "stop_task", "task_id": "T" }));
-        assert_eq!(out.events, [Event::SubagentEnd { id: "a".into(), failed: true }, Event::Done]);
+        let stopped = json!({ "task_id": "T", "tool_use_id": "a", "status": "stopped" });
+        assert_eq!(receive(&mut claude, system("task_notification", stopped)).events, [ended("a", true)]);
+        let late = receive(&mut claude, ask("third"));
+        assert!(late.events.is_empty() && late.messages[0]["response"]["response"]["behavior"] == "deny");
     }
 
     #[test]
