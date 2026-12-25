@@ -65,7 +65,6 @@ const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*
 
 <style scoped>
 .work {
-  border-bottom: 1px solid var(--border-default);
   color: var(--text-secondary);
 }
 
