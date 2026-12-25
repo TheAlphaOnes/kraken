@@ -56,8 +56,8 @@ export interface Chat {
   setup: Setup;
   /** Those of the file, until its messages are read. */
   savedSubagents: Subagent[];
-  /** The ids of those that the user cleared from the list. Their work stays in the messages. */
-  cleared?: string[];
+  /** The ids of those that left the list, because they are done. Their work stays in the messages. */
+  cleared: string[];
   /** The messages of an older chat are read when it is opened. */
   isLoaded: boolean;
   /** There is a file. */
@@ -154,31 +154,24 @@ export const useChatsStore = defineStore("chats", () => {
     return chat.isLoaded ? chatSubagents(chat.messages) : chat.savedSubagents;
   }
 
-  /** Without those that the user cleared. One that works again is back. */
+  /** Without those that left the list. One that works again is back. */
   function listedSubagents(chat: Chat): Subagent[] {
     const cleared = new Set(chat.cleared);
     return subagentsOf(chat).filter(({ id, status }) => status === "running" || !cleared.has(id));
   }
 
-  async function setCleared(id: string, change: (cleared: Set<string>) => void): Promise<void> {
+  /** Takes finished subagents out of the list. Without ids, all of them. */
+  function clearSubagents(id: string, subagents?: string[]): void {
     const chat = all.get(id);
     if (!chat) return;
-    const cleared = new Set(chat.cleared);
-    change(cleared);
-    chat.cleared = [...cleared];
-    try {
-      await loadMessages(chat); // The file is written as a whole.
-      await save(id);
-    } catch (reason) {
-      error.value = `Could not save “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
-    }
+    const finished = () => subagentsOf(chat).flatMap(({ id, status }) => (status === "running" ? [] : [id]));
+    chat.cleared = [...new Set([...chat.cleared, ...(subagents ?? finished())])];
   }
 
-  /** Takes finished subagents out of the list. */
-  const clearSubagents = (id: string, subagents: string[]) =>
-    setCleared(id, (cleared) => subagents.forEach((subagent) => cleared.add(subagent)));
-  const bringBackSubagents = (id: string, subagents: string[]) =>
-    setCleared(id, (cleared) => subagents.forEach((subagent) => cleared.delete(subagent)));
+  function bringBackSubagents(id: string, subagents: string[]): void {
+    const chat = all.get(id);
+    if (chat) chat.cleared = chat.cleared.filter((known) => !subagents.includes(known));
+  }
 
   /** The open chat shows the list of its subagents. */
   const isManagingSubagents = shallowRef(false);
@@ -283,14 +276,16 @@ export const useChatsStore = defineStore("chats", () => {
           updatedAt: 0,
           subagents: [],
         };
-        const { setup = agents.newSetup(), subagents: savedSubagents, archived = false, goesOnAt, ...rest } = header;
+        const { setup = agents.newSetup(), subagents, archived = false, goesOnAt, ...rest } = header;
         add(project, {
           id: name,
           ...rest,
           // One that passed while the app was closed waits for the user, who may not expect it any more.
           goesOnAt: goesOnAt && goesOnAt > Date.now() ? goesOnAt : undefined,
           setup,
-          savedSubagents,
+          // None outlives the app.
+          savedSubagents: subagents.map((one) => (one.status === "running" ? { ...one, status: "failed" } : one)),
+          cleared: subagents.map(({ id }) => id),
           isLoaded: false,
           isSaved: true,
           isArchived: archived,
@@ -327,6 +322,7 @@ export const useChatsStore = defineStore("chats", () => {
       steering: [],
       setup: agents.newSetup(),
       savedSubagents: [],
+      cleared: [],
       isLoaded: true,
       isSaved: false,
       isArchived: false,
@@ -668,7 +664,11 @@ export const useChatsStore = defineStore("chats", () => {
       },
       later: (event) => {
         note(chat, agent, event);
-        if (event.type === "subagentEnd") dropTasks(chat);
+        if (event.type !== "subagentEnd") return;
+        dropTasks(chat);
+        // The agent has not heard yet of one that the user gave work to, so it leaves with the next reply.
+        const ended = subagentsOf(chat).find(({ id }) => id === event.id);
+        if (!chat.isWorking && !ended?.isAssigned) clearSubagents(chat.id, [event.id]);
       },
       gone: () => {
         for (const message of chat.messages) {
@@ -970,6 +970,8 @@ export const useChatsStore = defineStore("chats", () => {
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
+      // The agent has what they found.
+      clearSubagents(chat.id);
       chat.updatedAt = Date.now();
       void save(chat.id);
       closeOldest();

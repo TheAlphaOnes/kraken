@@ -31,8 +31,8 @@ interface Item {
 /** What the button of a row does, and the keys. */
 const ACTIONS = {
   Working: { verb: "Stop", icon: StopCircle, run: (one: string) => void chats.stopSubagent(chat.id, one) },
-  Finished: { verb: "Clear", icon: X, run: (one: string) => void chats.clearSubagents(chat.id, [one]) },
-  Cleared: { verb: "Bring back", icon: Undo, run: (one: string) => void chats.bringBackSubagents(chat.id, [one]) },
+  Finished: { verb: "Clear", icon: X, run: (one: string) => chats.clearSubagents(chat.id, [one]) },
+  Cleared: { verb: "Bring back", icon: Undo, run: (one: string) => chats.bringBackSubagents(chat.id, [one]) },
 };
 const GROUPS = Object.keys(ACTIONS) as Group[];
 
@@ -163,7 +163,7 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
     </div>
 
     <footer class="footer">
-      <span class="hint">Cleared ones leave the sidebar. Their work stays in the chat.</span>
+      <span class="hint">Finished ones leave the sidebar after the reply.</span>
       <button
         v-if="working.length > 1"
         type="button"
