@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
 import type { IconComponent } from "reicon-vue";
+import { useCover } from "./covers";
 
 export interface MenuItem {
   label: string;
@@ -29,6 +30,7 @@ const emit = defineEmits<{ close: [cancelled: boolean] }>();
 const EDGE = 8;
 
 const menu = useTemplateRef<HTMLElement>("menu");
+useCover(menu);
 const place = shallowRef({ left: x, top: y });
 
 const options = () => [...(menu.value?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];

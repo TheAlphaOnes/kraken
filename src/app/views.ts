@@ -3,6 +3,7 @@ import {
   Code,
   Gear,
   Github,
+  Globe,
   Hierarchy,
   PlusMinus,
   RecordCircle3,
@@ -13,7 +14,7 @@ import {
 import { shortcutLabel } from "../lib/platform";
 
 export type ViewId =
-  "agent" | "editor" | "changes" | "graph" | "terminal" | "github" | "usage" | "toolbox" | "settings";
+  "agent" | "editor" | "changes" | "graph" | "terminal" | "web" | "github" | "usage" | "toolbox" | "settings";
 
 interface View {
   id: ViewId;
@@ -30,6 +31,7 @@ export const VIEWS: readonly View[] = [
   { id: "changes", label: "Changes", icon: PlusMinus, shortcut: shortcutLabel("3") },
   { id: "graph", label: "Graph", icon: Hierarchy, shortcut: shortcutLabel("4") },
   { id: "terminal", label: "Terminal", icon: TerminalSquare, shortcut: shortcutLabel("5") },
+  { id: "web", label: "Web", icon: Globe, shortcut: shortcutLabel("6") },
 ];
 
 /** These open from the left sidebar, so the bottom bar has no button for them. */

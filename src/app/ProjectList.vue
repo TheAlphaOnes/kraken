@@ -37,6 +37,7 @@ import { useCloneStore } from "../features/project/clone-store";
 import { searchChats } from "../features/project/kraken-api";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
+import { useWebStore } from "../features/web/web-store";
 import Button from "../ui/Button.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import ContextMenu, { type MenuItem } from "../ui/ContextMenu.vue";
@@ -62,6 +63,7 @@ const clones = useCloneStore();
 const chats = useChatsStore();
 const sidebar = useSidebarStore();
 const terminals = useTerminalsStore();
+const web = useWebStore();
 const agents = useAgentsStore();
 const worktrees = useWorktreesStore();
 
@@ -331,7 +333,7 @@ async function confirmRemoval() {
   }
   if (target?.type !== "project") return;
   const { path } = target.project;
-  await Promise.all([chats.closeAll(path), terminals.closeAll(path)]);
+  await Promise.all([chats.closeAll(path), terminals.closeAll(path), web.closeAll(path)]);
   await store.remove(path);
 }
 

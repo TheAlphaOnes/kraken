@@ -10,6 +10,7 @@ mod skills;
 mod terminal;
 mod themes;
 mod web;
+mod web_pages;
 mod window_controls;
 
 use tauri::{Manager, RunEvent, WebviewWindowBuilder, webview::PageLoadEvent};
@@ -203,7 +204,15 @@ pub fn run() {
             servers::server_import,
             servers::server_sign_in,
             servers::server_cancel_sign_in,
-            servers::server_sign_out
+            servers::server_sign_out,
+            web_pages::web_open,
+            web_pages::web_show,
+            web_pages::web_focus,
+            web_pages::web_go,
+            web_pages::web_step,
+            web_pages::web_look,
+            web_pages::web_close,
+            web_pages::web_probe
         ])
         .setup(|app| {
             if let Err(error) = app.state::<project::Projects>().restore(app.handle()) {
@@ -229,6 +238,7 @@ pub fn run() {
                 app.state::<agents::Agents>().quit();
                 app.state::<servers::Servers>().quit();
                 app.state::<project::clone::Clones>().quit();
+                web_pages::quit();
             }
         });
 }
