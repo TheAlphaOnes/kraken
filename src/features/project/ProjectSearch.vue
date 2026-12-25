@@ -29,6 +29,10 @@ const summary = computed(() => {
   return `${results} in ${files.length} ${files.length === 1 ? "file" : "files"}`;
 });
 
+/** A short search says nothing, so that the line does not flicker. */
+const SLOW = 300;
+const isSlow = shallowRef(false);
+
 let last = 0;
 async function search() {
   const mine = ++last;
@@ -38,6 +42,7 @@ async function search() {
     problem.value = null;
     return;
   }
+  const timer = window.setTimeout(() => mine === last && (isSlow.value = true), SLOW);
   try {
     const result = await filesOf(place).search(query.value);
     if (mine !== last) return;
@@ -45,12 +50,16 @@ async function search() {
     problem.value = null;
   } catch (reason) {
     if (mine === last) problem.value = String(reason);
+  } finally {
+    window.clearTimeout(timer);
+    if (mine === last) isSlow.value = false;
   }
 }
 
 watch(folder, () => (found.value = null));
 watch([query, folder, revision], (_, __, onCleanup) => {
   last++; // What is on its way is about older words.
+  isSlow.value = false;
   const timer = window.setTimeout(search, DELAY);
   onCleanup(() => window.clearTimeout(timer));
 });
@@ -104,7 +113,7 @@ defineExpose({ focus });
 
     <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
     <p v-else class="note" role="status">
-      {{ found && count === 0 ? "No file has this text." : summary }}
+      {{ isSlow ? "Searching…" : found && count === 0 ? "No file has this text." : summary }}
     </p>
 
     <div v-if="!problem" ref="list" class="list">

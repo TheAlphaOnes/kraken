@@ -156,6 +156,8 @@ export interface AgentMessage {
   approvals: Approval[];
   status: "working" | "done" | "stopped" | "failed";
   error?: string;
+  /** What the app does before the agent can begin. */
+  preparing?: string;
   /** In milliseconds. Missing in chats from before it was kept. */
   startedAt?: number;
   endedAt?: number;
@@ -426,11 +428,6 @@ export function secondsOf(work: readonly Timed[], now: number): number {
   return Math.max(1, Math.round((end - start) / 1000));
 }
 
-export function formatDuration(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
-}
-
 /** What each kind of step did, so many times. */
 const DONE_WORDS = {
   run: (count: number) => `ran ${counted(count, "command")}`,
@@ -496,7 +493,7 @@ export function currentWork(message: AgentMessage): {
   }
   if (last?.type === "thinking") return { label: "Thinking", detail: "", rhythm: "think" };
   if (last?.type === "text") return { label: "Writing", detail: "", rhythm: "write" };
-  return { label: "Working", detail: "", rhythm: "think" };
+  return { label: message.preparing ?? "Working", detail: "", rhythm: "think" };
 }
 
 export const TOOL_LABELS: Record<ToolPart["kind"], { running: string; done: string }> = {

@@ -61,6 +61,8 @@ export function publishOf(project: string) {
     sync: () => invoke<Sync | null>("git_sync", { project }),
     /** Looks at the server. Fails instead of asking for a password. */
     fetch: () => invoke<void>("git_fetch", { project }),
+    /** Ends the commit, push, pull or publishing that goes on. */
+    stop: () => invoke<void>("git_stop", { key: project }),
     push: (branch: string) => invoke<void>("git_push", { project, branch }),
     /** Only goes forward. Fails when both have new commits. */
     pull: (branch: string) => invoke<void>("git_pull", { project, branch }),
