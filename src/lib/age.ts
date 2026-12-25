@@ -22,3 +22,8 @@ export function clockTime(time: number): string {
   const isToday = new Date(time).toDateString() === new Date().toDateString();
   return (isToday ? clock : day).format(time);
 }
+
+export function formatDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}

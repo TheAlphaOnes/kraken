@@ -35,6 +35,7 @@ import { commentsAsContent, findMentions, readMention, useChatActions } from "./
 import ProjectList from "./ProjectList.vue";
 import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import { RUN_COMMAND } from "../ui/markdown/run-command";
+import LeaveQuestion from "./LeaveQuestion.vue";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import ViewStage from "./ViewStage.vue";
@@ -186,6 +187,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 
 <template>
   <SplashScreen />
+  <LeaveQuestion />
   <AppShell ref="shell" v-model:active-view="activeView" :has-right="!isOwnView(activeView)">
     <template #left-header>
       <span class="brand">KrakenCode</span>

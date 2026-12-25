@@ -295,14 +295,16 @@ watch(
 );
 watch(revision, refresh);
 
+/** The list of all files takes a moment in a large project. */
+const hasSearched = shallowRef(false);
 watch([query, revision], async ([wanted]) => {
   if (!wanted.trim()) {
-    found.value = [];
+    [found.value, hasSearched.value] = [[], false];
     return;
   }
   await attempt(async () => {
     const paths = await listFiles();
-    if (wanted === query.value) found.value = searchFiles(paths, wanted, MOST_FOUND);
+    if (wanted === query.value) [found.value, hasSearched.value] = [searchFiles(paths, wanted, MOST_FOUND), true];
   });
 });
 
@@ -384,7 +386,9 @@ defineExpose({
           <span class="folder">{{ parentFolder(path) }}</span>
         </button>
       </li>
-      <li v-if="found.length === 0" class="note">No file matches your search.</li>
+      <li v-if="found.length === 0" class="note">
+        {{ hasSearched ? "No file matches your search." : "Searching…" }}
+      </li>
     </ul>
     <div v-else-if="project" class="list" role="tree" :aria-label="`Files in ${project.name}`">
       <template v-for="{ entry, depth } in rows" :key="entry?.path ?? ' new'">

@@ -21,8 +21,8 @@ use super::{
     process,
     tasks::{Status, Told},
     protocol::{
-        Approval, Asked, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
-        text,
+        Approval, Asked, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt, Protocol, Skill,
+        StepStatus, ToolKind, list, text,
     },
     team,
 };
@@ -50,7 +50,8 @@ pub fn driver() -> Driver {
         name: "Claude".to_owned(),
         program: "claude".to_owned(),
         args: ARGS.map(str::to_owned).into(),
-        environment: Vec::new(),
+        // Without it, Claude has no tools for a to-do list here.
+        environment: vec![("CLAUDE_CODE_ENABLE_TODO_TOOLS".to_owned(), "1".to_owned())],
         // Set when the app itself was started from Claude Code. A new Claude would
         // take them as its own and act as part of that session.
         hidden_environment: vec![
@@ -254,6 +255,78 @@ fn ask(driver: &Driver, root: &Path, pointer: &str) -> Result<Vec<Value>, String
     })
 }
 
+/// The to-do list of the main agent. Claude tells only what changed, unless it still uses `TodoWrite`.
+#[derive(Default)]
+struct TodoList {
+    /// By the id of the task.
+    steps: Vec<(String, PlanStep)>,
+    /// The calls without a result yet, with their input.
+    calls: HashMap<String, Value>,
+}
+
+impl TodoList {
+    /// `None` for a tool that has nothing to do with the list.
+    fn call(&mut self, block: &Value) -> Option<Vec<Event>> {
+        match text(block, "/name") {
+            "TodoWrite" => {
+                self.calls.insert(text(block, "/id").to_owned(), Value::Null);
+                Some(vec![Event::plan(list(block, "/input/todos"), "content")])
+            }
+            "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" => {
+                self.calls.insert(text(block, "/id").to_owned(), block["input"].clone());
+                Some(Vec::new())
+            }
+            _ => None,
+        }
+    }
+
+    /// `told` is the result as data, next to its words. `None` when it is of another tool.
+    fn result(&mut self, id: &str, told: &Value) -> Option<Vec<Event>> {
+        let input = self.calls.remove(id)?;
+        let before = self.steps.clone();
+        if told["task"].is_object() {
+            // A new one has no status, and that of `TaskGet` is known.
+            self.set(text(told, "/task/id"), told["task"]["subject"].as_str(), told["task"]["status"].as_str());
+        } else if told["success"] == true {
+            self.set(text(&input, "/taskId"), input["subject"].as_str(), input["status"].as_str());
+        }
+        for task in list(told, "/tasks") {
+            // Those of an earlier list are done, and not of interest any more.
+            if self.knows(text(task, "/id")) || text(task, "/status") != "completed" {
+                self.set(text(task, "/id"), task["subject"].as_str(), task["status"].as_str());
+            }
+        }
+        let has_changed = self.steps != before;
+        let steps = self.steps.iter().map(|(_, step)| step.clone()).collect();
+        Some(has_changed.then_some(Event::Plan { steps }).into_iter().collect())
+    }
+
+    fn knows(&self, id: &str) -> bool {
+        self.steps.iter().any(|(known, _)| known == id)
+    }
+
+    fn set(&mut self, id: &str, subject: Option<&str>, status: Option<&str>) {
+        let status = status.map(StepStatus::read);
+        if status == Some(None) {
+            self.steps.retain(|(known, _)| known != id);
+        } else if let Some((_, step)) = self.steps.iter_mut().find(|(known, _)| known == id) {
+            step.text = subject.unwrap_or(&step.text).to_owned();
+            step.status = status.flatten().unwrap_or(step.status);
+        } else if let Some(subject) = subject {
+            let status = status.flatten().unwrap_or(StepStatus::Pending);
+            self.steps.push((id.to_owned(), PlanStep { text: subject.to_owned(), status }));
+        }
+    }
+
+    /// The next message begins a new list when this one is done.
+    fn begin(&mut self) {
+        self.calls.clear();
+        if self.steps.iter().all(|(_, step)| step.status == StepStatus::Done) {
+            self.steps.clear();
+        }
+    }
+}
+
 /// A tool that runs now.
 enum Tool {
     Step(Option<Preview>),
@@ -318,6 +391,7 @@ struct Claude {
     streamed: String,
     has_text: bool,
     tools: HashMap<String, Tool>,
+    todos: TodoList,
     /// The tools of subagents, with the subagent and what an edit changes.
     inner_tools: HashMap<String, (String, Option<Preview>)>,
     questions: HashMap<String, Question>,
@@ -354,6 +428,7 @@ impl Claude {
             streamed: String::new(),
             has_text: false,
             tools: HashMap::new(),
+            todos: TodoList::default(),
             inner_tools: HashMap::new(),
             questions: HashMap::new(),
             reports: HashSet::new(),
@@ -464,6 +539,10 @@ impl Claude {
     fn start_tool(&mut self, block: &Value, out: &mut Output) {
         let (id, name) = (text(block, "/id").to_owned(), text(block, "/name"));
         let input = &block["input"];
+        if let Some(events) = self.todos.call(block) {
+            out.events.extend(events);
+            return;
+        }
         if matches!(name, "Agent" | "Task") {
             let kind = text(input, "/subagent_type");
             let agent = if kind.is_empty() { "Claude" } else { kind }.to_owned();
@@ -800,12 +879,19 @@ impl Claude {
 pub struct Memory {
     /// What each open tool changes.
     tools: HashMap<String, Option<Preview>>,
+    todos: TodoList,
 }
 
 impl Memory {
     pub fn events(&mut self, root: &Path, line: &Value) -> Vec<Event> {
         let blocks = list(line, "/message/content").iter();
-        blocks.filter_map(|block| self.event(root, text(line, "/type"), block)).collect()
+        let events = blocks.flat_map(|block| match text(block, "/type") {
+            "tool_use" => self.todos.call(block),
+            "tool_result" => self.todos.result(text(block, "/tool_use_id"), &line["toolUseResult"]),
+            _ => None,
+        }
+        .unwrap_or_else(|| self.event(root, text(line, "/type"), block).into_iter().collect()));
+        events.collect()
     }
 
     fn event(&mut self, root: &Path, role: &str, block: &Value) -> Option<Event> {
@@ -862,6 +948,7 @@ impl Protocol for Claude {
         self.is_running = true;
         self.is_stopping = false;
         self.has_text = false;
+        self.todos.begin();
         let message = user_message(&prompt, new_id());
         self.is_prompted = true;
         if prompt.model != self.model {
@@ -923,7 +1010,10 @@ impl Protocol for Claude {
             "user" if !is_inner => {
                 let content = list(message, "/message/content");
                 for result in content.iter().filter(|block| text(block, "/type") == "tool_result") {
-                    self.end_tool(result, out);
+                    match self.todos.result(text(result, "/tool_use_id"), &message["tool_use_result"]) {
+                        Some(events) => out.events.extend(events),
+                        None => self.end_tool(result, out),
+                    }
                 }
             }
             "control_request" => {
@@ -1370,6 +1460,45 @@ mod tests {
         assert_eq!(offer.skills, [Skill { id: "docs".into(), description: "Write".into() }]);
         let commands: Vec<_> = offer.commands.iter().map(|command| command.id.as_str()).collect();
         assert_eq!(commands, ["compact", "docs"]);
+    }
+
+    /// The shapes are from Claude Code 2.1.358.
+    #[test]
+    fn puts_the_tasks_together() {
+        let call = |id: &str, name: &str, input: Value| json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "id": "m", "content": [
+            { "type": "tool_use", "id": id, "name": name, "input": input }] } });
+        let result = |id: &str, field: &str, told: Value| json!({ "type": "user", "parent_tool_use_id": null, "message": { "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": id, "content": "Updated task #1 status" }] }, (field): told });
+        let plan = |steps: &[(&str, StepStatus)]| {
+            vec![Event::Plan { steps: steps.iter().map(|(text, status)| PlanStep { text: (*text).into(), status: *status }).collect() }]
+        };
+        use StepStatus::{Done, Pending, Working};
+        let steps = [
+            ("TaskCreate", json!({ "subject": "Task A", "description": "a" }), json!({ "task": { "id": "1", "subject": "Task A" } }), plan(&[("Task A", Pending)])),
+            ("TaskCreate", json!({ "subject": "Task B", "description": "b" }), json!({ "task": { "id": "2", "subject": "Task B" } }), plan(&[("Task A", Pending), ("Task B", Pending)])),
+            ("TaskUpdate", json!({ "taskId": "1", "status": "in_progress" }), json!({ "success": true, "taskId": "1" }), plan(&[("Task A", Working), ("Task B", Pending)])),
+            ("TaskUpdate", json!({ "taskId": "1", "status": "completed" }), json!({ "success": true, "taskId": "1" }), plan(&[("Task A", Done), ("Task B", Pending)])),
+            ("TaskUpdate", json!({ "taskId": "2", "status": "deleted" }), json!({ "success": true, "taskId": "2" }), plan(&[("Task A", Done)])),
+            ("TaskList", json!({}), json!({ "tasks": [{ "id": "1", "subject": "Task A", "status": "completed", "blockedBy": [] }] }), Vec::new()),
+        ];
+        let (mut claude, mut memory) = (claude(), Memory::default());
+        for (name, input, told, expected) in steps {
+            assert!(receive(&mut claude, call("t", name, input.clone())).events.is_empty());
+            assert_eq!(receive(&mut claude, result("t", "tool_use_result", told.clone())).events, expected);
+            assert!(memory.events(Path::new("/app"), &call("t", name, input)).is_empty());
+            assert_eq!(memory.events(Path::new("/app"), &result("t", "toolUseResult", told)), expected);
+        }
+
+        receive(&mut claude, json!({ "type": "result", "subtype": "success" }));
+        claude.prompt(Prompt::default(), &mut Output::default());
+        receive(&mut claude, call("t", "TaskCreate", json!({ "subject": "Task C" })));
+        let events = receive(&mut claude, result("t", "tool_use_result", json!({ "task": { "id": "3", "subject": "Task C" } }))).events;
+        assert_eq!(events, plan(&[("Task C", Pending)]), "the list before was done");
+
+        // What it uses with CLAUDE_CODE_ENABLE_TASKS=0.
+        let todos = json!({ "todos": [{ "content": "Task A", "status": "in_progress", "activeForm": "Working on Task A" }] });
+        assert_eq!(receive(&mut claude, call("t", "TodoWrite", todos)).events, plan(&[("Task A", Working)]));
+        assert!(receive(&mut claude, result("t", "tool_use_result", json!({ "oldTodos": [], "newTodos": [] }))).events.is_empty());
     }
 
     #[test]

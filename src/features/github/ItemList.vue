@@ -11,10 +11,10 @@ import ItemMark from "./ItemMark.vue";
 import { useItemsStore, type ProjectItem } from "./items-store";
 
 /** The pull requests or the issues of all projects. */
-const { kind, opening, problem } = defineProps<{
+const { kind, isOpening, problem } = defineProps<{
   kind: ItemKind;
-  /** The address of the one that a chat is made for. */
-  opening: string | null;
+  /** A chat is made for it. */
+  isOpening: (item: ProjectItem) => boolean;
   problem: string;
 }>();
 const emit = defineEmits<{ show: [item: ProjectItem]; begin: [item: ProjectItem]; leave: [] }>();
@@ -150,9 +150,7 @@ onActivated(() => {
           <span v-else-if="row.state === 'draft'" class="about">Draft</span>
           <span v-else-if="row.labels.length > 0" class="about">{{ row.labels.slice(0, 2).join(", ") }}</span>
           <span class="number">#{{ row.number }}</span>
-          <span class="age">{{
-            opening === row.url ? "Opening…" : shortAge(Date.parse(row.updatedAt), Date.now())
-          }}</span>
+          <span class="age">{{ isOpening(row) ? "Opening…" : shortAge(Date.parse(row.updatedAt), Date.now()) }}</span>
         </div>
       </template>
       <p v-if="found.isLooking && rows.length === 0" class="note" role="status">Asking GitHub…</p>

@@ -50,6 +50,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             leaving::restart_app,
             leaving::leave_now,
+            leaving::leave_later,
             notify::notify,
             notify::notify_count,
             window_controls::set_window_controls_visible,
@@ -107,6 +108,7 @@ pub fn run() {
             project::remote::git_sync,
             project::remote::git_fetch,
             project::remote::git_push,
+            project::publish::git_stop,
             project::remote::git_pull,
             project::github::github_repositories,
             project::github::github_look,

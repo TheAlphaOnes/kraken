@@ -3,6 +3,7 @@ import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vu
 import { Add, Check, Cloud, Edit, FolderConnection, Github, Hierarchy, Magnifier, Trash } from "reicon-vue";
 import { githubOf, type Listed } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
+import { useOpeningStore } from "../git/opening-store";
 import { baseName } from "../project/project-store";
 import { gitOf, type Branch } from "../project/git-api";
 import Button from "../../ui/Button.vue";
@@ -24,6 +25,7 @@ const emit = defineEmits<{ choose: [branch: string]; close: [] }>();
 
 const chats = useChatsStore();
 const worktrees = useWorktreesStore();
+const opening = useOpeningStore();
 const id = useId();
 const root = useTemplateRef<HTMLElement>("root");
 const field = useTemplateRef<HTMLInputElement>("field");
@@ -147,19 +149,18 @@ async function show() {
 
 /** In a chat of its own, because this one belongs to another branch. */
 async function openPull({ number }: Listed) {
-  isWorking.value = true;
-  problem.value = "";
-  try {
+  if (opening.now) {
+    problem.value = `Pull request #${opening.now.number} is still opening. Wait until it is done.`;
+    return;
+  }
+  // The row shows how it goes, also when the user looks at something else.
+  leave();
+  await opening.run({ project, number }, async () => {
     const made = await githubOf(project).checkOut(number);
-    leave();
     // The branch can be open in the project itself, and Git allows no second place.
     if (made.path === project) chats.create(project);
     else chats.createIn(project, worktrees.settle(made));
-  } catch (reason) {
-    problem.value = textOf(reason);
-  } finally {
-    isWorking.value = false;
-  }
+  });
 }
 
 async function choose(option: Option) {

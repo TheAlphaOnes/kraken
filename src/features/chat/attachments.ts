@@ -49,18 +49,30 @@ export function releasePreview({ previewUrl }: Attachment): void {
 export async function readAttachment({ name, file }: Attachment): Promise<AttachmentContent> {
   if (!file) throw new Error(`“${name}” could not be read. Attach it again.`);
   if (PICTURE.test(file.type)) return { type: "image", mediaType: file.type, data: await toBase64(file) };
-  if (file.size > LONGEST_FILE) throw tooLarge(name);
+  return { type: "text", text: asText(name, await readText(name, file)) };
+}
+
+/** Why no agent could get this file. Null when it can. */
+export async function problemWith(file: File): Promise<string | null> {
+  if (PICTURE.test(file.type)) return null;
+  return readText(file.name || "Pasted file", file).then(
+    () => null,
+    (reason: Error) => reason.message,
+  );
+}
+
+/** A dropped file has a path, and one that was picked has none. */
+const DROP_IT = "Drop it on the chat, and the agent opens it by itself.";
+
+async function readText(name: string, file: File): Promise<string> {
+  if (file.size > LONGEST_FILE) throw new Error(`“${name}” is larger than 200 KB. ${DROP_IT}`);
   const text = await file.text();
-  if (text.includes("\0")) throw new Error(`“${name}” is not a text file or an image.`);
-  return { type: "text", text: asText(name, text) };
+  if (text.includes("\0")) throw new Error(`“${name}” is not a text file or an image. ${DROP_IT}`);
+  return text;
 }
 
 function asText(name: string, text: string): string {
   return `File ${name}:\n\n${text}`;
-}
-
-function tooLarge(name: string): Error {
-  return new Error(`“${name}” is too large. The limit is 200 KB.`);
 }
 
 export function toBase64(file: File): Promise<string> {

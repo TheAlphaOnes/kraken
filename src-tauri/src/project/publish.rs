@@ -60,7 +60,7 @@ fn commit_only(root: &Path, paths: &[String], message: &str) -> Result<(), Strin
         run(root, None, &["add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"], &lines(&new))?;
     }
     let args = ["commit", "--only", "--pathspec-from-file=-", "--pathspec-file-nul", message];
-    run(root, Some(COMMIT_TIME), &args, &lines(paths)).map(drop).map_err(|error| {
+    run_stoppable(root, Some(COMMIT_TIME), &args, &lines(paths)).map(drop).map_err(|error| {
         match run(root, None, &["update-index", "--force-remove", "-z", "--stdin"], &lines(&new)) {
             Ok(_) => error,
             Err(left) => format!("{error}\nThe new files stay staged. {left}"),
@@ -73,7 +73,7 @@ fn commit_parts(root: &Path, paths: &[String], parts: &[Part], message: &str) ->
     let index = parts::index_of(root, paths, parts)?;
     let mut command = command(root);
     command.env("GIT_INDEX_FILE", &index.0).args(["commit", message]);
-    program::run("Git", &mut command, Some(COMMIT_TIME), b"")?;
+    program::run_stoppable("Git", &mut command, Some(COMMIT_TIME), b"")?;
     unstage(root, paths).map_err(|error| format!("The commit is made, but Git still has the old state of its files staged. {error}"))
 }
 
@@ -188,6 +188,11 @@ pub(super) fn run(root: &Path, patience: Option<Duration>, args: &[&str], input:
     program::run("Git", command(root).args(args), patience, input)
 }
 
+/// Like `run`, but the user can end it.
+pub(super) fn run_stoppable(root: &Path, patience: Option<Duration>, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+    program::run_stoppable("Git", command(root).args(args), patience, input)
+}
+
 pub(super) fn command(root: &Path) -> Command {
     let program = environment::find("git").unwrap_or_else(|| "git".into());
     let mut command = plain_command(&program, root);
@@ -220,7 +225,18 @@ pub async fn git_commit(
     parts: Vec<Part>,
     message: String,
 ) -> Result<String, String> {
-    with_root(projects, project, move |root| commit(root, &branch, &paths, &parts, &message)).await
+    let key = project.clone();
+    with_root(projects, project, move |root| {
+        program::stoppable(&key, || commit(root, &branch, &paths, &parts, &message))
+    })
+    .await
+}
+
+/// Ends the commit, push, pull or publishing that goes on. `key` is the path of its project, or with `#` and a
+/// number a pull request that gets its worktree.
+#[tauri::command]
+pub fn git_stop(key: String) {
+    program::stop(&key);
 }
 
 /// Begins a repository in a folder that is in none.
