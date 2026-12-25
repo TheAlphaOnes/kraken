@@ -3,6 +3,8 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
 import { ArrowDown, ArrowUp, Check, ChevronDown, CircleArrowUp, Github, PenSparkle } from "reicon-vue";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
+import { formatDuration } from "../../lib/age";
+import { useClock } from "../../lib/clock";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ContextMenu from "../../ui/ContextMenu.vue";
@@ -44,7 +46,7 @@ const publish = usePublishStore();
 const { work, isProposing } = storeToRefs(publish);
 const { head } = storeToRefs(useGitStore());
 const { folder } = storeToRefs(useProjectStore());
-const { sync } = storeToRefs(useSyncStore());
+const { sync, isUnreachable } = storeToRefs(useSyncStore());
 const github = useGithubStore();
 const { hub } = storeToRefs(github);
 const settings = useSettingsStore();
@@ -56,8 +58,20 @@ const state = computed<State>(() => ({
   hub: hub.value,
   picked: paths.length,
   hasMessage: work.value.message.trim() !== "",
+  isUnreachable: isUnreachable.value,
 }));
 const next = computed(() => nextAction(state.value, settings.pushesCommits));
+
+/** What is done at once needs no clock. */
+const LONG = 3;
+const now = useClock(() => work.value.doing !== null);
+const seconds = computed(() => Math.floor((now.value - work.value.startedAt) / 1000));
+const doingText = computed(() => {
+  const { doing, isStopping } = work.value;
+  if (!doing) return null;
+  if (isStopping) return "Stopping…";
+  return seconds.value >= LONG ? `${doing} ${formatDuration(seconds.value)}` : doing;
+});
 
 /** Waits for a yes, because it goes to the main branch. */
 const asked = shallowRef<ActionId | null>(null);
@@ -167,6 +181,10 @@ function handleKey(event: KeyboardEvent) {
         Open on GitHub
       </button>
     </p>
+    <p v-if="isUnreachable && !work.doing && !work.problem" class="text done" role="status">
+      <span class="words">The server did not answer, so new commits there may be missing.</span>
+      <button type="button" class="link" @click="publish.pull()">Pull</button>
+    </p>
     <UnfinishedStep
       v-if="sync?.unfinished"
       :what="sync.unfinished"
@@ -201,7 +219,7 @@ function handleKey(event: KeyboardEvent) {
     />
     <div v-if="!sync?.unfinished && !asked && !isPublishing && !isJoining && (next || work.doing)" class="row">
       <button
-        v-if="agent && paths.length > 0"
+        v-if="agent && paths.length > 0 && !work.doing"
         type="button"
         class="link write"
         :disabled="work.isWriting"
@@ -212,6 +230,14 @@ function handleKey(event: KeyboardEvent) {
           work.isWriting ? "Writing…" : "Write a message"
         }}</span>
       </button>
+      <button
+        v-if="work.doing && work.canStop && !work.isStopping"
+        type="button"
+        class="link stop"
+        @click="publish.stop()"
+      >
+        Stop
+      </button>
       <span class="split">
         <Button
           ref="main"
@@ -221,7 +247,7 @@ function handleKey(event: KeyboardEvent) {
           :title="next?.reason"
           @click="go"
         >
-          {{ work.doing ?? next?.label }}
+          {{ doingText ?? next?.label }}
         </Button>
         <button
           ref="more"
@@ -281,6 +307,14 @@ function handleKey(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.stop {
+  margin-left: auto;
+}
+
+.stop + .split {
+  margin-left: 0;
 }
 
 .split {

@@ -2,7 +2,7 @@
 //! <https://agentclientprotocol.com/protocol/v1/overview>
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Command as Program,
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
@@ -21,8 +21,8 @@ use super::{
     preview::{changes, short_path},
     process::{Process, Received},
     protocol::{
-        Approval, ApprovalOption, Choice, Command, Event, Listing, Mode, Model, Offer, Output, Preview, Prompt,
-        Protocol, SignIn, ToolKind, list, text,
+        Approval, ApprovalOption, Choice, Command, Event, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt,
+        Protocol, SignIn, StepStatus, ToolKind, list, text,
     },
     rpc::{self, Calls, Incoming},
     team,
@@ -421,6 +421,10 @@ pub struct Acp {
     looks: u32,
     /// Calls that only start a subagent.
     launches: Vec<InSession>,
+    /// Calls that only change the to-do list.
+    list_calls: HashSet<InSession>,
+    /// The to-do list of Cursor by id, which only tells what changed.
+    todos: Vec<(String, PlanStep)>,
     /// The message that each session writes now, to keep two in a row apart.
     messages: HashMap<String, String>,
     tools: HashMap<InSession, Tool>,
@@ -471,6 +475,8 @@ impl Acp {
             outcome: None,
             looks: 0,
             launches: Vec::new(),
+            list_calls: HashSet::new(),
+            todos: Vec::new(),
             messages: HashMap::new(),
             tools: HashMap::new(),
             questions: HashMap::new(),
@@ -668,6 +674,7 @@ impl Acp {
             files.keep(|id| left.contains_key(id));
         }
         self.launches.retain(|(session, _)| left.contains_key(session));
+        self.list_calls.clear();
         self.messages.retain(|session, _| left.contains_key(session));
         self.tools.retain(|(session, _), _| left.contains_key(session));
         self.cancel_questions(None, out);
@@ -1128,7 +1135,32 @@ impl Acp {
         }
     }
 
+    /// What Cursor says after a call that changed its to-do list.
+    fn change_todos(&mut self, params: &Value, out: &mut Output) {
+        // It does not name the session, so the call tells that it is not that of a subagent.
+        let is_own = self.list_calls.iter().any(|(_, call)| call == text(params, "/toolCallId"));
+        if !self.is_running || !is_own {
+            return;
+        }
+        if params["merge"] != true {
+            self.todos.clear();
+        }
+        for todo in list(params, "/todos") {
+            let id = text(todo, "/id");
+            let known = self.todos.iter().position(|(known, _)| known == id);
+            let step = StepStatus::read(text(todo, "/status"))
+                .map(|status| (id.to_owned(), PlanStep { text: text(todo, "/content").to_owned(), status }));
+            match (known, step) {
+                (Some(index), Some(step)) => self.todos[index] = step,
+                (Some(index), None) => drop(self.todos.remove(index)),
+                (None, step) => self.todos.extend(step),
+            }
+        }
+        out.emit(Event::Plan { steps: self.todos.iter().map(|(_, step)| step.clone()).collect() });
+    }
+
     fn work(&mut self, session: &str, update: &Value) -> Vec<Event> {
+        let is_root = self.session.as_deref().is_none_or(|root| root == session);
         let mut events = Vec::new();
         match text(update, "/sessionUpdate") {
             "agent_message_chunk" => {
@@ -1142,9 +1174,21 @@ impl Acp {
             "agent_thought_chunk" => {
                 events.push(Event::Thinking { text: text(update, "/content/text").to_owned() });
             }
+            "plan" if is_root => events.push(Event::plan(list(update, "/entries"), "content")),
             "tool_call" | "tool_call_update" => {
                 let id = text(update, "/toolCallId").to_owned();
                 let key = (session.to_owned(), id.clone());
+                let is_of_cursor = text(update, "/rawInput/_toolName") == "updateTodos";
+                if is_root && (is_of_cursor || text(update, "/name") == "todowrite") {
+                    self.list_calls.insert(key.clone());
+                }
+                if self.list_calls.contains(&key) && text(update, "/status") != "failed" {
+                    // OpenCode has the whole list here. That of Cursor comes to `change_todos`.
+                    if !is_of_cursor && let Some(todos) = update["rawInput"]["todos"].as_array() {
+                        events.push(Event::plan(todos, "content"));
+                    }
+                    return events;
+                }
                 if self.dialect.is_launch(update) || self.files.as_ref().is_some_and(|files| files.is_launch(update)) {
                     self.launches.push(key.clone());
                 }
@@ -1332,6 +1376,10 @@ impl Protocol for Acp {
             }
             Some(Incoming::Request { id, method: "session/request_permission", params }) => {
                 self.ask(id, params, out);
+            }
+            Some(Incoming::Request { id, method: "cursor/update_todos", params }) => {
+                self.change_todos(params, out);
+                out.send(rpc::reply(id, json!({})));
             }
             Some(Incoming::Request { id, method, .. }) => out.send(rpc::refuse(id, method)),
             None => {}
@@ -1670,6 +1718,49 @@ mod tests {
         acp.stop(&mut Output::default());
         assert_eq!(receive(&mut acp, json!({ "id": 4, "result": { "stopReason": "cancelled" } })).events, [Event::Done], "it has its own turn");
         assert_eq!(receive(&mut acp, child("idle")).events, [ended]);
+    }
+
+    fn steps(told: &[(&str, StepStatus)]) -> Vec<Event> {
+        vec![Event::Plan { steps: told.iter().map(|(text, status)| PlanStep { text: (*text).into(), status: *status }).collect() }]
+    }
+
+    /// The first shape is that of the protocol, the second one is from the code of OpenCode 2.
+    #[test]
+    fn tells_the_plan_of_the_main_agent() {
+        let mut acp = opened(json!({ "sessionId": "S" }));
+        prompt(&mut acp, Prompt::default());
+        let plan = json!({ "sessionUpdate": "plan", "entries": [
+            { "content": "Look", "priority": "high", "status": "completed" }, { "content": "Build", "priority": "medium", "status": "in_progress" }] });
+        let told = steps(&[("Look", StepStatus::Done), ("Build", StepStatus::Working)]);
+        assert_eq!(receive(&mut acp, update("S", plan)).events, told);
+
+        let start = json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "name": "todowrite", "title": "todowrite", "kind": "other", "status": "pending", "rawInput": {} });
+        assert!(receive(&mut acp, update("S", start)).events.is_empty());
+        let called = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "title": "todowrite", "kind": "other", "status": "in_progress",
+            "rawInput": { "todos": [{ "content": "Test", "status": "pending" }, { "content": "Ship", "status": "cancelled" }] } });
+        assert_eq!(receive(&mut acp, update("S", called)).events, steps(&[("Test", StepStatus::Pending)]));
+        let end = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t", "status": "completed", "content": [] });
+        assert!(receive(&mut acp, update("S", end)).events.is_empty());
+    }
+
+    /// The shapes are from the code of Cursor 2026.12.23.
+    #[test]
+    fn puts_the_list_of_cursor_together() {
+        let mut acp = opened(json!({ "sessionId": "S" }));
+        prompt(&mut acp, Prompt::default());
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "t", "title": "Update TODOs", "status": "pending", "rawInput": { "_toolName": "updateTodos", "todos": [] } });
+        assert!(receive(&mut acp, update("S", call)).events.is_empty());
+        let mut todos = |call: &str, merge: bool, todos: Value| {
+            let params = json!({ "toolCallId": call, "todos": todos, "merge": merge });
+            let out = receive(&mut acp, json!({ "id": 7, "method": "cursor/update_todos", "params": params }));
+            assert_eq!(out.messages[0]["result"], json!({}));
+            out.events
+        };
+        let both = json!([{ "id": "1", "content": "Look", "status": "in_progress" }, { "id": "2", "content": "Build", "status": "pending" }]);
+        assert_eq!(todos("t", false, both.clone()), steps(&[("Look", StepStatus::Working), ("Build", StepStatus::Pending)]));
+        let one = json!([{ "id": "1", "content": "Look", "status": "completed" }]);
+        assert_eq!(todos("t", true, one), steps(&[("Look", StepStatus::Done), ("Build", StepStatus::Pending)]));
+        assert!(todos("of-a-subagent", false, both).is_empty());
     }
 
     #[test]

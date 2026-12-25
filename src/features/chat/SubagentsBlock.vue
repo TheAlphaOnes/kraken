@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { formatDuration } from "../../lib/age";
 import { ChevronDown, X } from "reicon-vue";
 import { useClock } from "../../lib/clock";
 import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import BrailleLoader from "./BrailleLoader.vue";
-import { formatDuration, secondsOf, type Subagent } from "./conversation";
+import { secondsOf, type Subagent } from "./conversation";
 
 const { agents, provider } = defineProps<{
   agents: Subagent[];

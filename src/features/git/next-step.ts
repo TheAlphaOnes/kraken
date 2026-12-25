@@ -20,12 +20,14 @@ export interface State {
   /** How many files the user chose for the commit. */
   picked: number;
   hasMessage: boolean;
+  /** The server did not answer, so nobody knows what is new there. */
+  isUnreachable: boolean;
 }
 
 const counted = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
 
 /** Everything that the user can do with their work, and why not. */
-export function actionsFor({ head, sync, hub, picked, hasMessage }: State): Action[] {
+export function actionsFor({ head, sync, hub, picked, hasMessage, isUnreachable }: State): Action[] {
   const { remote = null, isPublished = false, ahead = 0, behind = 0 } = sync ?? {};
   const noBranch = head?.branch ? "" : "No branch is open. Make one first";
   const noFiles = picked === 0 ? "Choose the files first" : "";
@@ -73,7 +75,7 @@ export function actionsFor({ head, sync, hub, picked, hasMessage }: State): Acti
       : {
           id: "pull",
           label: behind > 0 ? `Pull ${counted(behind, "commit")}` : "Pull",
-          reason: noBranch || noServer || (behind === 0 ? "Nothing new on the server" : ""),
+          reason: noBranch || noServer || (behind === 0 && !isUnreachable ? "Nothing new on the server" : ""),
         },
     ...forGithub,
   ];

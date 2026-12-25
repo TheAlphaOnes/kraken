@@ -446,6 +446,7 @@ impl Team {
             // Its limits and its context are not those of the chat, and the view has one level.
             // The browser is that of the chat, which hears of it by itself.
             Event::Woke
+            | Event::Plan { .. }
             | Event::Resting
             | Event::Steered
             | Event::NotSteered

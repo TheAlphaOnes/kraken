@@ -9,7 +9,8 @@ use tauri::State;
 use super::{
     Projects,
     git::{self, first_line, words},
-    publish::{COMMIT_TIME, expect_branch, run},
+    program,
+    publish::{self, COMMIT_TIME, expect_branch, run},
     remote::{NO_REMOTE, place_of},
     unfinished::{expect_finished, unfinished},
     with_root,
@@ -51,7 +52,7 @@ pub fn join(root: &Path, branch: &str, way: Way) -> Result<bool, String> {
     expect_branch(root, branch)?;
     let (remote, target, known) = there(root, branch)?;
     // Without a limit, like a pull.
-    run(root, None, &["fetch", "--", &remote], b"")?;
+    publish::run_stoppable(root, None, &["fetch", "--", &remote], b"")?;
     let top = git::top(root)?;
     let done = match way {
         Way::Merge => {
@@ -99,7 +100,8 @@ pub async fn git_rebase_problem(projects: State<'_, Projects>, project: String, 
 
 #[tauri::command]
 pub async fn git_join(projects: State<'_, Projects>, project: String, branch: String, way: Way) -> Result<bool, String> {
-    with_root(projects, project, move |root| join(root, &branch, way)).await
+    let key = project.clone();
+    with_root(projects, project, move |root| program::stoppable(&key, || join(root, &branch, way))).await
 }
 
 #[cfg(all(test, unix))]

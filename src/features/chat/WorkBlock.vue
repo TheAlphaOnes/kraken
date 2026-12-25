@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
+import { formatDuration } from "../../lib/age";
 import { ChevronRight, Lamp } from "reicon-vue";
 import { useClock } from "../../lib/clock";
-import { formatDuration, secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
+import { secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
 import StepRow from "./StepRow.vue";
 import EditStep from "./EditStep.vue";
 import ToolStep from "./ToolStep.vue";

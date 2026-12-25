@@ -630,6 +630,23 @@ export const useChatsStore = defineStore("chats", () => {
     return agents.kept.map(({ id }) => id).filter((id) => id !== own);
   }
 
+  const making = new Map<string, Promise<void>>();
+  /** Goes on after a stop. The next message waits for the same one, so that no second one is made. */
+  function makeWorktree(chat: Chat, from: string): Promise<void> {
+    const known = making.get(chat.id);
+    if (known) return known;
+    const made = worktrees
+      .make(chat.project, chat.title, from)
+      .then((path) => {
+        chat.worktree = path;
+        chat.worktreeFrom = undefined;
+        if (all.has(chat.id)) void save(chat.id);
+      })
+      .finally(() => making.delete(chat.id));
+    making.set(chat.id, made);
+    return made;
+  }
+
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
     const agent = agents.agentOf(chat.setup);
@@ -638,8 +655,14 @@ export const useChatsStore = defineStore("chats", () => {
     const history = [...chat.messages];
     await follow(chat, agent, async (signal) => {
       if (chat.worktreeFrom && !chat.worktree) {
-        chat.worktree = await worktrees.make(chat.project, chat.title, chat.worktreeFrom);
-        chat.worktreeFrom = undefined;
+        const message = lastReply(chat);
+        if (message) message.preparing = "Making the worktree";
+        const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+        try {
+          await Promise.race([makeWorktree(chat, chat.worktreeFrom), stopped]);
+        } finally {
+          if (message) message.preparing = undefined;
+        }
       }
       // Stopped before the agent began.
       if (signal.aborted) return [];
@@ -762,6 +785,7 @@ export const useChatsStore = defineStore("chats", () => {
             chat.messages.splice(-1, 1, { ...read, sentAt: Date.now() });
             message = beginReply(chat, agent);
             message.files = part.files;
+            message.plan = part.plan;
             continue;
           }
           part.status = "done";
@@ -769,6 +793,11 @@ export const useChatsStore = defineStore("chats", () => {
           earlier.push(part);
           chat.messages.push({ ...read, sentAt: Date.now() });
           message = beginReply(chat, agent);
+          if (part.plan?.some(({ status }) => status !== "done")) {
+            // The agent goes on with it here, and may not tell it again.
+            message.plan = part.plan;
+            part.plan = undefined;
+          }
           message.files = await remember(chat.worktree ?? chat.project);
           if (part.files) part.files = await compare(part.files, message.files?.before);
           void save(chat.id);

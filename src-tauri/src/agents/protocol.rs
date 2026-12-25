@@ -45,6 +45,8 @@ pub enum Event {
     SubagentEnd { id: String, failed: bool },
     /// What a subagent does: its text, its thinking and its tools.
     SubagentWork { id: String, work: Box<Event> },
+    /// The to-do list of the agent of the chat, always whole.
+    Plan { steps: Vec<PlanStep> },
     /// Where the agent keeps what was said. With it, the chat can go on later.
     Session { id: String },
     Approval(Approval),
@@ -77,6 +79,42 @@ pub enum Event {
     Failed { message: String },
     /// The program is gone. Nothing more can be sent to it.
     Exited { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PlanStep {
+    pub text: String,
+    pub status: StepStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StepStatus {
+    Pending,
+    Working,
+    Done,
+}
+
+impl StepStatus {
+    /// In the words of any agent. `None` for a step that was given up, which leaves the list.
+    pub fn read(status: &str) -> Option<Self> {
+        match status {
+            "in_progress" | "inProgress" => Some(Self::Working),
+            "completed" => Some(Self::Done),
+            "cancelled" | "deleted" => None,
+            _ => Some(Self::Pending),
+        }
+    }
+}
+
+impl Event {
+    /// From a whole list, where `name` is the field with the words of a step.
+    pub fn plan(steps: &[Value], name: &str) -> Self {
+        let steps = steps.iter().filter_map(|step| {
+            Some(PlanStep { text: step[name].as_str()?.to_owned(), status: StepStatus::read(text(step, "/status"))? })
+        });
+        Self::Plan { steps: steps.collect() }
+    }
 }
 
 /// How much of the user's plan is used.

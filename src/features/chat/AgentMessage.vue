@@ -5,15 +5,16 @@ import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import ApprovalCard from "./ApprovalCard.vue";
-import { formatDuration, replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
+import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
 import CopyButton from "../../ui/CopyButton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import FilesChanged from "./FilesChanged.vue";
+import PlanList from "./PlanList.vue";
 import QuestionCard from "./QuestionCard.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
 import WorkBlock from "./WorkBlock.vue";
 import WorkStatus from "./WorkStatus.vue";
-import { clockTime } from "../../lib/age";
+import { clockTime, formatDuration } from "../../lib/age";
 
 const { message, isLast } = defineProps<{
   message: AgentMessage;
@@ -92,6 +93,7 @@ function reply() {
       />
     </template>
     <FilesChanged v-if="isWorking && message.files?.paths.length" :files="message.files" is-working />
+    <PlanList v-if="message.plan?.length" :steps="message.plan" :is-working="isWorking" />
     <WorkStatus v-if="isWorking" class="status" :message="message" @stop="emit('stop')" />
     <p v-if="message.status === 'stopped'" class="note">You stopped this reply.</p>
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">

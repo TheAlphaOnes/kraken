@@ -127,6 +127,12 @@ export interface Approval {
   answer: (choice: Choice) => void;
 }
 
+/** A step of the to-do list that an agent keeps while it works. */
+export interface PlanStep {
+  text: string;
+  status: "pending" | "working" | "done";
+}
+
 /** What a reply did to the files, by snapshots of Git. */
 export interface ChangedFiles {
   /** The folder where the agent worked. */
@@ -150,11 +156,15 @@ export interface AgentMessage {
   approvals: Approval[];
   status: "working" | "done" | "stopped" | "failed";
   error?: string;
+  /** What the app does before the agent can begin. */
+  preparing?: string;
   /** In milliseconds. Missing in chats from before it was kept. */
   startedAt?: number;
   endedAt?: number;
   /** Missing outside of Git. */
   files?: ChangedFiles;
+  /** The to-do list as it was last. Missing when the agent made none. */
+  plan?: PlanStep[];
 }
 
 export type Message = UserMessage | AgentMessage;
@@ -205,6 +215,8 @@ export type AgentEvent =
   | { type: "notSteered" }
   /** It gave back the message that the chat asked for, unread. */
   | { type: "takenBack" }
+  /** The whole to-do list of the agent of the chat. */
+  | { type: "plan"; steps: PlanStep[] }
   /** Where the agent keeps what was said. With it, the chat can go on later. */
   | { type: "session"; id: string }
   /** How full the memory of the model is, in tokens. */
@@ -279,6 +291,9 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       message.approvals.push(approval);
       return;
     }
+    case "plan":
+      message.plan = event.steps;
+      return;
     case "approvalEnd":
       closeApproval(message, event.id);
   }
@@ -413,11 +428,6 @@ export function secondsOf(work: readonly Timed[], now: number): number {
   return Math.max(1, Math.round((end - start) / 1000));
 }
 
-export function formatDuration(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
-}
-
 /** What each kind of step did, so many times. */
 const DONE_WORDS = {
   run: (count: number) => `ran ${counted(count, "command")}`,
@@ -483,7 +493,7 @@ export function currentWork(message: AgentMessage): {
   }
   if (last?.type === "thinking") return { label: "Thinking", detail: "", rhythm: "think" };
   if (last?.type === "text") return { label: "Writing", detail: "", rhythm: "write" };
-  return { label: "Working", detail: "", rhythm: "think" };
+  return { label: message.preparing ?? "Working", detail: "", rhythm: "think" };
 }
 
 export const TOOL_LABELS: Record<ToolPart["kind"], { running: string; done: string }> = {
