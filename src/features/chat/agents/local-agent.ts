@@ -60,7 +60,8 @@ function connect(
       if (event.type !== "tasks") {
         const isBetween = !isReading && !events.has(isWoke);
         if (isBetween && isOfSubagent(event)) return tellLater(id, event as StepEvent);
-        if (isBetween && event.type === "exited") listener.gone();
+        // The next message starts it again, with the same session.
+        if (isBetween && event.type === "exited" && session?.id === id) return end();
         events.push(event);
         if (event.type === "woke" && !isReading) listener.woke();
         return;
@@ -197,7 +198,7 @@ function connect(
         if (event && isOfSubagent(event)) tellLater(id, event);
       }
       for (const event of events.take(isOfSubagent, isWoke)) tellLater(id, event as StepEvent);
-      if (events.has(({ type }) => type === "exited")) listener.gone();
+      if (session?.id === id && events.has(({ type }) => type === "exited")) end();
       isReading = false;
       clearTimeout(giveUp);
       signal.removeEventListener("abort", stop);
