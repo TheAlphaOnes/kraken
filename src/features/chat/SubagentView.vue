@@ -63,7 +63,11 @@ const task = computed<UserMessage>(() => ({
         <UserMessageView :message="task" />
         <article class="agent" :aria-label="subagent.agent" :aria-busy="isRunning">
           <template v-for="(block, i) in blocks" :key="i">
-            <MarkdownText v-if="block.type === 'text'" :source="block.text" />
+            <MarkdownText
+              v-if="block.type === 'text'"
+              :source="block.text"
+              :is-writing="isRunning && i === blocks.length - 1"
+            />
             <SubagentsBlock v-else-if="block.type === 'subagents'" :agents="block.agents" :provider="provider" />
             <WorkBlock v-else :steps="block.steps" :is-running="isRunning && i === blocks.length - 1" />
           </template>
