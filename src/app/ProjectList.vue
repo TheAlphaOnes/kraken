@@ -24,8 +24,10 @@ import {
   MinusCircle,
   MoreH,
   Pen,
+  StopCircle,
   Trash2,
   TriangleWarning,
+  Users,
   X,
 } from "reicon-vue";
 import { shortAge } from "../lib/age";
@@ -336,6 +338,11 @@ async function showSubagent(chat: Chat, id: string) {
   if (chats.active?.id === chat.id) chats.showSubagent(chat, id);
 }
 
+async function manageSubagents(chat: Chat) {
+  await openChat(chat);
+  if (chats.active?.id === chat.id) chats.isManagingSubagents = true;
+}
+
 async function createChat(path: string) {
   await store.open(path);
   if (openPath.value !== path) return;
@@ -492,9 +499,26 @@ function archiveAction(chat: Chat): MenuItem {
 function chatMenu(event: MouseEvent, chat: Chat) {
   // The reply that is written now would be cut off in the copy.
   const copies = chat.isWorking ? [] : [{ label: "Branch", icon: Hierarchy, run: () => void branch(chat) }];
+  const finished = chats.listedSubagents(chat).filter(({ status }) => status !== "running");
+  const subagentItems: MenuItem[] = [];
+  if (chats.subagentsOf(chat).length > 0) {
+    subagentItems.push({ label: "Manage subagents", icon: Users, run: () => void manageSubagents(chat) });
+  }
+  if (finished.length > 0) {
+    subagentItems.push({
+      label: `Clear ${finished.length} finished subagent${finished.length === 1 ? "" : "s"}`,
+      icon: X,
+      run: () =>
+        void chats.clearSubagents(
+          chat.id,
+          finished.map(({ id }) => id),
+        ),
+    });
+  }
   openMenu(event, `Actions for ${chat.title}`, [
     { label: "Rename", icon: Pen, run: () => void startRename(chat) },
     ...copies,
+    ...subagentItems,
     archiveAction(chat),
     ...(canMove.value && sidebar.order.length > 0
       ? [{ label: "Sort all by time", icon: Clock, run: () => void rearrange(sidebar.sortByTime) }]
@@ -749,7 +773,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
                 >
                   {{ project.name }}
                 </span>
-                <span v-if="chats.subagentsOf(chat).length > 0" class="fold" aria-hidden="true">
+                <span v-if="chats.listedSubagents(chat).length > 0" class="fold" aria-hidden="true">
                   <ChevronDown v-if="expanded.has(chat.id)" :size="12" />
                   <ChevronRight v-else :size="12" />
                 </span>
@@ -773,11 +797,11 @@ function rhythmOf({ messages }: Chat): Rhythm {
           </template>
         </div>
         <ul
-          v-if="expanded.has(chat.id) && chats.subagentsOf(chat).length > 0"
+          v-if="expanded.has(chat.id) && chats.listedSubagents(chat).length > 0"
           class="subagents"
           :aria-label="`Subagents of ${chat.title}`"
         >
-          <li v-for="subagent in chats.subagentsOf(chat)" :key="subagent.id" class="branch">
+          <li v-for="subagent in chats.listedSubagents(chat)" :key="subagent.id" class="branch">
             <button
               type="button"
               class="row subagent"
@@ -792,6 +816,22 @@ function rhythmOf({ messages }: Chat): Rhythm {
               </span>
               <TriangleWarning v-else-if="subagent.status === 'failed'" class="failed" :size="12" aria-label="Failed" />
             </button>
+            <span class="actions">
+              <IconButton
+                v-if="subagent.status === 'running'"
+                small
+                :icon="StopCircle"
+                :label="`Stop “${subagent.task}”`"
+                @click="chats.stopSubagent(chat.id, subagent.id)"
+              />
+              <IconButton
+                v-else
+                small
+                :icon="X"
+                :label="`Clear “${subagent.task}” from the list`"
+                @click="chats.clearSubagents(chat.id, [subagent.id])"
+              />
+            </span>
           </li>
         </ul>
       </li>
@@ -1258,9 +1298,18 @@ button .project-name[title]:hover {
 }
 
 .session:is(:hover, :focus-within) .actions,
-.project-row:is(:hover, :focus-within) .actions {
+.project-row:is(:hover, :focus-within) .actions,
+.branch:is(:hover, :focus-within) .actions {
   opacity: 1;
   pointer-events: auto;
+}
+
+.branch .actions {
+  top: 1px;
+}
+
+.branch:is(:hover, :focus-within) .subagent {
+  padding-right: 32px;
 }
 
 .session:is(:hover, :focus-within) .first,

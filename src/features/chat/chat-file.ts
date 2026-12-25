@@ -36,6 +36,8 @@ export interface ChatHeader {
   worktree?: string;
   /** When the agent goes on by itself after a limit, in milliseconds. */
   goesOnAt?: number;
+  /** The ids of the subagents that the user cleared from the list. */
+  cleared?: string[];
   /** So that the list shows them before the messages are read. */
   subagents: Subagent[];
 }
@@ -64,6 +66,7 @@ export async function writeChat(
     session,
     worktree,
     goesOnAt,
+    cleared,
   }: Omit<ChatHeader, "subagents">,
   messages: readonly Message[],
   queue: readonly UserMessage[] = [],
@@ -81,6 +84,7 @@ export async function writeChat(
     session,
     worktree,
     goesOnAt,
+    cleared,
     subagents,
   };
   const waiting = (await Promise.all(queue.map(toSaved))).map((message) => ({ ...message, isWaiting: true }));
@@ -119,7 +123,7 @@ async function saveAttachment({ id, name, path, isFolder, file }: Attachment): P
 
 export function readHeader(line: string | null): ChatHeader | null {
   try {
-    const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, goesOnAt, subagents } =
+    const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, goesOnAt, cleared, subagents } =
       JSON.parse(line ?? "") as Partial<ChatHeader>;
     if (typeof title !== "string" || typeof createdAt !== "number" || typeof updatedAt !== "number") return null;
     return {
@@ -132,6 +136,7 @@ export function readHeader(line: string | null): ChatHeader | null {
       session: typeof session?.agent === "string" && typeof session.id === "string" ? session : undefined,
       worktree: typeof worktree === "string" ? worktree : undefined,
       goesOnAt: typeof goesOnAt === "number" ? goesOnAt : undefined,
+      cleared: Array.isArray(cleared) ? cleared.filter((id) => typeof id === "string") : undefined,
       subagents: Array.isArray(subagents) ? subagents.filter(isSubagent) : [],
     };
   } catch {
