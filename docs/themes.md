@@ -6,7 +6,7 @@ To share a theme, or to set every color, write it as a file and choose Load a th
 
 ```json
 {
-  "Ocean": {
+  "My theme": {
     "base": "black",
     "colors": { "bg-root": "#050b12", "accent": "#8fd0ff" }
   }
