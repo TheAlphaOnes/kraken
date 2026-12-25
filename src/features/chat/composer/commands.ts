@@ -1,4 +1,4 @@
-import { Cpu, Eraser, Flash, History, ShieldCheck, type IconComponent } from "reicon-vue";
+import { Cpu, Edit, Eraser, Flash, History, ShieldCheck, type IconComponent } from "reicon-vue";
 
 /** Runs at once, instead of becoming part of the message. */
 export interface ChatAction {
@@ -20,6 +20,12 @@ export const RESUME_COMMAND = {
   name: "resume",
   description: "Go on with an earlier session of an agent",
   icon: History,
+} satisfies Omit<ChatAction, "run">;
+
+export const RENAME_COMMAND = {
+  name: "rename",
+  description: "Name this chat after what it is about",
+  icon: Edit,
 } satisfies Omit<ChatAction, "run">;
 
 /** Every agent has these in its terminal. Here they open the pickers of the message box. */

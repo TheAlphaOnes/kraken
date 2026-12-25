@@ -515,6 +515,20 @@ export function chatTitle(messages: readonly Message[]): string {
   return line || first.attachments[0]?.name || "New chat";
 }
 
+/** How many of the last messages tell what a chat is about now, and how much of each one. */
+const TOLD_MESSAGES = 10;
+const TOLD_LENGTH = 700;
+
+/** The first message and the last ones, cut short: enough to name a chat. */
+export function gistOf(messages: readonly Message[]): string {
+  const last = messages.slice(1).slice(-TOLD_MESSAGES);
+  return [...messages.slice(0, 1), ...last]
+    .map((message) => [message.role, message.role === "user" ? messageText(message) : replyText(message)])
+    .filter(([, text]) => text.trim())
+    .map(([role, text]) => `${role === "user" ? "User" : "Agent"}: ${text.trim().slice(0, TOLD_LENGTH)}`)
+    .join("\n\n");
+}
+
 /** As the user typed it. */
 export function mentionText({ kind, label }: Mention): string {
   return `${kind === "skill" || kind === "projectSkill" ? "$" : "@"}${label}`;

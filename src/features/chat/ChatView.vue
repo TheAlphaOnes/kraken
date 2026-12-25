@@ -14,7 +14,7 @@ import AgentMessage from "./AgentMessage.vue";
 import AssignMenu from "./AssignMenu.vue";
 import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Assignee, type Chat, type Draft } from "./chats-store";
-import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
+import { RENAME_COMMAND, RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import { useDraftStore } from "./composer/draft-store";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
@@ -249,6 +249,13 @@ function resume() {
   chats.isResuming = true;
 }
 
+const ownActions = computed<ChatAction[]>(() => [
+  // Without a message there is nothing to name it after.
+  ...(chat.messages.length > 0 ? [{ ...RENAME_COMMAND, run: () => void chats.nameByContent(chat.id) }] : []),
+  { ...RESUME_COMMAND, run: resume },
+  ...actions,
+]);
+
 async function startWriting() {
   await nextTick(); // The message box takes the place of the question.
   composer.value?.focus();
@@ -289,7 +296,7 @@ function startNew() {
         <span class="separator" aria-hidden="true">/</span>
       </template>
       <h1 class="title" :title="chat.title">
-        {{ chat.title }}
+        {{ chat.isNaming ? "Finding a name…" : chat.title }}
       </h1>
       <span class="buttons">
         <IconButton :icon="Magnifier" label="Find in this chat" :shortcut="shortcutLabel('F')" @click="openFind()" />
@@ -368,7 +375,7 @@ function startNew() {
         :context="chat.context"
         :is-working="chat.isWorking"
         :is-drop-target="isOver"
-        :actions="[{ ...RESUME_COMMAND, run: resume }, ...actions]"
+        :actions="ownActions"
         :find-mentions="findMentions"
         @send="send"
         @assign="openAssignMenu"

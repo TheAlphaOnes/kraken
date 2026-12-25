@@ -101,6 +101,9 @@ export interface Spent extends Tokens {
 }
 
 export const agentApi = {
+  /** A name for a chat, from what was said in it. */
+  writeTitle: (project: string, agent: string, said: string) =>
+    invoke<string>("agent_write_title", { project, agent, said }),
   added: () => invoke<AddedAgent[]>("agent_added"),
   registry: () => invoke<RegistryAgent[]>("agent_registry"),
   /** The logos, by the id of the agent. */
