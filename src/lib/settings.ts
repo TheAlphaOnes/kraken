@@ -14,6 +14,9 @@ export interface ChosenModel {
 export const SEARCH_ENGINES = ["duckduckgo", "google", "bing", "brave"] as const;
 export type SearchEngine = (typeof SEARCH_ENGINES)[number];
 
+/** Where the agent of a chat works: the folder of the project, or a worktree that only this chat gets. */
+export type Place = "project" | "worktree";
+
 export interface Settings {
   /** CSS pixels. */
   terminalFontSize: number;
@@ -30,6 +33,10 @@ export interface Settings {
   chatSendKey: "enter" | "modEnter";
   /** An agent that reached a limit goes on by itself when that starts again. */
   goesOnAfterLimits: boolean;
+  /** Where new chats work. */
+  chatPlace: Place;
+  /** The same for single projects, by their path. */
+  projectPlaces: Record<string, Place>;
   /** The ids of the agents of the app that the user wants to see. Those that they added always show. */
   keptAgents: string[];
   /** The agent of a new chat. One that is not shown is the first agent. Each chat keeps its own. */
@@ -74,6 +81,8 @@ const DEFAULTS: Settings = {
   editorRendersMarkdown: false,
   chatSendKey: "enter",
   goesOnAfterLimits: true,
+  chatPlace: "project",
+  projectPlaces: {},
   keptAgents: ["claude", "codex", "opencode"],
   chatAgent: "claude",
   chatModels: {},
@@ -112,6 +121,10 @@ function load(): Settings {
     editorRendersMarkdown: asBoolean(saved.editorRendersMarkdown, DEFAULTS.editorRendersMarkdown),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
     goesOnAfterLimits: asBoolean(saved.goesOnAfterLimits, DEFAULTS.goesOnAfterLimits),
+    chatPlace: isPlace(saved.chatPlace) ? saved.chatPlace : DEFAULTS.chatPlace,
+    projectPlaces: Object.fromEntries(
+      Object.entries(saved.projectPlaces ?? {}).filter((entry): entry is [string, Place] => isPlace(entry[1])),
+    ),
     keptAgents: isIdList(saved.keptAgents) ? saved.keptAgents : DEFAULTS.keptAgents,
     chatAgent: typeof saved.chatAgent === "string" ? saved.chatAgent : DEFAULTS.chatAgent,
     chatModels: asModels(saved.chatModels),
@@ -137,6 +150,8 @@ function asModels(value: unknown): Record<string, ChosenModel> {
     ["string", "undefined"].includes(typeof (model as ChosenModel).effort);
   return Object.fromEntries(Object.entries(value ?? {}).filter(([, model]) => isModel(model)));
 }
+
+const isPlace = (value: unknown): value is Place => value === "project" || value === "worktree";
 
 function asIds(value: unknown): Record<string, string> {
   return Object.fromEntries(Object.entries(value ?? {}).filter(([, id]) => typeof id === "string"));
@@ -176,9 +191,9 @@ export const useSettingsStore = defineStore("settings", () => {
     applyMotion();
   });
 
-  /** The models, the modes and the stars are chosen in the chat, so they stay. */
+  /** The models, the modes, the stars and the places of single projects are chosen elsewhere, so they stay. */
   function reset(): void {
-    const { chatModels: _, chatModes: __, starredModels: ___, ...defaults } = DEFAULTS;
+    const { chatModels: _, chatModes: __, starredModels: ___, projectPlaces: ____, ...defaults } = DEFAULTS;
     Object.assign(settings, defaults);
   }
 

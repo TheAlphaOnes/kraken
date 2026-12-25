@@ -20,6 +20,11 @@ import CommitCredit from "./CommitCredit.vue";
 import { SHORTCUTS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
 
+const PLACES = [
+  { value: "project", label: "Project folder" },
+  { value: "worktree", label: "New worktree" },
+] as const;
+
 const ROWS = {
   animations: {
     title: "Animations",
@@ -32,6 +37,11 @@ const ROWS = {
   send: {
     title: "Send messages with",
     description: "The other keys start a new line.",
+  },
+  place: {
+    title: "New chats work in",
+    description:
+      "In a worktree, chats cannot change each other’s files. A project can have its own choice, under “Worktrees” in its menu.",
   },
   goesOn: {
     title: "Continue after a limit",
@@ -82,6 +92,7 @@ const shown = computed(() => ({
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
+  place: showsRow("place", "Chat"),
   goesOn: showsRow("goesOn", "Chat"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
   notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
@@ -192,11 +203,14 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send || shown.goesOn" class="section">
+      <section v-if="shown.send || shown.place || shown.goesOn" class="section">
         <h2 class="section-title">Chat</h2>
         <div class="rows">
           <SettingRow v-if="shown.send" v-bind="ROWS.send">
             <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.place" v-bind="ROWS.place">
+            <ChoiceGroup v-model="settings.chatPlace" :options="PLACES" :label="ROWS.place.title" />
           </SettingRow>
           <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
             <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />

@@ -307,7 +307,7 @@ function startNew() {
           <UserMessage
             v-if="message.role === 'user'"
             :message="message"
-            :can-edit="!chat.isWorking"
+            :can-edit="!chat.isWorking && !chats.isMoving(chat.id)"
             @edit="edit(message)"
           />
           <AgentMessage

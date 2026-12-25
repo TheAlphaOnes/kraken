@@ -158,7 +158,7 @@ async function openPull({ number }: Listed) {
   await opening.run({ project, number }, async () => {
     const made = await githubOf(project).checkOut(number);
     // The branch can be open in the project itself, and Git allows no second place.
-    if (made.path === project) chats.create(project);
+    if (made.path === project) chats.create(project, true);
     else chats.createIn(project, worktrees.settle(made));
   });
 }
