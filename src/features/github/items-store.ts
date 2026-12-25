@@ -15,6 +15,12 @@ export interface ItemList {
   isLooking: boolean;
 }
 
+export const WHICH = [
+  { value: "mine", label: "For you" },
+  { value: "open", label: "Open" },
+  { value: "closed", label: "Closed" },
+] as const satisfies { value: Which; label: string }[];
+
 /** The pull requests and issues of all projects. Kept, so that a list shows at once the next time. */
 export const useItemsStore = defineStore("githubItems", () => {
   const projects = useProjectStore();
