@@ -53,6 +53,7 @@ pub fn run() {
             leaving::leave_later,
             notify::notify,
             notify::notify_count,
+            notify::notify_settings,
             window_controls::set_window_controls_visible,
             window_controls::show_window,
             project::project_list,
