@@ -364,6 +364,21 @@ pub async fn web_close(app: AppHandle, id: String) -> Result<(), String> {
     .await
 }
 
+/// Removes the cookies, the logins and the cache of all pages. They share one store, so any page can do it.
+#[command]
+pub async fn web_clear(app: AppHandle) -> Result<(), String> {
+    on_main(&app, |app| {
+        let clear = |view: &WebView| view.clear_all_browsing_data().map_err(|error| error.to_string());
+        if let Some(done) = with_pages(|pages| Ok(pages.values().next().map(|page| clear(&page.view))))? {
+            return done;
+        }
+        // Since the start of the app, no page was looked at.
+        let empty = Url::parse("about:blank").map_err(|error| error.to_string())?;
+        clear(&build(app, "clear", &empty)?)
+    })
+    .await
+}
+
 /// Why a page does not come. The engine does not tell, and leaves an empty page.
 #[command]
 pub async fn web_probe(url: String) -> Result<(), String> {

@@ -7,7 +7,7 @@ interface Shortcut {
 
 /** Elsewhere than on a Mac, Ctrl alone belongs to the programs in a terminal. */
 const inTerminal = (key: string) => shortcutLabel(key, { shift: !isMac });
-/** The terminal's own tabs add Alt on a Mac, where the views take Cmd+1 to 5. */
+/** The terminal's own tabs add Alt on a Mac, where the views take Cmd+1 to 6. */
 const terminalTab = (key: string) => (isMac ? shortcutLabel(key, { alt: true }) : inTerminal(key));
 
 /** What people can press. The views that handle the keys own the behavior. */
@@ -19,6 +19,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "Go to Changes", keys: shortcutLabel("3") },
   { action: "Go to Graph", keys: shortcutLabel("4") },
   { action: "Go to Terminal", keys: shortcutLabel("5") },
+  { action: "Go to Web", keys: shortcutLabel("6") },
   { action: "Open settings", keys: shortcutLabel(",") },
   { action: "Find a file in the project", keys: shortcutLabel("P") },
   { action: "Save the open file", keys: shortcutLabel("S") },
@@ -36,5 +37,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "Clear the terminal", keys: inTerminal("K") },
   { action: "Larger terminal text", keys: inTerminal("+") },
   { action: "Smaller terminal text", keys: inTerminal("-") },
+  { action: "Address bar of the Web view", keys: shortcutLabel("L") },
+  { action: "New web page", keys: shortcutLabel("T") },
+  { action: "Close the web page", keys: shortcutLabel("W") },
+  { action: "Reload the web page", keys: shortcutLabel("R") },
+  { action: "Back or forward in the web page", keys: `${shortcutLabel("[")} or ${shortcutLabel("]")}` },
   { action: "Open a link in the terminal", keys: isMac ? "⌘ click" : "Ctrl+click" },
 ];

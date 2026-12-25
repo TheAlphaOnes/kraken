@@ -11,6 +11,9 @@ export interface ChosenModel {
   effort?: string;
 }
 
+export const SEARCH_ENGINES = ["duckduckgo", "google", "bing", "brave"] as const;
+export type SearchEngine = (typeof SEARCH_ENGINES)[number];
+
 export interface Settings {
   /** CSS pixels. */
   terminalFontSize: number;
@@ -46,6 +49,10 @@ export interface Settings {
   creditsKraken: boolean;
   /** The button for a commit also pushes. The last choice of the user. */
   pushesCommits: boolean;
+  /** Where the words go that are typed as an address in the Web view. */
+  webSearch: SearchEngine;
+  /** The address that a new page of the Web view opens. Empty is an empty page. */
+  webHome: string;
   /** The name of a theme. One that does not exist shows the first theme. */
   theme: string;
   /** Off makes every movement happen at once, except what shows that work goes on. */
@@ -77,6 +84,8 @@ const DEFAULTS: Settings = {
   notifiesWithSound: true,
   creditsKraken: true,
   pushesCommits: false,
+  webSearch: "duckduckgo",
+  webHome: "",
   theme: "Kraken",
   animations: true,
   splash: true,
@@ -113,6 +122,8 @@ function load(): Settings {
     notifiesWithSound: asBoolean(saved.notifiesWithSound, DEFAULTS.notifiesWithSound),
     creditsKraken: asBoolean(saved.creditsKraken, DEFAULTS.creditsKraken),
     pushesCommits: asBoolean(saved.pushesCommits, DEFAULTS.pushesCommits),
+    webSearch: SEARCH_ENGINES.find((engine) => engine === saved.webSearch) ?? DEFAULTS.webSearch,
+    webHome: typeof saved.webHome === "string" ? saved.webHome : DEFAULTS.webHome,
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     splash: asBoolean(saved.splash, DEFAULTS.splash),

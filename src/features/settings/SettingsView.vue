@@ -15,6 +15,7 @@ import AddAgent from "../chat/AddAgent.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
 import { useAgentsStore } from "../chat/agents/agents-store";
 import ThemePicker from "../themes/ThemePicker.vue";
+import WebSettings from "../web/WebSettings.vue";
 import CommitCredit from "./CommitCredit.vue";
 import { SHORTCUTS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
@@ -92,6 +93,7 @@ const shown = computed(() => ({
   blink: showsRow("blink", "Terminal"),
   copy: showsRow("copy", "Terminal"),
   ctrl: !isMac && showsRow("ctrl", "Terminal"),
+  web: matches("Web", "Browser", "Search engine", "New page", "Clear cookies, logins and cache", "Home"),
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
 }));
@@ -252,6 +254,11 @@ function restart() {
             <Switch v-model="settings.terminalCopiesWithCtrl" :aria-label="ROWS.ctrl.title" />
           </SettingRow>
         </div>
+      </section>
+
+      <section v-if="shown.web" class="section">
+        <h2 class="section-title">Web</h2>
+        <WebSettings class="rows" />
       </section>
 
       <section v-if="shown.restart" class="section">
