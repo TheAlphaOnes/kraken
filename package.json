@@ -2,7 +2,7 @@
   "name": "kraken-code",
   "private": true,
   "version": "0.2.3",
-  "description": "A desktop coding agent for Claude, Codex and OpenCode, with an editor, a terminal and a drawing board.",
+  "description": "One harness for controlled software development: build systems that you know and trust.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {

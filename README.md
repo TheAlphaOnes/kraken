@@ -5,7 +5,8 @@
 <h1 align="center">KrakenCode</h1>
 
 <p align="center">
-  A desktop coding agent for Claude, Codex, OpenCode, Antigravity and other ACP agents, with an editor, a terminal and a drawing board in one window.
+  <b>One harness for controlled software development.</b><br />
+  Build systems that you know and trust.
 </p>
 
 <p align="center">
@@ -17,6 +18,20 @@
 </p>
 
 ---
+
+## Why
+
+The key to good software is a system that you know and trust. That is what is missing today: people prompt blindly, get a lot of code, and assume that it works.
+
+Writing code has become cheap, easy and fast. System design, architecture and security are now the expensive part, and they are where the trust comes from. So in KrakenCode the work begins there:
+
+1. **Design.** Work out the system in the harness itself, together with the agents, until you know how it works and why.
+2. **Build.** Agents take over from there and bring that system to life.
+3. **Stay in control.** See each change, decide what an agent may do, and commit only what you chose.
+
+All of it happens in one place: the agents, the drawings, the editor, the terminal, the changes and the pull requests.
+
+## How it works
 
 KrakenCode runs the agent programs you already have installed, with your own login. It never sees or stores a password. Each chat keeps its own agent, model, effort and permission mode, and the agent asks before it edits a file or runs a command.
 
