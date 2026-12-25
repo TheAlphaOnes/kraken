@@ -25,10 +25,41 @@ export const useWorktreesStore = defineStore("worktrees", () => {
     return made.path;
   }
 
-  /** Returns its path. */
-  async function make(place: string, title: string, base: string): Promise<string> {
-    return settle(await gitOf(place).addWorktree(title, base));
+  /** Returns its path. `from` is where the chat was. With its changes, the new one gets a copy of what is not committed there. */
+  async function make(place: string, title: string, base: string, from: string, withChanges: boolean): Promise<string> {
+    const made = await gitOf(place).addWorktree(title, base, from);
+    if (withChanges) made.notes.push(await copyChanges(from, made.path));
+    return settle(made);
   }
+
+  /** Returns what to tell the user. The worktree is there in any case. */
+  async function copyChanges(from: string, to: string): Promise<string> {
+    try {
+      const before = await gitOf(to).snapshot();
+      const after = await gitOf(from).snapshot();
+      if (!before || !after || before === after) return "There were no changes to copy.";
+      const changes = (await gitOf(to).changes({ type: "reply", before, after })) ?? [];
+      const paths = new Set(changes.flatMap(({ path, from }) => (from ? [path, from] : [path])));
+      await gitOf(to).putBack([...paths].map((path) => ({ path, tree: after })));
+      const count = changes.length === 1 ? "1 file that is" : `${changes.length} files that are`;
+      const copied = `Copied ${count} not committed. The folder from before still has them too.`;
+      // A snapshot leaves out large files.
+      const left = ((await gitOf(from).changes()) ?? []).filter(({ path }) => !paths.has(path));
+      if (left.length === 0) return copied;
+      return `${copied} Too large to copy: ${left.map(({ path }) => path).join(", ")}.`;
+    } catch (reason) {
+      return `The files that are not committed were not copied. ${String(reason)}`;
+    }
+  }
+
+  /** For a new one whose chat is gone. All that it has is also elsewhere. */
+  async function discard(place: string, worktree: string): Promise<void> {
+    await terminals.closeAll(worktree);
+    await gitOf(place).removeWorktree(worktree, true);
+  }
+
+  /** Chats where the user does not want to hear that another one works in the same folder. */
+  const hushed = shallowReactive(new Set<string>());
 
   /** Makes the folder of a chat again, from its branch. */
   async function restore(place: string, worktree: string): Promise<void> {
@@ -36,5 +67,5 @@ export const useWorktreesStore = defineStore("worktrees", () => {
     await project.enterAgain();
   }
 
-  return { isOpen, notes, settle, make, restore };
+  return { isOpen, notes, hushed, settle, make, discard, restore };
 });

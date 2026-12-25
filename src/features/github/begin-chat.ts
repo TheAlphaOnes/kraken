@@ -33,7 +33,7 @@ export async function beginChat({ project, number, title, url }: ProjectItem, wo
   }
   await projects.open(project);
   if (projects.openPath !== project) throw new Error(projects.error ?? "This project could not be opened.");
-  if (place === project) chats.create(project);
+  if (place === project) chats.create(project, place === project && work !== "issue");
   else chats.createIn(project, place);
   if (chats.active) useDraftStore().append(chats.active.id, content);
 }

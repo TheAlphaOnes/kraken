@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Check, Folder, FolderConnection, X } from "reicon-vue";
+import { computed, shallowRef, useTemplateRef, watch } from "vue";
+import { X } from "reicon-vue";
 import LineCount from "../changes/LineCount.vue";
 import { useGithubStore } from "../git/github-store";
 import { useOpeningStore } from "../git/opening-store";
@@ -14,9 +14,9 @@ import { useTerminalsStore } from "../terminal/terminals-store";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import BranchPicker from "./BranchPicker.vue";
+import PlacePicker from "./PlacePicker.vue";
 import { useWorktreesStore } from "./worktrees-store";
 import { useChatsStore, type Chat } from "./chats-store";
-import { usePopup } from "../../ui/use-popup";
 
 /** Where the agent works: the folder of the project or a worktree, and the branch. */
 const { chat } = defineProps<{ chat: Chat }>();
@@ -35,21 +35,7 @@ const opening = useOpeningStore();
 const openingPull = computed(() => (opening.now?.project === chat.project ? opening.now : null));
 const failedPull = computed(() => (opening.failed?.project === chat.project ? opening.failed : null));
 
-const id = useId();
-const root = useTemplateRef<HTMLElement>("root");
-const list = useTemplateRef<HTMLElement>("list");
-const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close"));
-
-const OPTIONS = [
-  { label: "Current checkout", icon: Folder, isWorktree: false },
-  { label: "New worktree", icon: FolderConnection, isWorktree: true },
-];
-const activeIndex = shallowRef(0);
-const chosen = computed(() => OPTIONS[chat.worktreeFrom ? 1 : 0]);
-/** The first message decides it. */
-const isFixed = computed(() => chat.messages.length > 0 || chat.worktree !== undefined);
 const folder = computed(() => chat.worktree ?? chat.project);
-const fixedText = computed(() => `${chat.worktree ? "Worktree" : "Current checkout"}: ${folder.value}`);
 /** Where a worktree can begin. */
 const start = computed(() => head.value?.branch ?? head.value?.commit ?? "");
 
@@ -102,28 +88,24 @@ const notes = computed(() => worktrees.notes.get(chat.worktree ?? "") ?? []);
 const setup = computed(() => terminals.running.get(chat.worktree ?? ""));
 const failedSetup = computed(() => terminals.failed.get(chat.worktree ?? ""));
 
-async function show() {
-  open();
-  activeIndex.value = OPTIONS.indexOf(chosen.value);
-  await nextTick();
-  list.value?.focus();
-}
-
-function choose({ isWorktree }: (typeof OPTIONS)[number]) {
-  chat.worktreeFrom = isWorktree ? (chat.worktreeFrom ?? start.value) : undefined;
-  leave();
+/** Another agent works in the same folder, and this one could still go elsewhere. */
+const neighbor = computed(() => {
+  const isFree = !chat.worktreeFrom && chats.canMove(chat) && !worktrees.hushed.has(chat.id);
+  return isFree && head.value?.commit ? chats.neighborsOf(chat)[0] : undefined;
+});
+const places = useTemplateRef<InstanceType<typeof PlacePicker>>("places");
+/** One that has begun can take its changes along, so the user chooses in the list. */
+function leaveNeighbor() {
+  if (chat.messages.length > 0) void places.value?.show();
+  else {
+    chats.moveTo(chat.id);
+    chat.worktreeFrom = start.value;
+  }
 }
 
 function chooseBranch(branch: string) {
   if (chat.worktreeFrom) chat.worktreeFrom = branch;
   else void git.look();
-}
-
-function handleKey(event: KeyboardEvent) {
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") activeIndex.value = 1 - activeIndex.value;
-  else if (event.key === "Enter" || event.key === " ") choose(OPTIONS[activeIndex.value]);
-  else return;
-  event.preventDefault();
 }
 </script>
 
@@ -136,7 +118,9 @@ function handleKey(event: KeyboardEvent) {
     <Button v-if="gone.branch" variant="primary" :disabled="isRestoring" @click="restore">
       {{ isRestoring ? "Making it…" : "Make it again" }}
     </Button>
-    <Button :disabled="isRestoring" @click="chats.leaveWorktree(chat.id)">Go on in the project folder</Button>
+    <Button :disabled="isRestoring || !chats.canMove(chat)" @click="chats.moveTo(chat.id)"
+      >Go on in the project folder</Button
+    >
   </div>
   <div v-else-if="head" class="workspace">
     <div v-if="notes.length > 0" class="notes" role="status">
@@ -149,58 +133,14 @@ function handleKey(event: KeyboardEvent) {
       <p>Pull request #{{ failedPull.number }} did not open. {{ failedPull.reason }}</p>
       <IconButton small :icon="X" label="Hide" @click="opening.failed = null" />
     </div>
-    <!-- Nothing to choose any more, so the icon is enough. -->
-    <span
-      v-if="isFixed"
-      class="place"
-      :class="{ worktree: chat.worktree }"
-      role="img"
-      :aria-label="fixedText"
-      :title="fixedText"
-    >
-      <component :is="chat.worktree ? FolderConnection : Folder" :size="14" aria-hidden="true" />
-    </span>
-    <div v-else ref="root" class="picker" @focusout="handleFocusOut" @keydown.esc.prevent="leave">
-      <button
-        type="button"
-        class="quiet"
-        aria-haspopup="listbox"
-        :aria-expanded="isOpen"
-        title="Where the agent works"
-        @click="isOpen ? leave() : show()"
-      >
-        <component :is="chosen.icon" :size="14" aria-hidden="true" />
-        {{ chosen.label }}
-      </button>
-      <Transition name="menu">
-        <div
-          v-if="isOpen"
-          ref="list"
-          class="menu"
-          role="listbox"
-          tabindex="-1"
-          aria-label="Workspace"
-          :aria-activedescendant="`${id}-${activeIndex}`"
-          @keydown="handleKey"
-        >
-          <div
-            v-for="(option, i) in OPTIONS"
-            :id="`${id}-${i}`"
-            :key="option.label"
-            class="option"
-            :class="{ active: i === activeIndex }"
-            role="option"
-            :aria-selected="option === chosen"
-            @mousemove="activeIndex = i"
-            @click="choose(option)"
-          >
-            <component :is="option.icon" class="icon" :size="14" aria-hidden="true" />
-            {{ option.label }}
-            <Check v-if="option === chosen" class="check" :size="14" aria-hidden="true" />
-          </div>
-        </div>
-      </Transition>
+    <div v-if="neighbor" class="notes neighbor" role="status">
+      <p>“{{ neighbor.title }}” works in this folder too. Two agents can overwrite each other’s files.</p>
+      <span class="ways">
+        <button type="button" class="quiet way" @click="leaveNeighbor">Use a new worktree</button>
+        <IconButton small :icon="X" label="Stay here" @click="worktrees.hushed.add(chat.id)" />
+      </span>
     </div>
+    <PlacePicker ref="places" :chat="chat" :start="start" :commit="head.commit" @close="emit('close')" />
 
     <BranchPicker
       v-if="start"
@@ -350,17 +290,16 @@ function handleKey(event: KeyboardEvent) {
   }
 }
 
-.place {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  color: var(--text-tertiary);
+.neighbor {
+  align-items: center;
 }
 
-/* Not the usual place, so it stands out a little. */
-.place.worktree {
+.ways {
+  display: flex;
+  flex: none;
+}
+
+.way {
   color: var(--accent-text);
 }
 
@@ -370,15 +309,5 @@ function handleKey(event: KeyboardEvent) {
 
 .behind {
   color: var(--text-running);
-}
-
-.picker:first-child {
-  flex: none;
-}
-
-.menu {
-  left: 0;
-  width: 200px;
-  transform-origin: bottom left;
 }
 </style>

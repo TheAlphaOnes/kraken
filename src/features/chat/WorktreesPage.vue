@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { Add, FolderConnection, Hierarchy, Magnifier, X } from "reicon-vue";
+import { useSettingsStore, type Place } from "../../lib/settings";
+import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import { gitOf, type KeptWorktree } from "../project/git-api";
 import { baseName } from "../project/project-store";
@@ -31,6 +33,25 @@ async function attempt(work: () => Promise<void>): Promise<boolean> {
     return false;
   }
 }
+
+// Where new chats work
+
+const settings = useSettingsStore();
+const places = computed(() => [
+  {
+    value: "usual" as const,
+    label: `As in the settings (${settings.chatPlace === "project" ? "project folder" : "new worktree"})`,
+  },
+  { value: "project" as const, label: "Project folder" },
+  { value: "worktree" as const, label: "New worktree" },
+]);
+const place = computed<Place | "usual">({
+  get: () => settings.projectPlaces[project] ?? "usual",
+  set: (chosen) => {
+    const { [project]: _, ...others } = settings.projectPlaces;
+    settings.projectPlaces = chosen === "usual" ? others : { ...others, [project]: chosen };
+  },
+});
 
 // What a new one gets
 
@@ -166,6 +187,9 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
         needs.
       </p>
       <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
+
+      <h2 class="group">New chats work in</h2>
+      <div class="places"><ChoiceGroup v-model="place" :options="places" label="New chats work in" /></div>
 
       <h2 class="group">Files to copy</h2>
       <ul class="files">
@@ -318,12 +342,18 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
   line-height: 1.5;
 }
 
-.group {
+/* Only these, because the root of `ChoiceGroup` has the same name. */
+h2.group {
   margin: 0;
   padding: var(--space-6) var(--space-3) var(--space-1);
   color: var(--text-tertiary);
   font-size: 12px;
   font-weight: 500;
+}
+
+.places {
+  display: flex;
+  padding: var(--space-1) var(--space-3) 0;
 }
 
 .files {
