@@ -128,7 +128,7 @@ function matchAppBackground(editor: OpenDrawEditor) {
 
 <template>
   <div ref="view" class="diagram-view">
-    <OpenProject v-if="!openPath" text="Drawings are kept in a project." />
+    <OpenProject v-if="!openPath" />
     <template v-else>
       <p v-if="problem ?? error" class="problem" role="alert">{{ problem ?? error }}</p>
       <!-- A new key per drawing also gives each one its own undo history. -->

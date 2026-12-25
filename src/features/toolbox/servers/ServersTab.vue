@@ -112,7 +112,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 </script>
 
 <template>
-  <OpenProject v-if="!openPath" text="Open a project to set up servers for your agents." />
+  <OpenProject v-if="!openPath" />
   <ServerForm v-else-if="step?.type === 'add'" @close="goBack" />
   <ImportServers v-else-if="step?.type === 'import'" @close="goBack" />
   <ServerForm

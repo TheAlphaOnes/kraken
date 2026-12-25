@@ -6,7 +6,7 @@ import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
-import { baseName, useProjectStore } from "../project/project-store";
+import { baseName } from "../project/project-store";
 import EditorPane from "./EditorPane.vue";
 import EditorTabs from "./EditorTabs.vue";
 import { isMarkdown } from "./language-of";
@@ -15,9 +15,6 @@ import { isDrawnText, mediaKind } from "./media-kind";
 import MediaPage from "./MediaPage.vue";
 import { useOpenFilesStore } from "./open-files-store";
 
-const projects = useProjectStore();
-const { project } = storeToRefs(projects);
-const { choose } = projects;
 const openFiles = useOpenFilesStore();
 const { active, error, pendingClose, target } = storeToRefs(openFiles);
 const { save, reload, requestClose, close, storeSoon } = openFiles;
@@ -97,7 +94,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
     <EditorPane v-else-if="active" ref="pane" class="pane" :file="active" @change="storeSoon" />
     <div v-else class="empty">
       <WelcomeBanner />
-      <Button v-if="!project" @click="choose">Open a folder</Button>
     </div>
 
     <div v-if="active" class="tabs-place"><EditorTabs :has-page="hasPage" /></div>

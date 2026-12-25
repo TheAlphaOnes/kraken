@@ -73,7 +73,7 @@ function share(tokens: number): string {
 </script>
 
 <template>
-  <OpenProject v-if="!openPath" text="The agents tell their usage once a folder is open." />
+  <OpenProject v-if="!openPath" />
   <div v-else class="scroll">
     <div class="page">
       <header class="header">
