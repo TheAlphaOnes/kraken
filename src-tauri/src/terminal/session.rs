@@ -254,6 +254,7 @@ fn read_output(id: u32, output: ShellOutput, messages: SyncSender<Message>, even
 
 struct Engine {
     terminal: Terminal<'static, 'static>,
+    theme: Theme,
     shell: Rc<Shell>,
     size: Size,
     reported_size: Rc<Cell<Size>>,
@@ -305,7 +306,7 @@ impl Engine {
 
         // Before the first prompt, so that it stays above it.
         let is_read_only = shell.is_none();
-        terminal.vt_write(&if is_read_only { HIDDEN_CURSOR.to_vec() } else { logo::draw(size, theme.cursor) });
+        terminal.vt_write(&if is_read_only { HIDDEN_CURSOR.to_vec() } else { logo::draw(size) });
 
         let output = shell.clone();
         let size_source = reported_size.clone();
@@ -342,6 +343,7 @@ impl Engine {
 
         Ok(Self {
             terminal,
+            theme: theme.clone(),
             shell,
             size,
             reported_size,
@@ -465,8 +467,11 @@ impl Engine {
             Message::Text { reply } => {
                 let _ = reply.send(text::last_lines(&self.screen()?, MOST_LINES));
             }
+            // The page tells it each time that it shows the terminal.
+            Message::Theme(theme) if theme == self.theme => {}
             Message::Theme(theme) => {
                 apply_theme(&mut self.terminal, &theme)?;
+                self.theme = theme;
                 // Without this, rows that did not change could keep the old colors.
                 self.encoder.restart();
                 self.changed = true;
@@ -830,5 +835,30 @@ impl DecodePng for PngDecoder {
             libghostty_vt::alloc::Bytes::new_with_alloc(alloc, image.as_raw().len()).ok()?;
         bytes.copy_from_slice(image.as_raw());
         Some(DecodedImage { width: image.width(), height: image.height(), data: bytes })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_theme_reaches_the_background_and_the_kraken() {
+        let theme = |background, cursor| Theme { foreground: 0xffffff, background, cursor, ansi: [0; 16] };
+        let size = Size { cols: 80, rows: 24, cell_width: 10, cell_height: 20 };
+        let mut terminal = Terminal::new(TerminalOptions { cols: 80, rows: 24, max_scrollback: 0 }).unwrap();
+        terminal.resize(80, 24, 10, 20).unwrap();
+        terminal.set_kitty_image_storage_limit(IMAGE_MEMORY).unwrap();
+        terminal.vt_write(&logo::draw(size));
+        let mut encoder = Encoder::new().unwrap();
+        for (background, cursor) in [(0x292931, 0xa2b47e), (0x1c1c2a, 0xf07ba6)] {
+            apply_theme(&mut terminal, &theme(background, cursor)).unwrap();
+            encoder.restart();
+            let frame = encoder.encode(&terminal, (10, 20)).unwrap().unwrap();
+            let bgr = |color: u32| color.swap_bytes() >> 8;
+            assert_eq!(frame[36..40], (bgr(background) | 0xff << 24).to_le_bytes());
+            // The pixels of the picture are the end of the frame.
+            assert_eq!(frame[frame.len() - 4..][..3], cursor.to_be_bytes()[1..]);
+        }
     }
 }

@@ -9,7 +9,7 @@ import { decodeFrame, type FrameHeader } from "./render/frame";
 import { TerminalRenderer } from "./render/renderer";
 import { quotePaths } from "./shell-quote";
 import TerminalScrollbar from "./TerminalScrollbar.vue";
-import { readColor } from "./theme";
+import { readColor, readTerminalTheme } from "./theme";
 
 const { terminalId } = defineProps<{ terminalId: number | null }>();
 
@@ -95,6 +95,8 @@ function attach(): void {
   const id = terminalId;
   if (id === null || !renderer || !size.value) return;
   send({ type: "resize", size: size.value });
+  // The theme can have changed while the page did not know this terminal, such as before a reload.
+  terminalApi.setTheme(id, readTerminalTheme()).catch(report);
   const { channel, done } = terminalApi.attach(id, (buffer) => {
     if (attached?.channel !== channel || !renderer) return;
     const frame = decodeFrame(buffer);

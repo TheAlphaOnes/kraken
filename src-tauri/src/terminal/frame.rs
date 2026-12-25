@@ -15,6 +15,8 @@ use libghostty_vt::{
     terminal::Mode,
 };
 
+use super::logo;
+
 const CELL_WORDS: usize = 4;
 /// Glyph ids use 20 bits. The table starts over long before that.
 const MAX_GLYPHS: u32 = 60_000;
@@ -170,7 +172,7 @@ impl Encoder {
         }
         snapshot.set_dirty(Dirty::Clean)?;
 
-        let images = self.encode_images(terminal, cell)?;
+        let images = self.encode_images(terminal, cell, colors.cursor)?;
         let unchanged = !restart
             && row_count == 0
             && images.is_none()
@@ -197,7 +199,12 @@ impl Encoder {
     }
 
     /// Placements, then the pixels of images that the webview does not hold.
-    fn encode_images(&mut self, terminal: &Terminal<'static, '_>, cell: (u16, u16)) -> Result<Option<Vec<u8>>> {
+    fn encode_images(
+        &mut self,
+        terminal: &Terminal<'static, '_>,
+        cell: (u16, u16),
+        cursor: Option<RgbColor>,
+    ) -> Result<Option<Vec<u8>>> {
         let graphics = terminal.kitty_graphics()?;
         let mut placements = Vec::new();
         let mut count = 0_u32;
@@ -218,9 +225,12 @@ impl Encoder {
             let key = (id, image.generation()?);
             if !self.shown_images.contains(&key) && !visible.contains(&key) {
                 let (width, height) = (image.width()?, image.height()?);
-                let Some(pixels) = to_rgba(image.data()?, image.format()?, width, height) else {
+                let Some(mut pixels) = to_rgba(image.data()?, image.format()?, width, height) else {
                     continue;
                 };
+                if let (logo::ID, Some(color)) = (id, cursor) {
+                    pixels.chunks_exact_mut(4).for_each(|pixel| pixel[..3].copy_from_slice(&[color.r, color.g, color.b]));
+                }
                 for word in [id, key.1 as u32, width, height] {
                     put_u32(&mut uploads, word);
                 }
