@@ -252,7 +252,8 @@ pub async fn agent_recall(
 }
 
 /// Starts an agent in the project folder. `credits` names KrakenCode in its commits.
-/// `earlier` is the id of a session to go on with. `others` are the agents that may work for it, see `team.rs`.
+/// `earlier` is the id of a session to go on with. `others` are the agents that may work for it, see `team.rs`,
+/// and `retired` are those that did so before and can go on.
 #[tauri::command]
 pub async fn agent_open(
     app: AppHandle,
@@ -264,6 +265,7 @@ pub async fn agent_open(
     credits: bool,
     earlier: Option<String>,
     others: Vec<String>,
+    retired: Vec<team::Retired>,
     events: Channel<Event>,
 ) -> Result<u32, String> {
     projects.trusted_root(&project)?;
@@ -286,6 +288,7 @@ pub async fn agent_open(
         let others: Vec<_> = others.into_iter().filter(Driver::is_installed).collect();
         let has_others = !others.is_empty();
         let team = Team::new(root.clone(), credits, others, driver.tool_time, Box::new(report));
+        team.remember(retired);
         let (server, folder) = (tools.clone(), root.clone());
         team.connect(Box::new(move |team, driver| {
             let bridges = offered.relays(driver, &folder).into_iter().map(|(name, relay)| server.bridge_to(team, name, relay));

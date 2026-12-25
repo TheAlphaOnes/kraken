@@ -32,6 +32,10 @@ const ROWS = {
     title: "Send messages with",
     description: "The other keys start a new line.",
   },
+  goesOn: {
+    title: "Continue after a limit",
+    description: "When your plan is used up, the agent goes on by itself as soon as it starts again.",
+  },
   notifiesOfAnswers: {
     title: "When an agent needs you",
     description: "It has a question or asks for permission, and you are in another app.",
@@ -77,6 +81,7 @@ const shown = computed(() => ({
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
+  goesOn: showsRow("goesOn", "Chat"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
   notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
   notifiesWithSound: showsRow("notifiesWithSound", "Notifications"),
@@ -185,11 +190,14 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send" class="section">
+      <section v-if="shown.send || shown.goesOn" class="section">
         <h2 class="section-title">Chat</h2>
         <div class="rows">
-          <SettingRow v-bind="ROWS.send">
+          <SettingRow v-if="shown.send" v-bind="ROWS.send">
             <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
+            <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />
           </SettingRow>
         </div>
       </section>
