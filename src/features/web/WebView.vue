@@ -3,6 +3,7 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Refresh } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
+import { useSettingsStore } from "../../lib/settings";
 import { isCovered } from "../../ui/covers";
 import IconButton from "../../ui/IconButton.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
@@ -14,6 +15,7 @@ import { useWebStore } from "./web-store";
 const LOOK_EVERY = 1000;
 
 const store = useWebStore();
+const settings = useSettingsStore();
 const { active, isShown, pressed } = storeToRefs(store);
 const { openPath } = storeToRefs(useProjectStore());
 
@@ -55,7 +57,7 @@ watch(
 );
 
 function enter() {
-  const url = toAddress(typed.value);
+  const url = toAddress(typed.value, settings.webSearch);
   if (!url) return;
   isTyping.value = false;
   typed.value = url;

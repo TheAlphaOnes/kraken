@@ -30,6 +30,8 @@ export const webApi = {
   step: (id: string, step: Step) => invoke<void>("web_step", { id, step }),
   look: (id: string) => invoke<{ url: string | null; canGoBack: boolean; canGoForward: boolean }>("web_look", { id }),
   close: (id: string) => invoke<void>("web_close", { id }),
+  /** Removes the cookies, the logins and the cache of all pages. */
+  clear: () => invoke<void>("web_clear"),
   /** Fails with the reason why the server of an address does not answer. */
   probe: (url: string) => invoke<void>("web_probe", { url }),
   openOutside: (url: string) => openUrl(url),

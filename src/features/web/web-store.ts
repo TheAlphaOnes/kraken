@@ -1,5 +1,6 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, shallowReactive, shallowRef, watch } from "vue";
+import { useSettingsStore } from "../../lib/settings";
 import { useProjectStore } from "../project/project-store";
 import { shortAddress } from "./address";
 import { webApi, type Step, type WebEvent } from "./api";
@@ -43,6 +44,7 @@ export const titleOf = (page: WebPage) => (!page.problem && page.title) || short
 
 /** The pages live in the Rust process. They load when the user first looks at them. */
 export const useWebStore = defineStore("web", () => {
+  const settings = useSettingsStore();
   const saved = readSaved();
   const all = shallowReactive(new Map(saved.pages.map((page) => [page.id, fresh(page)])));
   /** The page in front of each project. */
@@ -140,7 +142,7 @@ export const useWebStore = defineStore("web", () => {
     }
   }
 
-  function create(url = "") {
+  function create(url = settings.webHome) {
     const project = openPath.value;
     if (!project) return;
     const id = crypto.randomUUID();
