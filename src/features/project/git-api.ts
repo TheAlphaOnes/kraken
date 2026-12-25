@@ -119,8 +119,9 @@ export function gitOf(project: string) {
     /** Fails when it has commits that no other branch has. */
     renameBranch: (from: string, to: string) => invoke<void>("git_rename_branch", { project, from, to }),
     deleteBranch: (branch: string) => invoke<void>("git_delete_branch", { project, branch }),
-    /** Makes a folder for a chat, on a new branch that begins at `base`. */
-    addWorktree: (title: string, base: string) => invoke<Worktree>("git_add_worktree", { project, title, base }),
+    /** Makes a folder for a chat, on a new branch that begins at `base`. `source` is where the chat was before. */
+    addWorktree: (title: string, base: string, source: string) =>
+      invoke<Worktree>("git_add_worktree", { project, title, base, source }),
     /** Null while the folder is there. The branch is null when it is gone too. */
     goneWorktree: (worktree: string) =>
       invoke<{ branch: string | null } | null>("git_gone_worktree", { project, worktree }),
