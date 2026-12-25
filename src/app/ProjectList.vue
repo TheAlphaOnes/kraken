@@ -508,11 +508,7 @@ function chatMenu(event: MouseEvent, chat: Chat) {
     subagentItems.push({
       label: `Clear ${finished.length} finished subagent${finished.length === 1 ? "" : "s"}`,
       icon: X,
-      run: () =>
-        void chats.clearSubagents(
-          chat.id,
-          finished.map(({ id }) => id),
-        ),
+      run: () => chats.clearSubagents(chat.id),
     });
   }
   openMenu(event, `Actions for ${chat.title}`, [

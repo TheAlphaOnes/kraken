@@ -258,13 +258,8 @@ function resume() {
 
 /** Opens the list too, so that the user sees what went and can bring it back. */
 function clearSubagents() {
-  const finished = chats.listedSubagents(chat).filter(({ status }) => status !== "running");
   chats.isManagingSubagents = true;
-  if (finished.length > 0)
-    void chats.clearSubagents(
-      chat.id,
-      finished.map(({ id }) => id),
-    );
+  chats.clearSubagents(chat.id);
 }
 
 const ownActions = computed<ChatAction[]>(() => [
