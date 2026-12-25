@@ -587,6 +587,51 @@ pub async fn server_clashes(
     .await
 }
 
+/// A server that the user can name in a message.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reachable {
+    name: String,
+    /// It is in the settings of the agent, and not in the list of the app.
+    is_own: bool,
+    needs_sign_in: bool,
+}
+
+/// All that a new session of this agent gets, from the app and from its own settings.
+#[tauri::command]
+pub async fn server_reachable(
+    app: AppHandle,
+    projects: State<'_, Projects>,
+    servers: State<'_, Servers>,
+    project: String,
+    agent: String,
+) -> Result<Vec<Reachable>, String> {
+    let (home, root) = (home(&app)?, projects.root(&project)?);
+    let seen = servers.seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    slowly(move || {
+        let driver = added::find(&app, &agent)?;
+        let known = if is_managed(&driver) { Vec::new() } else { list(&home)? };
+        let known = known.into_iter().filter(|server| server.is_on && server.is_in(&root));
+        let known = known.map(|server| (server.name, seen.get(&server.id).is_some_and(|seen| seen.needs_sign_in)));
+        Ok(reachable(found::names_of(&driver, &root), known))
+    })
+    .await
+}
+
+/// The agent uses its own one when both have the same name.
+fn reachable(own: Vec<String>, known: impl Iterator<Item = (String, bool)>) -> Vec<Reachable> {
+    let mut all: Vec<Reachable> = Vec::new();
+    let own = own.into_iter().map(|name| Reachable { name, is_own: true, needs_sign_in: false });
+    let known = known.map(|(name, needs_sign_in)| Reachable { name, is_own: false, needs_sign_in });
+    for server in own.chain(known) {
+        if !all.iter().any(|other| other.name.eq_ignore_ascii_case(&server.name)) {
+            all.push(server);
+        }
+    }
+    all.sort_by_key(|server| server.name.to_lowercase());
+    all
+}
+
 /// One server, although several agents can have it.
 struct Candidate {
     sources: Vec<&'static str>,

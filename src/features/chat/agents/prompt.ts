@@ -39,10 +39,14 @@ export async function toPrompt(
     kind === "projectSkill" ? [`Use the skill “${label}”. Read its instructions first: ${home}${id}`] : [],
   );
 
+  const servers = mentions.flatMap(({ kind, id }) =>
+    kind === "server" ? [`With “${id}” I mean the MCP server of that name. Use its tools.`] : [],
+  );
+
   // A command such as `/compact` would take the earlier messages as its words.
   const history = withHistory && !last.command ? historyText(messages.slice(0, -1), home) : "";
   return {
-    text: [history, wordsOf(last, home), ...projectSkills, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
+    text: [history, wordsOf(last, home), ...projectSkills, ...servers, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
     command: last.command ?? null,
     skills: mentions.flatMap(({ kind, id }) => (kind === "skill" ? [id] : [])),
     images: images.map(({ mediaType, data }) => ({ mediaType, data })),

@@ -395,3 +395,13 @@ fn installed_agents_take_the_servers() {
         drop(session);
     }
 }
+
+#[test]
+fn an_agent_reaches_each_name_once_and_its_own_first() {
+    let own = vec!["Neon".to_owned(), "docs".to_owned(), "docs".to_owned()];
+    let known = [("neon".to_owned(), true), ("browser".to_owned(), true)];
+    let all: Vec<_> =
+        reachable(own, known.into_iter()).into_iter().map(|one| (one.name, one.is_own, one.needs_sign_in)).collect();
+    let is = |name: &str, own, sign_in| (name.to_owned(), own, sign_in);
+    assert_eq!(all, [is("browser", false, true), is("docs", true, false), is("Neon", true, false)]);
+}

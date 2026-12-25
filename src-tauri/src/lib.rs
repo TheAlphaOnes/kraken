@@ -204,6 +204,7 @@ pub fn run() {
             servers::server_remove,
             servers::server_check,
             servers::server_clashes,
+            servers::server_reachable,
             servers::server_found,
             servers::server_import,
             servers::server_sign_in,
