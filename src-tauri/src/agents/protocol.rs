@@ -38,6 +38,10 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         effort: Option<String>,
     },
+    /// The user gave this work to an agent. The agent of the chat does not wait for it.
+    SubagentAssigned { id: String, agent: String, task: String, provider: String },
+    /// Where its agent keeps what was said, so that it can go on with more work.
+    SubagentSession { id: String, session: String },
     SubagentEnd { id: String, failed: bool },
     /// What a subagent does: its text, its thinking and its tools.
     SubagentWork { id: String, work: Box<Event> },
@@ -65,6 +69,8 @@ pub enum Event {
     Steered,
     /// It did not take that message after all, and the reply goes on without it.
     NotSteered,
+    /// It gave back the message that `take_back` asked for, unread.
+    TakenBack,
     /// The agent works although nobody asked, because a task of it ended. This has an end of its own.
     Woke,
     Done,
@@ -359,6 +365,11 @@ pub trait Protocol: Send {
     /// Gives a message to the agent in the middle of its reply. False when it cannot take one now.
     /// `Steered` follows when it was read. A reply that ends without that has not seen it.
     fn steer(&mut self, _prompt: &Prompt, _out: &mut Output) -> bool {
+        false
+    }
+    /// Asks for a message of `steer` that was not read yet, by how many came after it. False when it cannot.
+    /// `TakenBack` follows, or `Steered` when it was read meanwhile.
+    fn take_back(&mut self, _later: usize, _out: &mut Output) -> bool {
         false
     }
     /// How long the agent may stay silent before `look` is called. Only a message

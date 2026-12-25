@@ -12,6 +12,9 @@ const STOP_TIME = 5000;
 /** Those with a `steer` in `protocol.rs`. The others stop before they read another message. */
 const STEERABLE = ["claude", "codex", "antigravity"];
 
+/** Those with a `take_back` there. */
+const GIVES_BACK = ["claude"];
+
 /** The others go to the listener at once. */
 type ReplyEvent = Exclude<LocalEvent, { type: "tasks" | "browser" }>;
 
@@ -31,6 +34,7 @@ export function localAgent(id: string, name: string, command?: string, icon?: st
     id,
     name,
     canSteer: STEERABLE.includes(id.split("@")[0]),
+    canTakeBack: GIVES_BACK.includes(id.split("@")[0]),
     command,
     icon,
     listing: (project) => agentApi.listing(project, id),
@@ -50,11 +54,20 @@ function connect(
   earlier: string | null = null,
 ): Connection {
   let session: Session | null = null;
+  let opening: Promise<Session> | null = null;
+  /** It was only started for a subagent, and heard nothing of the chat yet. */
+  let isBlank = false;
   let isClosed = false;
   let isReading = false;
   const home = worktree ? `${project}/` : "";
 
-  async function open(others: string[], earlier: string | null): Promise<Session> {
+  /** A reply and a subagent can both need it at the same moment. */
+  function open(others: string[], earlier: string | null): Promise<Session> {
+    opening ??= start(others, earlier).finally(() => (opening = null));
+    return opening;
+  }
+
+  async function start(others: string[], earlier: string | null): Promise<Session> {
     const events: Session["events"] = new EventQueue();
     const key = crypto.randomUUID();
     // Rust can tell something before it answers with the id.
@@ -107,6 +120,7 @@ function connect(
     session.events.push({ type: "exited", message: "This chat was closed." });
     agentApi.close(session.id).catch((reason) => console.error("Could not close the agent.", reason));
     session = null;
+    isBlank = false;
   }
 
   function close() {
@@ -115,7 +129,7 @@ function connect(
   }
 
   async function* answer(...[messages, options]: Parameters<Connection["answer"]>): AsyncGenerator<AgentEvent> {
-    if (session || earlier === null) return yield* reply(messages, options, null);
+    if ((session && !isBlank) || earlier === null) return yield* reply(messages, options, null);
     let isThere = false;
     try {
       for await (const event of reply(messages, options, earlier)) {
@@ -137,7 +151,7 @@ function connect(
     resumed: string | null,
   ): AsyncGenerator<AgentEvent> {
     // A new session knows nothing, also after a switch from another agent.
-    const isNew = session === null && resumed === null;
+    const isNew = (session === null || isBlank) && resumed === null;
     const prompt = {
       ...(await toPrompt(messages, isNew, home)),
       model,
@@ -149,6 +163,7 @@ function connect(
     const { id, events } = session ?? (await open(others, resumed));
     const fail = (reason: unknown) => events.push({ type: "failed", message: String(reason) });
     if (signal.aborted) return;
+    isBlank = false;
     yield* read({ id, events }, signal, () => void agentApi.prompt(id, prompt).catch(fail));
   }
 
@@ -160,6 +175,19 @@ function connect(
     const prompt = await toPrompt(messages, false, home);
     // The model and the mode of the reply stay.
     return agentApi.steer(id, { ...prompt, model: null, effort: null, mode: null, isRisky: false });
+  }
+
+  async function takeBack(later: number): Promise<boolean> {
+    return session ? agentApi.takeBack(session.id, later) : false;
+  }
+
+  async function assign(...[messages, assignment]: Parameters<Connection["assign"]>): Promise<void> {
+    const { agent, title, earlier: known, others, ...setup } = assignment;
+    // One that goes on knows its task. A new one gets what was said in the chat.
+    const prompt = { ...(await toPrompt(messages, known === undefined, home)), ...setup };
+    if (!session && !opening) isBlank = true;
+    const { id } = session ?? (await open(others, earlier));
+    await agentApi.assign(id, agent, title, known, prompt);
   }
 
   async function stopSubagent(subagent: string) {
@@ -218,5 +246,5 @@ function connect(
     }
   }
 
-  return { answer, steer, goOn, isAwake, stopSubagent, close };
+  return { answer, steer, takeBack, assign, goOn, isAwake, stopSubagent, close };
 }

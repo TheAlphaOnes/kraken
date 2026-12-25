@@ -112,10 +112,16 @@ const INTERRUPT: &str = "interrupt";
 const LIMITS: &str = "limits";
 const STOP_TASK: &str = "stop-task";
 const TO_BACKGROUND: &str = "to-background";
-const TAKE_BACK: &str = "take-back";
+/// Followed by the id of the message.
+const TAKE_BACK: &str = "take-back ";
 
 fn control(id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
+}
+
+/// Its answer tells whether Claude had not read it yet.
+fn cancel_message(id: &str) -> Value {
+    control(&format!("{TAKE_BACK}{id}"), json!({ "subtype": "cancel_async_message", "message_uuid": id }))
 }
 
 fn respond(id: &str, answer: Value) -> Value {
@@ -293,6 +299,8 @@ struct Claude {
     is_prompted: bool,
     /// The ids of messages for the running reply that Claude did not read yet.
     steers: Vec<String>,
+    /// The turn is over, and only goes on for those messages.
+    is_late: bool,
     /// Claude began this reply by itself, and the chat knows it.
     has_woken: bool,
     /// How the turn ended, while subagents still work in the background. They wake Claude.
@@ -335,6 +343,7 @@ impl Claude {
             is_stopping: false,
             is_prompted: false,
             steers: Vec::new(),
+            is_late: false,
             has_woken: false,
             outcome: None,
             commands: HashMap::new(),
@@ -354,6 +363,7 @@ impl Claude {
     }
 
     fn finish(&mut self, event: Event, out: &mut Output) {
+        self.is_late = false;
         self.is_running = false;
         self.is_prompted = false;
         self.has_woken = false;
@@ -494,11 +504,16 @@ impl Claude {
         }
         let event = if self.is_stopping { Event::Done } else { outcome(result) };
         if event != Event::Done {
-            self.take_back(out);
+            self.take_all_back(out);
         } else if !self.steers.is_empty() {
             // It came too late for this turn, and begins the next one.
+            self.is_late = true;
             return;
         }
+        self.end_reply(event, out);
+    }
+
+    fn end_reply(&mut self, event: Event, out: &mut Output) {
         self.is_prompted = false;
         if event == Event::Done && !self.is_stopping && self.has_background() {
             self.outcome = Some(event);
@@ -509,10 +524,25 @@ impl Claude {
     }
 
     /// What Claude did not read yet would begin a turn that nobody expects.
-    fn take_back(&mut self, out: &mut Output) {
+    fn take_all_back(&mut self, out: &mut Output) {
         for id in self.steers.drain(..) {
-            out.send(control(TAKE_BACK, json!({ "subtype": "cancel_async_message", "message_uuid": id })));
+            out.send(cancel_message(&id));
         }
+    }
+
+    /// The answer to a `take_back`. False when it is about something else.
+    fn taken_back(&mut self, response: &Value, out: &mut Output) -> bool {
+        let Some(id) = text(response, "/request_id").strip_prefix(TAKE_BACK) else { return false };
+        if response["response"]["cancelled"] != true {
+            return true;
+        }
+        let Some(index) = self.steers.iter().position(|steer| steer == id) else { return true };
+        self.steers.remove(index);
+        out.emit(Event::TakenBack);
+        if self.steers.is_empty() && std::mem::take(&mut self.is_late) {
+            self.end_reply(Event::Done, out);
+        }
+        true
     }
 
     /// Claude waits for these. In the background they go on, and it is free for something else.
@@ -527,6 +557,7 @@ impl Claude {
     /// Each turn begins with this.
     fn begin_turn(&mut self, out: &mut Output) {
         self.outcome = None;
+        self.is_late = false;
         if !self.is_running {
             self.is_running = true;
             self.is_stopping = false;
@@ -870,6 +901,12 @@ impl Protocol for Claude {
         true
     }
 
+    fn take_back(&mut self, later: usize, out: &mut Output) -> bool {
+        let Some(id) = self.steers.iter().rev().nth(later) else { return false };
+        out.send(cancel_message(id));
+        true
+    }
+
     fn receive(&mut self, message: &Value, out: &mut Output) {
         // What a subagent does inside its own work is not part of the reply, and
         // neither is anything that comes after its end.
@@ -912,6 +949,7 @@ impl Protocol for Claude {
                     out.emit(Event::ApprovalEnd { id: id.to_owned() });
                 }
             }
+            "control_response" if self.taken_back(&message["response"], out) => {}
             "control_response" => self.changed(message, out),
             "command_lifecycle" if text(message, "/state") == "started" => {
                 let id = text(message, "/command_uuid");
@@ -976,7 +1014,7 @@ impl Protocol for Claude {
             self.finish(Event::Done, out);
         } else if self.is_running {
             self.is_stopping = true;
-            self.take_back(out);
+            self.take_all_back(out);
             if self.outcome.is_some() {
                 self.finish(Event::Done, out);
             } else {
@@ -1542,6 +1580,20 @@ mod tests {
         assert_eq!(receive(&mut claude, read(&id)).events, [Event::Steered]);
         assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Done]);
         assert!(!claude.steer(&Prompt::default(), &mut Output::default()), "no reply runs");
+
+        // The older of two goes back, and the reply goes on with the other one.
+        let given = |id: &str, cancelled: bool| json!({ "type": "control_response", "response": {
+            "subtype": "success", "request_id": format!("{TAKE_BACK}{id}"), "response": { "cancelled": cancelled }
+        } });
+        claude.prompt(Prompt::default(), &mut Output::default());
+        let (first, second) = (steer(&mut claude), steer(&mut claude));
+        let mut out = Output::default();
+        assert!(claude.take_back(1, &mut out) && !claude.take_back(2, &mut out));
+        assert_eq!(out.messages[0]["request"]["message_uuid"], first.as_str());
+        assert_eq!(receive(&mut claude, given(&first, true)).events, [Event::TakenBack]);
+        assert!(receive(&mut claude, given(&second, false)).events.is_empty(), "it was read meanwhile");
+        assert!(receive(&mut claude, result(json!({}))).events.is_empty(), "it waits for the second one");
+        assert_eq!(receive(&mut claude, given(&second, true)).events, [Event::TakenBack, Event::Done]);
 
         // Too late for the turn, so the reply goes on with one more.
         claude.prompt(Prompt::default(), &mut Output::default());

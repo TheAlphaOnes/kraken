@@ -45,6 +45,16 @@ pub struct Task {
     pub effort: Option<String>,
 }
 
+/// What an agent begins with.
+pub struct Work {
+    pub title: String,
+    pub prompt: Prompt,
+    /// The id of a session to go on with.
+    pub earlier: Option<String>,
+    /// The mode of the prompt is one of this agent. Otherwise one like it is looked up.
+    pub knows_mode: bool,
+}
+
 /// What became of a task.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
@@ -98,6 +108,12 @@ struct State {
     hidden_tools: HashSet<String>,
 }
 
+impl State {
+    fn at_work(&self) -> usize {
+        self.children.values().filter(|child| child.outcome == Outcome::Working).count()
+    }
+}
+
 struct Child {
     /// The name of its agent.
     agent: String,
@@ -111,6 +127,8 @@ struct Child {
     outcome: Outcome,
     /// The agent of the chat knows the outcome.
     is_told: bool,
+    /// The user gave it the work, and the agent of the chat knows nothing of it.
+    is_of_user: bool,
 }
 
 /// Tells the ids of the children from those of the agent of the chat.
@@ -175,13 +193,13 @@ impl Team {
         (self.report)(event);
     }
 
-    /// The user stopped the reply. The children go on.
     /// The user wrote to the agent, which must not go on waiting before it reads that.
     pub fn nudge(&self) {
         self.state().nudges += 1;
         self.changed.notify_all();
     }
 
+    /// The user stopped the reply. The children go on.
     pub fn stop(&self) {
         self.end_reply(&mut self.state());
     }
@@ -272,58 +290,100 @@ impl Team {
         if !state.is_replying {
             return Err("The reply is over.".to_owned());
         }
-        let at_work = state.children.values().filter(|child| child.outcome == Outcome::Working).count();
+        let at_work = state.at_work();
         if tasks.is_empty() || at_work + tasks.len() > MOST_AT_WORK {
             return Err(format!("Give 1 to {MOST_AT_WORK} tasks. {at_work} agents work already."));
         }
-        let mut ids = Vec::new();
-        for (index, task) in tasks {
-            state.last_child += 1;
-            let (id, member) = (format!("{}-{}", self.name, state.last_child), &self.members[index]);
-            state.children.insert(
-                id.clone(),
-                Child {
-                    agent: member.name.clone(),
-                    title: task.title.clone(),
-                    session: None,
-                    answer: String::new(),
-                    has_used_tool: false,
-                    approvals: HashSet::new(),
-                    outcome: Outcome::Working,
-                    is_told: false,
-                },
-            );
-            (self.report)(Event::SubagentStart {
-                id: id.clone(),
-                agent: member.name.clone(),
-                task: task.title.clone(),
-                provider: Some(member.id.clone()),
-            });
-            let (team, child) = (self.clone(), id.clone());
-            thread::spawn(move || {
-                let (member, chosen) = (&team.members[index], (task.model.clone(), task.effort.clone()));
-                if let Err(message) = team.start(&child, member, task) {
-                    team.end(&mut team.state(), &child, Outcome::Failed(message));
-                    return;
-                }
-                // Afterwards, because it can start the agent once more to ask it.
-                if let Ok(listing) = team.listing(member) {
-                    let (model, effort) = setup_of(&listing, chosen);
-                    (team.report)(Event::SubagentSetup { id: child, model, effort });
-                }
-            });
-            ids.push(id);
-        }
-        Ok(ids)
+        let ids = tasks.into_iter().map(|(index, Task { title, task, model, effort, .. })| {
+            let member = self.members[index].clone();
+            let text = format!("{task}\n\nAnother agent gave you this task. {LAST_WORD}");
+            let mode = state.is_planning.then(|| PLAN.to_owned());
+            let prompt = Prompt { text, model, effort, mode, is_risky: state.is_risky, ..Prompt::default() };
+            let work = Work { title: title.clone(), prompt, earlier: None, knows_mode: false };
+            let id = self.add(&mut state, member.clone(), work, false);
+            (self.report)(Event::SubagentStart { id: id.clone(), agent: member.name, task: title, provider: Some(member.id) });
+            id
+        });
+        Ok(ids.collect())
     }
 
-    fn start(self: &Arc<Self>, id: &str, member: &Driver, task: Task) -> Result<(), String> {
-        let (is_risky, is_planning) = {
-            let state = self.state();
-            (state.is_risky, state.is_planning)
-        };
+    /// The caller reports it while it still has the lock, so that nothing of the child comes before.
+    fn add(self: &Arc<Self>, state: &mut State, member: Driver, work: Work, is_of_user: bool) -> String {
+        state.last_child += 1;
+        let id = format!("{}-{}", self.name, state.last_child);
+        state.children.insert(
+            id.clone(),
+            Child {
+                agent: member.name.clone(),
+                title: work.title.clone(),
+                session: None,
+                answer: String::new(),
+                has_used_tool: false,
+                approvals: HashSet::new(),
+                outcome: Outcome::Working,
+                is_told: false,
+                is_of_user,
+            },
+        );
+        let (team, child) = (self.clone(), id.clone());
+        thread::spawn(move || {
+            drop(team.state());
+            let chosen = (work.prompt.model.clone(), work.prompt.effort.clone());
+            if let Err(message) = team.start(&child, &member, work) {
+                team.end(&mut team.state(), &child, Outcome::Failed(message));
+                return;
+            }
+            // Afterwards, because it can start the agent once more to ask it.
+            if let Ok(listing) = team.listing(&member) {
+                let (model, effort) = setup_of(&listing, chosen);
+                (team.report)(Event::SubagentSetup { id: child, model, effort });
+            }
+        });
+        id
+    }
+
+    /// Work that the user gives to an agent, also between two replies.
+    pub fn assign(self: &Arc<Self>, member: Driver, mut work: Work) -> Result<(), String> {
+        work.prompt.text = format!(
+            "{}\n\nThis is a task for you alone. The agent of the chat works in the same folder and may do so now, \
+             so leave changes that are not yours as they are. {LAST_WORD}",
+            work.prompt.text
+        );
+        let mut state = self.state();
+        if state.at_work() >= MOST_AT_WORK {
+            return Err(format!("{MOST_AT_WORK} subagents work already. Wait until one is done, or stop one."));
+        }
+        let (agent, provider, task) = (member.name.clone(), member.id.clone(), work.title.clone());
+        let id = self.add(&mut state, member, work, true);
+        (self.report)(Event::SubagentAssigned { id, agent, task, provider });
+        Ok(())
+    }
+
+    /// What came of the work that the user gave, for the next message to the agent of the chat. Tells it once.
+    pub fn news(&self) -> Option<String> {
+        let mut state = self.state();
+        let news: Vec<_> = state
+            .children
+            .values_mut()
+            .filter(|child| child.is_of_user && !child.is_told)
+            .filter_map(|child| {
+                let (Outcome::Done(result) | Outcome::Failed(result)) = &child.outcome else { return None };
+                child.is_told = true;
+                Some(format!("The task for {}:\n{}\n\nIts last message:\n{}", child.agent, child.title, result.trim()))
+            })
+            .collect();
+        (!news.is_empty()).then(|| {
+            format!("For your information, the user gave this work to other agents in the same folder:\n\n{}", news.join("\n\n"))
+        })
+    }
+
+    fn start(self: &Arc<Self>, id: &str, member: &Driver, work: Work) -> Result<(), String> {
+        let Work { prompt, earlier, knows_mode, .. } = work;
+        let (is_risky, is_planning) = (prompt.is_risky, prompt.mode.as_deref() == Some(PLAN));
         // Otherwise its default mode, which asks.
-        let mode = if is_risky || is_planning {
+        let mode = if knows_mode {
+            prompt.mode.clone()
+        } else if is_risky || is_planning {
             let Listing::Ready { modes, .. } = &*self.listing(member)? else {
                 return Err(format!("{} is not signed in.", member.name));
             };
@@ -337,16 +397,12 @@ impl Team {
                 team.hear(&child, event);
             }
         };
-        let session = Session::open(member, &self.root, self.credits, None, &self.bridges(member), Box::new(report))?;
+        let session = Session::open(member, &self.root, self.credits, earlier.as_deref(), &self.bridges(member), Box::new(report))?;
         match self.state().children.get_mut(id) {
             Some(child) if child.outcome == Outcome::Working => child.session = Some(session.clone()),
             _ => return Ok(()), // Stopped while it started.
         }
-        let text = format!(
-            "{}\n\nAnother agent gave you this task. It sees only your last message, so put the whole result in it.",
-            task.task
-        );
-        session.prompt(Prompt { text, model: task.model, effort: task.effort, mode, is_risky, ..Prompt::default() })
+        session.prompt(Prompt { mode, ..prompt })
     }
 
     /// An event of a child.
@@ -384,20 +440,23 @@ impl Team {
             Event::Failed { message } | Event::Exited { message } => {
                 return self.end(&mut state, id, Outcome::Failed(message));
             }
+            Event::Session { id: session } => return (self.report)(Event::SubagentSession { id: id.to_owned(), session }),
             // They end with it, so they need no other word when it does.
             Event::Tasks { tasks, .. } => return (self.report)(Event::Tasks { of: Some(id.to_owned()), tasks }),
-            // Its limits, its context and its session are not those of the chat, and the view has one level.
+            // Its limits and its context are not those of the chat, and the view has one level.
             // The browser is that of the chat, which hears of it by itself.
             Event::Woke
             | Event::Resting
             | Event::Steered
             | Event::NotSteered
+            | Event::TakenBack
             | Event::Browser { .. }
             | Event::Context { .. }
             | Event::Limits { .. }
-            | Event::Session { .. }
             | Event::SubagentStart { .. }
             | Event::SubagentSetup { .. }
+            | Event::SubagentAssigned { .. }
+            | Event::SubagentSession { .. }
             | Event::SubagentWork { .. }
             | Event::SubagentEnd { .. } => return,
         };
@@ -425,12 +484,12 @@ impl Team {
         if let Some(id) = ids.iter().find(|id| !state.children.contains_key(*id)) {
             return Err(format!("There is no agent with the id “{id}”."));
         }
-        let is_wanted = |id: &String| ids.is_empty() || ids.contains(id);
+        let is_wanted = |id: &String, child: &Child| if ids.is_empty() { !child.is_of_user } else { ids.contains(id) };
         let (ends, nudges) = (state.ends, state.nudges);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let is_working =
-                state.children.iter().any(|(id, child)| is_wanted(id) && child.outcome == Outcome::Working);
+                state.children.iter().any(|(id, child)| is_wanted(id, child) && child.outcome == Outcome::Working);
             if state.ends != ends {
                 return Err("The reply is over.".to_owned());
             }
@@ -439,7 +498,7 @@ impl Team {
             }
             state = self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        let children = state.children.iter_mut().filter(|(id, _)| is_wanted(id));
+        let children = state.children.iter_mut().filter(|(id, child)| is_wanted(id, child));
         Ok(children
             .map(|(id, child)| {
                 child.is_told = child.outcome != Outcome::Working;
@@ -456,6 +515,8 @@ fn setup_of(listing: &Listing, (model, effort): (Option<String>, Option<String>)
     let effort = effort.or_else(|| used?.default_effort.clone());
     (model.or_else(|| Some(used?.id.clone())), effort)
 }
+
+const LAST_WORD: &str = "Only your last message is passed on, so put the whole result in it.";
 
 /// What the agents with such a mode call it.
 const PLAN: &str = "plan";
@@ -495,6 +556,7 @@ mod tests {
             approvals: HashSet::new(),
             outcome: Outcome::Working,
             is_told: false,
+            is_of_user: false,
         };
         team.begin_reply(&Prompt::default());
         team.state().children.extend([("team-a".to_owned(), child()), ("team-b".to_owned(), child())]);
@@ -520,6 +582,28 @@ mod tests {
         assert!(team.stop_child("team-b") && !team.stop_child("a"));
         assert_eq!(events.try_iter().last(), Some(end("team-b", true)));
         assert!(matches!(team.wait(&[]).unwrap()[..], [Finding { outcome: Outcome::Failed(_), .. }]));
+    }
+
+    #[test]
+    fn the_user_gives_work_that_the_agent_hears_of_once() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let team = Team::new(std::env::temp_dir(), false, Vec::new(), Duration::from_secs(5), report);
+        let mut missing = super::super::driver::built_in()[0].clone();
+        missing.program = "kraken-no-such-program".into();
+        let work = || Work { title: "Look".into(), prompt: Prompt::default(), earlier: None, knows_mode: true };
+        // Also without a reply.
+        team.assign(missing.clone(), work()).unwrap();
+        let next = || events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Event::SubagentAssigned { id, provider, .. } = next() else { panic!("the row comes first") };
+        assert_eq!(provider, "claude");
+        assert!(matches!(next(), Event::SubagentWork { .. }), "it tells why it could not start");
+        assert_eq!(next(), Event::SubagentEnd { id, failed: true });
+
+        team.begin_reply(&Prompt::default());
+        assert!(team.wait(&[]).unwrap().is_empty(), "the agent of the chat does not wait for it");
+        assert!(team.news().unwrap().contains("not installed"));
+        assert_eq!(team.news(), None);
     }
 
     #[test]

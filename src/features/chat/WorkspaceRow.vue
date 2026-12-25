@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { ArrowDown, ArrowUp, Check, Folder, FolderConnection, X } from "reicon-vue";
+import { Check, Folder, FolderConnection, X } from "reicon-vue";
 import LineCount from "../changes/LineCount.vue";
 import { useGithubStore } from "../git/github-store";
 import PullRequestChip from "../git/PullRequestChip.vue";
@@ -54,7 +54,7 @@ const writtenText = computed(() => {
   return `${written.value.files === 1 ? "1 file" : `${written.value.files} files`} not committed`;
 });
 
-/** New commits here and on the server. Those of a branch that nobody has seen count too. */
+/** New commits here and on the server, in words, because the lines beside them are numbers too. Those of a branch that nobody has seen count too. */
 const apart = computed(() => (chat.worktreeFrom || !sync.value?.remote ? null : sync.value));
 const apartText = computed(() =>
   [apart.value?.ahead && `${apart.value.ahead} to push`, apart.value?.behind && `${apart.value.behind} to pull`]
@@ -229,10 +229,7 @@ function handleKey(event: KeyboardEvent) {
       :title="`Commits: ${apartText}`"
       @click="emit('openChanges')"
     >
-      <span v-if="apart?.ahead" class="count ahead"><ArrowUp :size="12" aria-hidden="true" />{{ apart.ahead }}</span>
-      <span v-if="apart?.behind" class="count behind"
-        ><ArrowDown :size="12" aria-hidden="true" />{{ apart.behind }}</span
-      >
+      {{ apartText }}
     </button>
     <button
       v-if="setup !== undefined"
@@ -334,19 +331,8 @@ function handleKey(event: KeyboardEvent) {
   flex: none;
 }
 
-.ahead {
-  color: var(--text-success);
-}
-
 .behind {
   color: var(--text-running);
-}
-
-.count {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  font-variant-numeric: tabular-nums;
 }
 
 .picker:first-child {

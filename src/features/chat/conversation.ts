@@ -66,6 +66,10 @@ export interface Subagent extends Timed {
   /** The ids that its agent told. Missing when it did not. */
   model?: string;
   effort?: string;
+  /** The user gave it the work, and the agent does not wait for it. */
+  isAssigned?: boolean;
+  /** Where its agent keeps what was said. With it, it can get more work. */
+  session?: string;
   status: "running" | "done" | "failed";
   /** What it did. Missing in chats from before it was kept. */
   parts?: Part[];
@@ -182,6 +186,9 @@ export type AgentEvent =
       language?: string;
     }
   | { type: "subagentStart"; id: string; agent: string; task: string; provider?: string }
+  /** The user gave this work to an agent. */
+  | { type: "subagentAssigned"; id: string; agent: string; task: string; provider: string }
+  | { type: "subagentSession"; id: string; session: string }
   /** Only what is new. */
   | { type: "subagentSetup"; id: string; model?: string; effort?: string }
   | { type: "subagentEnd"; id: string; failed?: boolean }
@@ -196,6 +203,8 @@ export type AgentEvent =
   | { type: "steered" }
   /** It did not take that message after all. */
   | { type: "notSteered" }
+  /** It gave back the message that the chat asked for, unread. */
+  | { type: "takenBack" }
   /** Where the agent keeps what was said. With it, the chat can go on later. */
   | { type: "session"; id: string }
   /** How full the memory of the model is, in tokens. */
@@ -227,6 +236,22 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       const started: Subagent = { id, agent, task, provider, status: "running", startedAt: now, parts: [] };
       if (last?.type === "subagents") last.agents.push(started);
       else message.parts.push({ type: "subagents", agents: [started] });
+      return;
+    }
+    case "subagentAssigned": {
+      const { id, agent, task, provider } = event;
+      const isAssigned = true;
+      const started: Subagent = { id, agent, task, provider, isAssigned, status: "running", startedAt: now, parts: [] };
+      // It can come in the middle of a sentence, which goes on after it.
+      const index = message.parts.length - (last?.type === "text" || last?.type === "thinking" ? 1 : 0);
+      const before = message.parts[index - 1];
+      if (before?.type === "subagents") before.agents.push(started);
+      else message.parts.splice(index, 0, { type: "subagents", agents: [started] });
+      return;
+    }
+    case "subagentSession": {
+      const subagent = subagentsOf(message).find(({ id }) => id === event.id);
+      if (subagent) subagent.session = event.session;
       return;
     }
     case "subagentSetup": {
@@ -403,7 +428,7 @@ export function currentWork(message: AgentMessage): {
   rhythm: Rhythm;
 } {
   if (message.approvals.length > 0) return { label: "Waiting for your answer", detail: "", rhythm: "wait" };
-  const running = subagentsOf(message).filter(({ status }) => status === "running");
+  const running = subagentsOf(message).filter(({ status, isAssigned }) => status === "running" && !isAssigned);
   if (running.length > 0) {
     const count = `${running.length} subagent${running.length === 1 ? "" : "s"}`;
     return {

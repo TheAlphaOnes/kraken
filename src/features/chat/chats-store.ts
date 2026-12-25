@@ -24,6 +24,7 @@ import {
   hasRunning,
   hasRunningTool,
   isOfSubagent,
+  messageText,
   type AgentEvent,
   type AgentMessage,
   type Approval,
@@ -78,6 +79,16 @@ export interface Chat {
   unseen?: "done" | "failed";
   /** The port with the picture of its browser, while that is open. Not saved. */
   browser?: number;
+}
+
+/** Who gets a message in place of the agent of the chat. */
+export interface Assignee {
+  /** The id of the agent. */
+  agent: string;
+  /** The session of an earlier subagent, which goes on. */
+  session?: string;
+  model?: string;
+  effort?: string;
 }
 
 export interface Context {
@@ -178,9 +189,12 @@ export const useChatsStore = defineStore("chats", () => {
 
   // One after the other, so that a deleted chat is not written again.
   let last: Promise<unknown> = Promise.resolve();
+  /** A save that works takes back only this, and not what went wrong elsewhere. */
+  let fileProblem: string | null = null;
   function inOrder(work: () => Promise<void>): Promise<void> {
     const next = last.then(work).catch((reason) => {
-      error.value = reason instanceof Error ? reason.message : String(reason);
+      fileProblem = reason instanceof Error ? reason.message : String(reason);
+      error.value = fileProblem;
     });
     last = next;
     return next;
@@ -199,7 +213,7 @@ export const useChatsStore = defineStore("chats", () => {
       );
       saveTime = performance.now() - start;
       chat.isSaved = true;
-      error.value = null;
+      if (error.value === fileProblem) error.value = null;
     });
   }
 
@@ -485,6 +499,8 @@ export const useChatsStore = defineStore("chats", () => {
   const resting = new Set<string>();
   /** Chats whose reply takes no more messages, so they wait for its end. */
   const closed = new Set<string>();
+  /** The message of each chat that goes to a subagent as soon as the agent gives it back. */
+  const wantedBack = new Map<string, { waiting: string; to: Assignee }>();
   /** Keeps the messages in order, because a large file takes a moment to read. */
   let steering: Promise<unknown> = Promise.resolve();
   /** Who answers in each chat, the last used at the end. */
@@ -608,6 +624,12 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }
 
+  /** The agents that may work for the one of the chat. */
+  function othersOf({ setup }: Chat): string[] {
+    const own = agents.agentOf(setup).id;
+    return agents.kept.map(({ id }) => id).filter((id) => id !== own);
+  }
+
   async function reply(chat: Chat): Promise<void> {
     chat.setup = agents.usable(chat.setup);
     const agent = agents.agentOf(chat.setup);
@@ -626,7 +648,7 @@ export const useChatsStore = defineStore("chats", () => {
         effort,
         mode,
         isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
-        others: agents.kept.map(({ id }) => id).filter((id) => id !== agent.id),
+        others: othersOf(chat),
         signal,
       });
     });
@@ -723,9 +745,17 @@ export const useChatsStore = defineStore("chats", () => {
           closed.add(chat.id);
           continue;
         }
+        if (event.type === "takenBack") {
+          giveWanted(chat);
+          continue;
+        }
         if (event.type === "steered") {
           const read = takeSteered(chat);
           if (!read) continue;
+          if (wantedBack.get(chat.id)?.waiting === read.id) {
+            wantedBack.delete(chat.id);
+            error.value = `${agent} had already read the message, so it was not given to a subagent.`;
+          }
           const part = message;
           if (part.parts.length === 0 && part.approvals.length === 0) {
             // It read several at once, and said nothing between them.
@@ -761,6 +791,7 @@ export const useChatsStore = defineStore("chats", () => {
       message.endedAt = Date.now();
       for (const part of [...earlier, message]) endReply(part, message.endedAt);
       chat.steering = [];
+      giveWanted(chat);
       closed.delete(chat.id);
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
@@ -790,6 +821,7 @@ export const useChatsStore = defineStore("chats", () => {
   function send(id: string, draft: Draft): void {
     const chat = all.get(id);
     if (!chat?.isLoaded) return;
+    error.value = null;
     const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft, sentAt: Date.now() };
     if (chat.isWorking) {
       chat.queue.push(message);
@@ -852,6 +884,72 @@ export const useChatsStore = defineStore("chats", () => {
     steering = attempt;
     if (await attempt) return steerWaiting(chat);
     chat.steering = chat.steering.filter((other) => other !== next.id);
+  }
+
+  /** Gives a waiting message to a subagent. One that the agent already has is asked back first. */
+  async function assign(id: string, waiting: string, to: Assignee): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || wantedBack.has(id)) return;
+    if (!chat.steering.includes(waiting)) return give(chat, waiting, to);
+    wantedBack.set(id, { waiting, to });
+    // Until then it is not known which of them the agent has.
+    await steering;
+    const index = chat.steering.indexOf(waiting);
+    if (index < 0) return giveWanted(chat);
+    try {
+      // When it is too late, the reply tells that it was read.
+      await connections.get(id)?.connection.takeBack(chat.steering.length - 1 - index);
+    } catch (reason) {
+      wantedBack.delete(id);
+      error.value = String(reason);
+    }
+  }
+
+  function giveWanted(chat: Chat): void {
+    const wanted = wantedBack.get(chat.id);
+    if (!wanted) return;
+    wantedBack.delete(chat.id);
+    chat.steering = chat.steering.filter((id) => id !== wanted.waiting);
+    void give(chat, wanted.waiting, wanted.to);
+  }
+
+  /** The message leaves the queue at once, so that the agent of the chat does not get it too. */
+  async function give(chat: Chat, waiting: string, to: Assignee): Promise<void> {
+    const index = chat.queue.findIndex((message) => message.id === waiting);
+    const message = chat.queue[index];
+    if (!message) return;
+    chat.queue = chat.queue.filter((other) => other !== message);
+    try {
+      await hand(chat, message, to);
+    } catch (reason) {
+      chat.queue = [...chat.queue.slice(0, index), message, ...chat.queue.slice(index)];
+      error.value = `The message was not given to a subagent. ${reason instanceof Error ? reason.message : reason}`;
+    }
+    void save(chat.id);
+  }
+
+  /** Gives a message to a subagent that did not wait in the queue. Rejects when that does not work. */
+  async function assignDraft(id: string, draft: Draft, to: Assignee): Promise<void> {
+    const chat = all.get(id);
+    if (chat) await hand(chat, { id: crypto.randomUUID(), role: "user", ...draft }, to);
+  }
+
+  async function hand(chat: Chat, message: UserMessage, to: Assignee): Promise<void> {
+    if (message.command) throw new Error("A command only works for the agent of the chat.");
+    // Not the one of a setup that changed meanwhile, which would end the reply.
+    const connection = connections.get(chat.id)?.connection ?? connect(chat);
+    await connection.assign([...chat.messages, message], {
+      agent: to.agent,
+      title: messageText(message).trim() || chatTitle([message]),
+      earlier: to.session,
+      model: to.model ?? null,
+      effort: to.effort ?? null,
+      mode: chat.setup.mode,
+      isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
+      others: othersOf(chat),
+    });
+    message.attachments.forEach(releasePreview);
+    error.value = null;
   }
 
   function hurry(id: string): void {
@@ -972,6 +1070,8 @@ export const useChatsStore = defineStore("chats", () => {
     send,
     sendInstead,
     sendNow,
+    assign,
+    assignDraft,
     replaceWaiting,
     moveWaitingUp,
     ownWorktree,

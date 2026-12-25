@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { nextTick } from "vue";
-import { ArrowUp, ChevronUp, Clock, Edit, X } from "reicon-vue";
+import { ArrowUp, ChevronUp, Clock, Edit, UserAdd, X } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import { messageText, type UserMessage } from "./conversation";
 
 /** What the user sent while the agent worked, on top of the message box. */
-const { messages, steering, isWorking } = defineProps<{
+const { messages, steering, isWorking, canTakeBack } = defineProps<{
   messages: readonly UserMessage[];
   /** The ids of those that the agent has and did not read yet. */
   steering: readonly string[];
   isWorking: boolean;
+  /** The agent can give back what it did not read yet. */
+  canTakeBack: boolean;
 }>();
 const emit = defineEmits<{
   send: [id: string];
   moveUp: [id: string];
+  /** To a subagent. The menu opens at the button. */
+  assign: [id: string, button: HTMLElement];
   edit: [message: UserMessage];
   remove: [id: string];
 }>();
@@ -44,6 +48,14 @@ const nameOf = (message: UserMessage) =>
         :icon="ChevronUp"
         label="Move up"
         @click="moveUp(message.id, $event)"
+      />
+      <IconButton
+        v-if="!message.command && (canTakeBack || !isGiven(message))"
+        small
+        :icon="UserAdd"
+        label="Give to a subagent"
+        aria-haspopup="menu"
+        @click="emit('assign', message.id, $event.currentTarget as HTMLElement)"
       />
       <IconButton
         small

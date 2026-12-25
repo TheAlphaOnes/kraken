@@ -128,11 +128,30 @@ export interface Listener {
   problem: (message: string) => void;
 }
 
+/** What the user gives to another agent, or to one more of the same kind. */
+export interface Assignment {
+  /** The id of the agent that does it. */
+  agent: string;
+  title: string;
+  /** The id of a session to go on with. */
+  earlier?: string;
+  model: string | null;
+  effort: string | null;
+  /** Those of the chat. */
+  mode: string | null;
+  isRisky: boolean;
+  others: string[];
+}
+
 /** One chat with an agent. It may remember what was said before. */
 export interface Connection {
   answer: Answer;
   /** Sends the last message into the reply that is being written. False when the agent has to stop for that. */
   steer: (messages: readonly Message[]) => Promise<boolean>;
+  /** Asks for a message that the agent did not read yet, by how many came after it. */
+  takeBack: (later: number) => Promise<boolean>;
+  /** Gives the last message to a subagent, also between two replies. Rejects when that cannot start. */
+  assign: (messages: readonly Message[], assignment: Assignment) => Promise<void>;
   /** The reply that the agent began by itself. */
   goOn: (signal: AbortSignal) => AsyncIterable<AgentEvent>;
   /** Such a reply waits to be read. */
@@ -150,6 +169,8 @@ export interface Agent {
   accountOf?: string;
   /** It can read a message in the middle of its reply. */
   canSteer: boolean;
+  /** It can give such a message back until it has read it. */
+  canTakeBack: boolean;
   /** What an agent runs that the user added. Missing for those of the app. */
   command?: string;
   /** An SVG in one color. Missing for those of the app, which have their own logos. */
