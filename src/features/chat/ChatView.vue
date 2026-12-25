@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { Add, Globe } from "reicon-vue";
+import { Add, Globe, Magnifier } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
-import { hasMainModifier } from "../../lib/platform";
+import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import type { Touched } from "../project/git-api";
@@ -62,21 +62,41 @@ onBeforeUnmount(() => keepPlace(isFollowing.value));
 const finder = useTemplateRef<InstanceType<typeof FindInChat>>("finder");
 const isFinding = shallowRef(false);
 
-async function openFind(event: KeyboardEvent) {
+async function openFind(text?: string) {
+  await showAll(); // Only what is in the page can be found.
+  isFinding.value = true;
+  await nextTick();
+  finder.value?.focus(text);
+}
+
+function handleKey(event: KeyboardEvent) {
   if (event.code !== "KeyF" || !hasMainModifier(event) || event.shiftKey || event.altKey) return;
   if (!content.value || chat.messages.length === 0) return;
   event.preventDefault();
-  await showAll(); // Only what is in the page can be found.
-  if (isFinding.value) finder.value?.focus();
-  isFinding.value = true;
+  void openFind();
 }
 
 function closeFind() {
   isFinding.value = false;
   composer.value?.focus();
 }
-onMounted(() => window.addEventListener("keydown", openFind));
-onBeforeUnmount(() => window.removeEventListener("keydown", openFind));
+onMounted(() => {
+  window.addEventListener("keydown", handleKey);
+  // What the search in the left sidebar found here.
+  watch(
+    [() => chats.wanted, () => chat.isLoaded],
+    async ([wanted, isLoaded]) => {
+      if (wanted?.chat !== chat.id || !isLoaded) return;
+      chats.wanted = null;
+      // The new message box takes the focus one frame after it is there.
+      await nextTick();
+      await new Promise(requestAnimationFrame);
+      void openFind(wanted.text);
+    },
+    { immediate: true, flush: "post" },
+  );
+});
+onBeforeUnmount(() => window.removeEventListener("keydown", handleKey));
 const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(paths));
 
 async function send(draft: Draft) {
@@ -180,7 +200,10 @@ function startNew() {
       <h1 class="title" :title="chat.title">
         {{ chat.title }}
       </h1>
-      <IconButton class="new" :icon="Add" label="New chat" @click="startNew" />
+      <span class="buttons">
+        <IconButton :icon="Magnifier" label="Find in this chat" :shortcut="shortcutLabel('F')" @click="openFind()" />
+        <IconButton :icon="Add" label="New chat" @click="startNew" />
+      </span>
     </header>
     <FindInChat v-if="isFinding" ref="finder" class="finder" :content="content" @go="leave" @close="closeFind" />
     <div ref="scroller" class="scroller" @scroll.passive="(onScroll(), showEarlier())">
@@ -298,7 +321,7 @@ function startNew() {
 }
 
 /* The text must not block moving the window. */
-.header > :not(.new) {
+.header > :not(.buttons) {
   pointer-events: none;
 }
 
@@ -318,7 +341,8 @@ function startNew() {
   text-overflow: ellipsis;
 }
 
-.new {
+.buttons {
+  display: flex;
   margin-left: auto;
 }
 
