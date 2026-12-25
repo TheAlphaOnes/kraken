@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplate
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Gear, Refresh, User, UserAdd } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
+import { hasKeys, isBeside } from "../../ui/beside";
 import { isCovered } from "../../ui/covers";
 import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
 import IconButton from "../../ui/IconButton.vue";
@@ -22,6 +23,7 @@ const settings = useSettingsStore();
 const { active, isShown, pressed, profile, profiles } = storeToRefs(store);
 const { openPath } = storeToRefs(useProjectStore());
 
+const root = useTemplateRef<HTMLElement>("root");
 const room = useTemplateRef<HTMLElement>("room");
 const field = useTemplateRef<HTMLInputElement>("field");
 const typed = shallowRef("");
@@ -118,7 +120,7 @@ function handleKey(code: string): boolean {
 }
 
 function handleShortcut(event: KeyboardEvent) {
-  if (!hasMainModifier(event) || event.altKey || event.shiftKey || !isShown.value) return;
+  if (!hasMainModifier(event) || event.altKey || event.shiftKey || !isShown.value || !hasKeys(root.value, event)) return;
   if (!handleKey(event.code)) return;
   event.preventDefault();
   event.stopPropagation();
@@ -174,7 +176,8 @@ onMounted(() => {
   window.addEventListener("keydown", handleShortcut, { capture: true });
   frame = requestAnimationFrame(follow);
   timer = window.setInterval(() => isShown.value && active.value && void store.look(active.value.id), LOOK_EVERY);
-  if (!hasPage.value) void toField();
+  // Beside a chat, the user may be writing there.
+  if (!hasPage.value && !isBeside(root.value)) void toField();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleShortcut, { capture: true });
@@ -184,7 +187,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="web" aria-label="Web">
+  <section ref="root" class="web" aria-label="Web">
     <header class="bar">
       <IconButton
         small

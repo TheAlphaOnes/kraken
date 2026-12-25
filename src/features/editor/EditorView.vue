@@ -3,6 +3,7 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, useTemplateRef, watch } from "vue";
 import { hasMainModifier, isMac } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
+import { hasKeys } from "../../ui/beside";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
@@ -20,6 +21,7 @@ const { active, error, pendingClose, target } = storeToRefs(openFiles);
 const { save, reload, requestClose, close, storeSoon } = openFiles;
 
 const settings = useSettingsStore();
+const root = useTemplateRef<HTMLElement>("root");
 const pane = useTemplateRef<InstanceType<typeof EditorPane>>("pane");
 const isMedia = computed(() => active.value !== undefined && mediaKind(active.value.path) !== null);
 const hasPage = computed(
@@ -44,7 +46,7 @@ async function inText(action: (pane: InstanceType<typeof EditorPane>) => unknown
 }
 
 function handleShortcut(event: KeyboardEvent) {
-  if (!active.value) return;
+  if (!active.value || !hasKeys(root.value, event)) return;
   const { path } = active.value;
   const { code, altKey, shiftKey } = event;
   const main = hasMainModifier(event);
@@ -72,7 +74,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 </script>
 
 <template>
-  <section class="editor" aria-label="Editor">
+  <section ref="root" class="editor" aria-label="Editor">
     <p v-if="error" class="notice problem" role="alert">{{ error }}</p>
     <div v-if="active?.issue === 'changed'" class="notice" role="alert">
       <span class="message">Another program changed this file, and you have unsaved changes.</span>
@@ -132,6 +134,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   align-items: center;
   padding-inline: var(--space-3);
   pointer-events: none;
+}
+
+/* The sidebar has the name of the file above it, and its list one step back. */
+[data-beside] .tabs-place {
+  display: none;
 }
 
 .tabs-place > * {

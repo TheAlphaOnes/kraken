@@ -7,6 +7,9 @@ import TaskList from "./TaskList.vue";
 import { useTaskTerminalsStore } from "./task-terminals-store";
 import { titleOf, useTerminalsStore } from "./terminals-store";
 
+/** The user wants to see a terminal, and not only the list. */
+const emit = defineEmits<{ open: [] }>();
+
 const terminals = useTerminalsStore();
 const tasks = useTaskTerminalsStore();
 const { tabs, activeId, shownTask } = storeToRefs(terminals);
@@ -31,12 +34,12 @@ const items = computed(() =>
         :shortcut="shortcutLabel('T', { shift: !isMac })"
         :items="items"
         :active-id="activeId === null || tasks.shownId ? null : String(activeId)"
-        @create="open"
-        @select="activate(Number($event))"
+        @create="(open(), emit('open'))"
+        @select="(activate(Number($event)), emit('open'))"
         @remove="requestClose(Number($event))"
       />
     </div>
-    <TaskList :active-key="shownTask" />
+    <TaskList :active-key="shownTask" @open="emit('open')" />
   </div>
 </template>
 

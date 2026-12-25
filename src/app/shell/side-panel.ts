@@ -2,13 +2,18 @@ import { onScopeDispose, readonly, shallowRef, watch } from "vue";
 
 export type PanelSide = "left" | "right";
 
-export const PANEL_LIMITS = { min: 200, max: 420 } as const;
+/** `share` is that of the window. The right one also holds a terminal, a page or a file. */
+export const PANEL_LIMITS: Record<PanelSide, { min: number; max: number; share: number }> = {
+  left: { min: 200, max: 420, share: 0.3 },
+  right: { min: 200, max: 760, share: 0.5 },
+};
 const DEFAULT_WIDTH: Record<PanelSide, number> = { left: 260, right: 300 };
 /** How long the pointer may be away before a hovered panel closes. */
 const LEAVE_DELAY = 200;
 
-export function clampPanelWidth(width: number): number {
-  return Math.round(Math.min(PANEL_LIMITS.max, Math.max(PANEL_LIMITS.min, width)));
+export function clampPanelWidth(side: PanelSide, width: number): number {
+  const { min, max } = PANEL_LIMITS[side];
+  return Math.round(Math.min(max, Math.max(min, width)));
 }
 
 function readSaved(key: string): { open?: unknown; width?: unknown } {
@@ -27,7 +32,7 @@ export function useSidePanel(side: PanelSide) {
 
   const open = shallowRef(typeof saved.open === "boolean" ? saved.open : true);
   const width = shallowRef(
-    Number.isFinite(saved.width) ? clampPanelWidth(saved.width as number) : DEFAULT_WIDTH[side],
+    Number.isFinite(saved.width) ? clampPanelWidth(side, saved.width as number) : DEFAULT_WIDTH[side],
   );
 
   // A close that just happened should not be undone by a pointer that is still at the edge.
@@ -75,7 +80,7 @@ export function useSidePanel(side: PanelSide) {
       if (!open.value) closedAt = Date.now();
     },
     resize: (next: number) => {
-      width.value = clampPanelWidth(next);
+      width.value = clampPanelWidth(side, next);
     },
     resetWidth: () => {
       width.value = DEFAULT_WIDTH[side];

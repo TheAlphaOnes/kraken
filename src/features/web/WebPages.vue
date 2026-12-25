@@ -5,6 +5,9 @@ import { shortcutLabel } from "../../lib/platform";
 import SessionList from "../../ui/SessionList.vue";
 import { titleOf, useWebStore } from "./web-store";
 
+/** The user wants to see a page, and not only the list. */
+const emit = defineEmits<{ open: [] }>();
+
 const store = useWebStore();
 const { pages, active, profiles } = storeToRefs(store);
 const items = computed(() =>
@@ -25,8 +28,8 @@ const items = computed(() =>
     :shortcut="shortcutLabel('T')"
     :items="items"
     :active-id="active?.id ?? null"
-    @create="store.create()"
-    @select="store.activate"
+    @create="(store.create(), emit('open'))"
+    @select="(store.activate($event), emit('open'))"
     @remove="store.close"
   />
 </template>

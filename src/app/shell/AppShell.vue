@@ -105,9 +105,7 @@ defineExpose({
       <div class="ghost" aria-hidden="true">
         <img :src="banner" alt="" draggable="false" />
       </div>
-      <div class="panel-body">
-        <slot name="right"><div class="panel-header" data-tauri-drag-region /></slot>
-      </div>
+      <div class="panel-apps"><slot name="right" :is-open="rightOpen && hasRight" /></div>
     </SidePanel>
 
     <!-- A closed sidebar opens when the pointer reaches its edge of the window. -->
@@ -159,6 +157,12 @@ defineExpose({
   /* Always has the place of the thin scrollbar, so that the width stays still when the
      list grows. WebKit would keep 17px for it with `scrollbar-gutter`. */
   overflow-y: scroll;
+}
+
+/* Each app scrolls by itself. */
+.panel-apps {
+  flex: 1;
+  min-height: 0;
 }
 
 /* The bottom-right tentacles, faint behind the panel's content. */

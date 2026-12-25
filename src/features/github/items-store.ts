@@ -22,17 +22,20 @@ export const useItemsStore = defineStore("githubItems", () => {
   /** Comments that are not sent yet, by the address of what they are about. */
   const unsent = new Map<string, string>();
 
-  function listOf(kind: ItemKind, which: Which): ItemList {
-    return lists.get(`${kind} ${which}`) ?? { items: [], problems: [], isLooking: true };
+  /** The list of one project is another one than that of all. */
+  const keyOf = (kind: ItemKind, which: Which, only = "") => `${kind} ${which} ${only}`;
+
+  function listOf(kind: ItemKind, which: Which, only?: string): ItemList {
+    return lists.get(keyOf(kind, which, only)) ?? { items: [], problems: [], isLooking: true };
   }
 
-  async function look(kind: ItemKind, which: Which): Promise<void> {
-    const key = `${kind} ${which}`;
+  async function look(kind: ItemKind, which: Which, only?: string): Promise<void> {
+    const key = keyOf(kind, which, only);
     const before = lists.get(key);
     if (before?.isLooking) return;
-    const change = (part: Partial<ItemList>) => lists.set(key, { ...listOf(kind, which), ...part });
+    const change = (part: Partial<ItemList>) => lists.set(key, { ...listOf(kind, which, only), ...part });
     change({ isLooking: true });
-    const places = projects.projects.filter(({ isMissing }) => !isMissing).map(({ path }) => path);
+    const places = only ? [only] : projects.projects.filter(({ isMissing }) => !isMissing).map(({ path }) => path);
     const known = new Map(places.map((path) => [path, before?.items.filter(({ project }) => project === path) ?? []]));
     const failed = new Set<string>();
     await Promise.all(

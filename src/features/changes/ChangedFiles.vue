@@ -18,7 +18,7 @@ import ScopePicker from "./ScopePicker.vue";
 
 /** The right sidebar of the changes: the files of the next commit, and its message. */
 const { agent } = defineProps<{ agent?: string }>();
-const emit = defineEmits<{ ask: [text: string] }>();
+const emit = defineEmits<{ ask: [text: string]; open: [] }>();
 
 const changes = useChangesStore();
 const publish = usePublishStore();
@@ -125,7 +125,7 @@ function handleKey(event: KeyboardEvent, file: Change) {
           :class="{ active: file === active, removed: file.kind === 'removed' }"
           :aria-current="file === active ? 'true' : undefined"
           :title="file.from ? `${file.from} → ${file.path}` : file.path"
-          @click="chosen = file.path"
+          @click="((chosen = file.path), emit('open'))"
           @keydown="handleKey($event, file)"
         >
           <FileIcon class="icon" :name="baseName(file.path)" />

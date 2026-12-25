@@ -47,11 +47,8 @@ function startDrag(event: PointerEvent) {
   resizing.value = true;
 }
 
-// The panel never renders wider than this share of the window (see the CSS).
-const MAX_WINDOW_SHARE = 0.3;
-
 function fitToWindow(next: number): number {
-  return Math.min(clampPanelWidth(next), Math.round(window.innerWidth * MAX_WINDOW_SHARE));
+  return Math.min(clampPanelWidth(side, next), Math.round(window.innerWidth * PANEL_LIMITS[side].share));
 }
 
 // Writes the width straight to the element, so a drag does not re-render Vue.
@@ -81,7 +78,7 @@ function resizeByKey(event: KeyboardEvent) {
     ref="panel"
     class="side-panel"
     :class="[side, { closed: !open, resizing }]"
-    :style="{ '--panel-width': `${width}px` }"
+    :style="{ '--panel-width': `${width}px`, '--most': `${PANEL_LIMITS[side].share * 100}vw` }"
     :aria-label="label"
     :inert="!open"
   >
@@ -95,8 +92,8 @@ function resizeByKey(event: KeyboardEvent) {
       aria-orientation="vertical"
       :aria-label="`Resize ${label.toLowerCase()}`"
       :aria-valuenow="width"
-      :aria-valuemin="PANEL_LIMITS.min"
-      :aria-valuemax="PANEL_LIMITS.max"
+      :aria-valuemin="PANEL_LIMITS[side].min"
+      :aria-valuemax="PANEL_LIMITS[side].max"
       @pointerdown="startDrag"
       @pointermove="moveDrag"
       @lostpointercapture="endDrag"
@@ -108,7 +105,7 @@ function resizeByKey(event: KeyboardEvent) {
 
 <style scoped>
 .side-panel {
-  --resolved-width: min(var(--panel-width), 30vw);
+  --resolved-width: min(var(--panel-width), var(--most));
   --closed-width: var(--space-2);
   position: relative;
   flex: none;

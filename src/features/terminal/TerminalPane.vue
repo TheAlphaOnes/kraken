@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import { isBeside } from "../../ui/beside";
 import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier, isMac } from "../../lib/platform";
 import { clampFontSize, useSettingsStore } from "../../lib/settings";
@@ -318,6 +319,8 @@ function release(event: PointerEvent): void {
 }
 
 function scroll(event: WheelEvent): void {
+  // Sideways is for the sidebar, which goes to its next app.
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
   event.preventDefault();
   if (!renderer || event.ctrlKey) return;
   const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 1 : ratio() / renderer.cell.height;
@@ -411,7 +414,8 @@ onMounted(async () => {
   window.addEventListener("keyup", releaseShortcutKey);
   resizes.observe(host.value);
   attach();
-  focus();
+  // Beside a chat, the user may be writing there.
+  if (!isBeside(host.value)) focus();
 });
 
 watch(
@@ -419,7 +423,7 @@ watch(
   () => {
     header.value = null;
     attach();
-    focus();
+    if (!isBeside(host.value)) focus();
   },
   // The pane is hidden, and cannot take the focus, until the first terminal is there.
   { flush: "post" },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import type { ThemedToken } from "shiki";
-import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { MessagePlus, Undo } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import CheckBox from "../../ui/CheckBox.vue";
@@ -195,11 +195,7 @@ const edit = ({ id, path, line }: Comment) => (editing.value = { id, path, line 
 const remove = ({ id, path, line }: Comment) => changes.comment(path, line, "", id);
 const editedText = computed(() => comments.value.find(({ id }) => id === editing.value?.id)?.text);
 
-onMounted(() => {
-  changes.isShown = true;
-  scroller.value?.focus({ preventScroll: true });
-});
-onBeforeUnmount(() => (changes.isShown = false));
+onMounted(() => scroller.value?.focus({ preventScroll: true }));
 
 const SIGNS = { same: "", added: "+", removed: "−" };
 </script>
@@ -427,7 +423,7 @@ const SIGNS = { same: "", added: "+", removed: "−" };
   padding-inline: var(--space-2);
   outline: none;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
 }
 
 .line {
@@ -595,5 +591,11 @@ kbd {
   color: var(--text-secondary);
   font: 11px/18px var(--font-ui);
   text-align: center;
+}
+
+/* The sidebar has the name of the file above it, and no room for the keys. */
+[data-beside] .header,
+[data-beside] .keys {
+  display: none;
 }
 </style>
