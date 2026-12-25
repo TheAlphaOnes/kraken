@@ -11,6 +11,7 @@ import {
   ChatPlus,
   ChevronDown,
   ChevronRight,
+  Clock,
   Folder,
   FolderAdd,
   FolderOpen,
@@ -30,7 +31,6 @@ import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
-import { useSidebarStore } from "./sidebar-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
 import { projectApi, type CloneSnapshot, type CloneStage, type Match, type ProjectInfo } from "../features/project/api";
 import { useCloneStore } from "../features/project/clone-store";
@@ -42,6 +42,8 @@ import Button from "../ui/Button.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import ContextMenu, { type MenuItem } from "../ui/ContextMenu.vue";
 import IconButton from "../ui/IconButton.vue";
+import { useSidebarStore } from "./sidebar-store";
+import { useDraggedRows } from "./use-dragged-rows";
 
 /** The user wants to see a chat, or the project that is now open. */
 const emit = defineEmits<{ chat: []; project: [] }>();
@@ -108,7 +110,15 @@ watch(
 
 const available = computed(() => new Set(projects.value.filter(({ isMissing }) => !isMissing).map(({ path }) => path)));
 
-const allSessions = computed(() => chats.allChats().filter((chat) => available.value.has(chat.project)));
+/** The order while the user drags a session, so that an answer does not move the others. */
+const heldOrder = shallowRef<string[]>();
+
+const allSessions = computed(() =>
+  sidebar.arrange(
+    chats.allChats().filter((chat) => available.value.has(chat.project)),
+    heldOrder.value,
+  ),
+);
 
 /** A project whose sessions fill the list, like a folder that opens in place. */
 const projectFilter = shallowRef<string | null>(null);
@@ -231,6 +241,33 @@ const archivedRows = computed(() =>
     return project ? [{ chat, project }] : [];
   }),
 );
+
+/** The results of a search and the archive have an order of their own. */
+const canMove = computed(() => !sidebar.showArchived && !query.value.trim());
+
+const sessionIds = () => allSessions.value.map(({ id }) => id);
+
+const list = useTemplateRef<HTMLElement>("list");
+const { dragged, press, rearrange } = useDraggedRows(list, {
+  start: () => (heldOrder.value = sessionIds()),
+  end: (move) => {
+    if (move) sidebar.place(sessionIds(), move.id, move.side, move.other);
+    heldOrder.value = undefined;
+  },
+});
+
+/** Alt with an arrow moves a session by one, as the pointer does. */
+async function moveByKey(event: KeyboardEvent, chat: Chat) {
+  const by = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+  if (!by || !event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || !canMove.value) return;
+  event.preventDefault();
+  const button = event.currentTarget as HTMLElement;
+  const other = rows.value[rows.value.findIndex((row) => row.chat.id === chat.id) + by];
+  if (!other || dragged.value) return;
+  await rearrange(() => sidebar.place(sessionIds(), chat.id, by < 0 ? "before" : "after", other.chat.id));
+  button.focus(); // An element that moves in the page loses it.
+  button.scrollIntoView({ block: "nearest" });
+}
 
 const showsSearch = computed(() => projects.value.length > 1 || allSessions.value.length > 1 || query.value);
 
@@ -417,6 +454,9 @@ function chatMenu(event: MouseEvent, chat: Chat) {
     { label: "Rename", icon: Pen, run: () => void startRename(chat) },
     ...copies,
     archiveAction(chat),
+    ...(canMove.value && sidebar.order.length > 0
+      ? [{ label: "Sort all by time", icon: Clock, run: () => void rearrange(sidebar.sortByTime) }]
+      : []),
     { label: "Delete", icon: Trash2, isDanger: true, run: () => (removing.value = { type: "chat", chat }) },
   ]);
 }
@@ -491,9 +531,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
           >
             Open
           </button>
-          <button v-else type="button" class="clone-action" @click="cloneAction(clones.retry(clone.id))">
-            Retry
-          </button>
+          <button v-else type="button" class="clone-action" @click="cloneAction(clones.retry(clone.id))">Retry</button>
           <IconButton
             v-if="clone.phase !== 'running'"
             small
@@ -525,7 +563,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
       Nothing matches your search.
     </p>
 
-    <ul class="list">
+    <ul ref="list" class="list" :class="{ dragging: dragged }">
       <li v-for="project in emptyProjects" :key="project.path" class="project-item">
         <div
           class="row project-row"
@@ -548,7 +586,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
               :label="`New chat in ${project.name}`"
               @click="createChat(project.path)"
             />
-            <IconButton small :icon="MoreH" :label="`Actions for ${project.name}`" @click="projectMenu($event, project)" />
+            <IconButton
+              small
+              :icon="MoreH"
+              :label="`Actions for ${project.name}`"
+              @click="projectMenu($event, project)"
+            />
           </span>
         </div>
       </li>
@@ -558,7 +601,13 @@ function rhythmOf({ messages }: Chat): Rhythm {
           Only {{ project.name }}
         </button>
       </li>
-      <li v-for="{ chat, project } in rows" :key="chat.id" class="session-item">
+      <li
+        v-for="{ chat, project } in rows"
+        :key="chat.id"
+        class="session-item"
+        :class="{ dragged: chat.id === dragged }"
+        :data-row="chat.id"
+      >
         <div
           class="row session"
           :class="{ active: chat.project === openPath && chat.id === chats.active?.id && !chats.shownSubagent }"
@@ -588,6 +637,9 @@ function rhythmOf({ messages }: Chat): Rhythm {
               class="open"
               :title="`${chat.title}\n${setupOf(chat)}`"
               :aria-current="chat.id === chats.active?.id ? 'true' : undefined"
+              :aria-keyshortcuts="canMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
+              @pointerdown="canMove && press($event, chat.id)"
+              @keydown="moveByKey($event, chat)"
               @click="
                 openChat(chat);
                 toggleSubagents(chat);
@@ -692,7 +744,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
       <li v-if="hiddenCount > 0" class="more-item">
         <button type="button" class="row more" @click="showingAll = true">
           <ChevronDown :size="14" aria-hidden="true" />
-          {{ hiddenCount }} older sessions
+          {{ hiddenCount }} {{ sidebar.order.length > 0 ? "more" : "older" }} sessions
         </button>
       </li>
     </ul>
@@ -815,6 +867,24 @@ function rhythmOf({ messages }: Chat): Rhythm {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   min-width: 0;
+}
+
+/* It lies above the others while the user drags it, so nothing may show through. */
+.session-item.dragged {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--radius-medium);
+  background: var(--bg-raised);
+}
+
+.list.dragging,
+.list.dragging * {
+  cursor: grabbing;
+}
+
+/* The pointer passes over the others without choosing them. */
+.list.dragging .session-item {
+  pointer-events: none;
 }
 
 /* Rows */
