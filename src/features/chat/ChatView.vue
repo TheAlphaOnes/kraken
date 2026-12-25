@@ -177,7 +177,9 @@ function startNew() {
     :subagent="subagent"
     :chat-title="chat.title"
     :provider="chat.setup.agent"
+    :problem="chats.error"
     @close="chats.shownSubagent = null"
+    @stop="chats.stopSubagent(chat.id, subagent.id)"
   />
   <BrowserPage
     v-else-if="chat.browser && chats.isBrowserShown"
@@ -229,6 +231,7 @@ function startNew() {
             @reply="composer?.reply({ agent: message.agent, text: $event })"
             @branch="chats.branch(chat.id, message.id)"
             @open-subagent="chats.showSubagent(chat, $event)"
+            @stop-subagent="chats.stopSubagent(chat.id, $event)"
           />
         </template>
       </div>

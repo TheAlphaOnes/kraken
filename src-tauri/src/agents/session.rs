@@ -83,6 +83,12 @@ impl Session {
         })
     }
 
+    pub fn stop_subagent(&self, id: &str) -> Result<(), String> {
+        let mut is_asked = false;
+        self.with(|protocol, out| is_asked = protocol.stop_subagent(id, out))?;
+        if is_asked { Ok(()) } else { Err(format!("{} cannot stop one subagent alone, or it has already ended.", self.name)) }
+    }
+
     pub fn task_output(&self, id: &str) -> Result<String, String> {
         self.tasks.output(id)
     }
@@ -170,6 +176,8 @@ mod tests {
     /// `KRAKEN_AGENT=antigravity KRAKEN_EFFORT=low cargo test real_turn -- --ignored --nocapture`
     /// `KRAKEN_TEAM=codex` lets it use Codex, and `KRAKEN_PROMPT` asks something else.
     /// `KRAKEN_STAY=20` waits so many seconds for the background tasks after the reply, then stops them.
+    /// `KRAKEN_STOP=5` stops the reply so many seconds after a subagent began, which has to go on. With `KRAKEN_STAY`,
+    /// what still works after that time is stopped alone.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -204,10 +212,30 @@ mod tests {
                 ..Prompt::default()
             })
             .unwrap();
+        let mut stop = std::env::var("KRAKEN_STOP").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
+        let (began, mut stop_at) = (std::time::Instant::now(), None);
+        let mut subagents = std::collections::HashSet::new();
+        let follow = |subagents: &mut std::collections::HashSet<String>, event: &Event| match event {
+            Event::SubagentStart { id, .. } => drop(subagents.insert(id.clone())),
+            Event::SubagentEnd { id, .. } => drop(subagents.remove(id)),
+            _ => {}
+        };
         loop {
-            let event = events.recv_timeout(Duration::from_secs(90)).expect("the agent went silent");
-            println!("{event:?}");
+            let left = stop_at.map_or(Duration::from_secs(90), |at: std::time::Instant| at.saturating_duration_since(std::time::Instant::now()));
+            let event = match events.recv_timeout(left) {
+                Ok(event) => event,
+                Err(_) if stop_at.take().is_some() => {
+                    println!("{:.1} --- stop", began.elapsed().as_secs_f32());
+                    team.stop();
+                    session.stop().unwrap();
+                    continue;
+                }
+                Err(_) => panic!("the agent went silent"),
+            };
+            println!("{:.1} {event:?}", began.elapsed().as_secs_f32());
+            follow(&mut subagents, &event);
             match event {
+                Event::SubagentStart { .. } if stop.is_some() => stop_at = stop.take().map(|stop| std::time::Instant::now() + stop),
                 Event::Tasks { tasks: known, .. } => tasks = known,
                 Event::Approval(approval) => {
                     // The first option of every question.
@@ -227,10 +255,19 @@ mod tests {
         for (time, has_to_stop) in [(stay, true), (Duration::from_secs(10), false)] {
             let end = std::time::Instant::now() + time;
             while let Ok(event) = events.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
-                println!("later: {event:?}");
+                println!("{:.1} later: {event:?}", began.elapsed().as_secs_f32());
+                follow(&mut subagents, &event);
+                if let Event::Approval(approval) = &event
+                    && !team.answer(&approval.id, &Choice::Once).unwrap()
+                {
+                    session.answer(&approval.id, Choice::Once).unwrap();
+                }
                 if let Event::Tasks { tasks: known, .. } = event {
                     tasks = known;
                 }
+            }
+            for id in subagents.iter().filter(|_| has_to_stop) {
+                println!("stop {id} alone: {:?}", if team.stop_child(id) { Ok(()) } else { session.stop_subagent(id) });
             }
             for task in tasks.iter().filter(|task| has_to_stop && task.ended_at.is_none()) {
                 println!("output of {}: {:?}", task.title, session.task_output(&task.id));
@@ -243,5 +280,6 @@ mod tests {
             }
         }
         assert!(tasks.iter().all(|task| task.ended_at.is_some()), "{tasks:?}");
+        assert!(subagents.is_empty(), "{subagents:?}");
     }
 }

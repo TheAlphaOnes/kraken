@@ -1,5 +1,5 @@
 //! The other agents that may work for the agent of a chat, as its subagents.
-//! They live as long as the reply that started them, and can start none themselves.
+//! They go on after the reply that started them, and end with the chat. They can start none themselves.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -71,7 +71,7 @@ pub struct Team {
     /// To the chat.
     report: Report,
     state: Mutex<State>,
-    /// Someone ended, or the reply did.
+    /// A child ended, or the reply did.
     changed: Condvar,
     listings: Mutex<HashMap<String, Arc<Listing>>>,
     /// The servers of the user, for its children.
@@ -83,8 +83,10 @@ pub type Bridges = Box<dyn Fn(&Arc<Team>, &Driver) -> Vec<Bridge> + Send + Sync>
 
 #[derive(Default)]
 struct State {
-    /// Only then is anybody interested in what happens.
+    /// Only then can the agent start others.
     is_replying: bool,
+    /// How many replies ended. Nobody hears the answer to a call from before.
+    ends: u32,
     is_risky: bool,
     /// Only looks and plans.
     is_planning: bool,
@@ -105,6 +107,8 @@ struct Child {
     has_used_tool: bool,
     approvals: HashSet<String>,
     outcome: Outcome,
+    /// The agent of the chat knows the outcome.
+    is_told: bool,
 }
 
 /// Tells the ids of the children from those of the agent of the chat.
@@ -146,7 +150,7 @@ impl Team {
         state.is_replying = true;
         state.is_risky = prompt.is_risky;
         state.is_planning = prompt.mode.as_deref() == Some(PLAN);
-        state.children.clear();
+        state.children.retain(|_, child| !child.is_told);
         state.hidden_tools.clear();
     }
 
@@ -159,7 +163,8 @@ impl Team {
                 return;
             }
             Event::ToolStart { id, .. } | Event::ToolEnd { id, .. } if state.hidden_tools.contains(id) => return,
-            Event::Done | Event::Failed { .. } | Event::Exited { .. } => self.end_children(&mut state),
+            Event::Done | Event::Failed { .. } => self.end_reply(&mut state),
+            Event::Exited { .. } => self.end_children(&mut state),
             // It works by itself, in the way that the last message allowed.
             Event::Woke => state.is_replying = true,
             _ => {}
@@ -168,26 +173,42 @@ impl Team {
         (self.report)(event);
     }
 
-    /// The user stopped the reply. What the children still say is not wanted.
+    /// The user stopped the reply. The children go on.
     pub fn stop(&self) {
-        self.end_children(&mut self.state());
+        self.end_reply(&mut self.state());
+    }
+
+    /// False when there is no such child.
+    pub fn stop_child(&self, id: &str) -> bool {
+        let mut state = self.state();
+        self.end(&mut state, id, Outcome::Failed("The user stopped it.".to_owned()));
+        state.children.contains_key(id)
+    }
+
+    fn end_reply(&self, state: &mut State) {
+        state.is_replying = false;
+        state.ends += 1;
+        self.changed.notify_all();
     }
 
     fn end_children(&self, state: &mut State) {
-        state.is_replying = false;
         for child in state.children.values_mut() {
             child.session = None;
             if child.outcome == Outcome::Working {
                 child.outcome = Outcome::Failed("It was stopped.".to_owned());
             }
         }
-        self.changed.notify_all();
+        self.end_reply(state);
     }
 
     /// For the end of the app, which cannot wait long.
     pub fn quit(&self, grace: Duration) {
-        let sessions: Vec<_> = self.state().children.values_mut().filter_map(|child| child.session.take()).collect();
-        self.stop();
+        let sessions: Vec<_> = {
+            let mut state = self.state();
+            let sessions = state.children.values_mut().filter_map(|child| child.session.take()).collect();
+            self.end_children(&mut state);
+            sessions
+        };
         sessions.iter().for_each(|session| session.end(grace));
     }
 
@@ -261,6 +282,7 @@ impl Team {
                     has_used_tool: false,
                     approvals: HashSet::new(),
                     outcome: Outcome::Working,
+                    is_told: false,
                 },
             );
             (self.report)(Event::SubagentStart {
@@ -322,11 +344,7 @@ impl Team {
     /// An event of a child.
     fn hear(&self, id: &str, event: Event) {
         let mut state = self.state();
-        let is_replying = state.is_replying;
-        let Some(child) = state.children.get_mut(id).filter(|child| is_replying && child.outcome == Outcome::Working)
-        else {
-            return;
-        };
+        let Some(child) = state.children.get_mut(id).filter(|child| child.outcome == Outcome::Working) else { return };
         let work = match event {
             Event::Text { ref text } => {
                 if std::mem::take(&mut child.has_used_tool) {
@@ -363,6 +381,7 @@ impl Team {
             // Its limits, its context and its session are not those of the chat, and the view has one level.
             // The browser is that of the chat, which hears of it by itself.
             Event::Woke
+            | Event::Resting
             | Event::Browser { .. }
             | Event::Context { .. }
             | Event::Limits { .. }
@@ -394,21 +413,28 @@ impl Team {
         let deadline = Instant::now() + self.patience;
         let mut state = self.state();
         if let Some(id) = ids.iter().find(|id| !state.children.contains_key(*id)) {
-            return Err(format!("There is no agent with the id “{id}” in this reply."));
+            return Err(format!("There is no agent with the id “{id}”."));
         }
         let is_wanted = |id: &String| ids.is_empty() || ids.contains(id);
+        let ends = state.ends;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let is_working =
                 state.children.iter().any(|(id, child)| is_wanted(id) && child.outcome == Outcome::Working);
+            if state.ends != ends {
+                return Err("The reply is over.".to_owned());
+            }
             if !is_working || left.is_zero() {
                 break;
             }
             state = self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        let children = state.children.iter().filter(|(id, _)| is_wanted(id));
+        let children = state.children.iter_mut().filter(|(id, _)| is_wanted(id));
         Ok(children
-            .map(|(id, child)| Finding { id: id.clone(), title: child.title.clone(), outcome: child.outcome.clone() })
+            .map(|(id, child)| {
+                child.is_told = child.outcome != Outcome::Working;
+                Finding { id: id.clone(), title: child.title.clone(), outcome: child.outcome.clone() }
+            })
             .collect())
     }
 }
@@ -443,6 +469,47 @@ mod tests {
         assert_eq!(setup_of(&listing, (None, None)), both("b", "b-effort"));
         assert_eq!(setup_of(&listing, (Some("a".into()), None)), both("a", "a-effort"));
         assert_eq!(setup_of(&listing, both("new", "high")), both("new", "high"));
+    }
+
+    #[test]
+    fn children_go_on_after_a_stop() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let team = Team::new(std::env::temp_dir(), false, Vec::new(), Duration::from_secs(5), report);
+        let child = || Child {
+            agent: "Codex".into(),
+            title: "Look".into(),
+            session: None,
+            answer: String::new(),
+            has_used_tool: false,
+            approvals: HashSet::new(),
+            outcome: Outcome::Working,
+            is_told: false,
+        };
+        team.begin_reply(&Prompt::default());
+        team.state().children.extend([("team-a".to_owned(), child()), ("team-b".to_owned(), child())]);
+        let waiting = team.clone();
+        let waiting = thread::spawn(move || waiting.wait(&[]));
+        thread::sleep(Duration::from_millis(100));
+        team.stop();
+        assert!(waiting.join().unwrap().is_err(), "nobody hears the answer any more");
+
+        team.hear("team-a", Event::Text { text: "Found it.".into() });
+        team.hear("team-a", Event::Done);
+        let end = |id: &str, failed| Event::SubagentEnd { id: id.into(), failed };
+        assert_eq!(events.try_iter().last(), Some(end("team-a", false)), "also between two replies");
+
+        // The next reply still gets the result, once.
+        team.begin_reply(&Prompt::default());
+        let found = team.wait(&["team-a".to_owned()]).unwrap();
+        assert_eq!(found[0].outcome, Outcome::Done("Found it.".into()));
+        team.pass_on(Event::Done);
+        team.begin_reply(&Prompt::default());
+        assert!(team.wait(&["team-a".to_owned()]).is_err());
+
+        assert!(team.stop_child("team-b") && !team.stop_child("a"));
+        assert_eq!(events.try_iter().last(), Some(end("team-b", true)));
+        assert!(matches!(team.wait(&[]).unwrap()[..], [Finding { outcome: Outcome::Failed(_), .. }]));
     }
 
     #[test]

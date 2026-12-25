@@ -26,6 +26,7 @@ const emit = defineEmits<{
   stop: [];
   answer: [approval: Approval, choice: Choice];
   openSubagent: [id: string];
+  stopSubagent: [id: string];
   /** The words to answer. */
   reply: [text: string];
   branch: [];
@@ -66,6 +67,7 @@ function reply() {
         :agents="block.agents"
         :provider="provider"
         @open="emit('openSubagent', $event)"
+        @stop="emit('stopSubagent', $event)"
       />
       <WorkBlock v-else :steps="block.steps" :is-running="isWorking && i === blocks.length - 1" />
     </template>

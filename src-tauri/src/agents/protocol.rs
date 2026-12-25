@@ -59,6 +59,8 @@ pub enum Event {
     },
     /// The browser of the chat is open, and shows its picture at this port. Also comes between two replies.
     Browser { port: u16 },
+    /// The turn of the agent is over, and the reply only waits for its subagents. A stop now cuts nothing short.
+    Resting,
     /// The agent works although nobody asked, because a task of it ended. This has an end of its own.
     Woke,
     Done,
@@ -347,7 +349,8 @@ pub trait Protocol: Send {
     fn receive(&mut self, message: &Value, out: &mut Output);
     /// Does nothing when the question is no longer open.
     fn answer(&mut self, approval: &str, choice: Choice, out: &mut Output);
-    /// Ends the running prompt, which then reports `Done`.
+    /// Ends the running prompt, which then reports `Done`. Its subagents go on where the agent lets them,
+    /// and their events also come between two replies. Those that end with it get a `SubagentEnd` before.
     fn stop(&mut self, out: &mut Output);
     /// How long the agent may stay silent before `look` is called. Only a message
     /// from the agent may change this from `None`.
@@ -357,6 +360,10 @@ pub trait Protocol: Send {
     fn look(&mut self, _out: &mut Output) {}
     /// Asks the agent to stop a background task that it told about. False when it cannot.
     fn stop_task(&mut self, _task: &str, _out: &mut Output) -> bool {
+        false
+    }
+    /// Asks the agent to stop one subagent. False when it cannot.
+    fn stop_subagent(&mut self, _id: &str, _out: &mut Output) -> bool {
         false
     }
 }

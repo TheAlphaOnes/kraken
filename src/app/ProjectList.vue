@@ -608,6 +608,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
                       :size="12"
                       :aria-label="`${tasksText(chats.runningTasks(chat).length)} running`"
                     />
+                    <Activity
+                      v-else-if="chats.isActive(chat)"
+                      class="left-running"
+                      :size="12"
+                      aria-label="Subagents still work"
+                    />
                     <span
                       v-if="chat.unseen"
                       class="unseen"

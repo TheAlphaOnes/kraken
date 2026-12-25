@@ -85,7 +85,7 @@ export interface PastSession {
 /** What was said in one, in order. */
 export type Said = { by: "user"; text: string } | { by: "agent"; event: AgentEvent };
 
-/** Answers the last message. After an abort it ends as soon as it can. */
+/** Answers the last message. After an abort it ends as soon as it can, and its subagents go on. */
 export type Answer = (messages: readonly Message[], options: ReplyOptions) => AsyncIterable<AgentEvent>;
 
 /** What an agent left running, such as a server. */
@@ -120,6 +120,12 @@ export interface Listener {
   browser: (port: number) => void;
   /** The agent works by itself. `goOn` has its reply. */
   woke: () => void;
+  /** What a subagent does or asks after the end of its reply. */
+  later: (event: AgentEvent) => void;
+  /** The agent has ended, and its subagents with it. */
+  gone: () => void;
+  /** Something that the user did between two replies had no effect. */
+  problem: (message: string) => void;
 }
 
 /** One chat with an agent. It may remember what was said before. */
@@ -129,6 +135,8 @@ export interface Connection {
   goOn: (signal: AbortSignal) => AsyncIterable<AgentEvent>;
   /** Such a reply waits to be read. */
   isAwake: () => boolean;
+  /** Rejects when the agent cannot stop one alone. */
+  stopSubagent: (id: string) => Promise<void>;
   close: () => void;
 }
 

@@ -149,6 +149,8 @@ export const agentApi = {
   prompt: (id: number, prompt: Prompt) => invoke<void>("agent_prompt", { id, prompt }),
   answer: (id: number, approval: string, choice: Choice) => invoke<void>("agent_answer", { id, approval, choice }),
   stop: (id: number) => invoke<void>("agent_stop", { id }),
+  /** Rejects when the agent cannot stop one alone. */
+  stopSubagent: (id: number, subagent: string) => invoke<void>("agent_stop_subagent", { id, subagent }),
   stopTask: (id: number, of: string | undefined, task: string) => invoke<void>("agent_stop_task", { id, of, task }),
   taskOutput: (id: number, of: string | undefined, task: string) =>
     invoke<string>("agent_task_output", { id, of, task }),

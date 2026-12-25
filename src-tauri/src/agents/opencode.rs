@@ -128,6 +128,10 @@ impl Dialect for OpenCode {
         }))
     }
 
+    fn subagents_outlive_cancel(&self) -> bool {
+        true
+    }
+
     fn is_launch(&self, update: &Value) -> bool {
         text(update, "/name") == "subagent"
     }
@@ -415,7 +419,7 @@ mod tests {
         receive(&mut opencode, update(says("m1", "I started it.")));
         assert_eq!(opencode.patience(), None);
         let answer = receive(&mut opencode, json!({ "id": 5, "result": { "stopReason": "end_turn" } }));
-        assert!(answer.events.is_empty(), "the subagent still works: {:?}", answer.events);
+        assert_eq!(answer.events, [Event::Resting], "the subagent still works");
         opencode
     }
 
@@ -462,15 +466,39 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_also_ends_the_subagents() {
+    fn a_stop_leaves_the_subagents_at_work() {
         let mut opencode = launched();
         let mut out = Output::default();
         opencode.stop(&mut out);
-        assert_eq!(out.messages.len(), 1);
+        assert!(out.messages.is_empty());
+        assert_eq!(out.events, [Event::Done]);
+        // It asks in the main session.
+        let ask = json!({ "id": 9, "method": "session/request_permission", "params": { "sessionId": "S",
+            "toolCall": { "toolCallId": "C:t", "kind": "execute" }, "options": [{ "optionId": "once", "kind": "allow_once" }] } });
+        let events = receive(&mut opencode, ask).events;
+        assert!(matches!(&events[..], [Event::Approval(approval)] if approval.agent.is_some()), "{events:?}");
+        let mut out = Output::default();
+        assert!(opencode.stop_subagent("C", &mut out) && !opencode.stop_subagent("D", &mut out));
         assert_eq!((&out.messages[0]["method"], &out.messages[0]["params"]["sessionId"]), (&json!("session/close"), &json!("C")));
-        receive(&mut opencode, status("interrupted"));
+        let ended = [Event::ApprovalEnd { id: "9".into() }, Event::SubagentEnd { id: "C".into(), failed: false }];
+        assert_eq!(receive(&mut opencode, status("interrupted")).events, ended);
 
-        // Its end wakes the main agent, which must stop too.
+        // Its end wakes the main agent.
+        assert_eq!(receive(&mut opencode, update(says("m2", "It ended."))).events, [Event::Woke, Event::Text { text: "It ended.".into() }]);
+        for _ in 1..LAST_LOOK {
+            assert!(idle(&mut opencode).is_empty());
+        }
+        assert_eq!(idle(&mut opencode), [Event::Done]);
+        assert!(receive(&mut opencode, update(says("m3", "Late"))).events.is_empty());
+    }
+
+    #[test]
+    fn a_stop_ends_what_the_agent_does_after_its_subagents() {
+        let mut opencode = launched();
+        receive(&mut opencode, status("completed"));
+        let mut out = Output::default();
+        opencode.stop(&mut out);
+        assert!(out.events.is_empty() && out.messages.is_empty());
         let id = look(&mut opencode);
         let busy = json!({ "id": id, "error": { "code": -32602, "message": BUSY } });
         let close = receive(&mut opencode, busy).messages;
