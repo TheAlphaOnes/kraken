@@ -10,12 +10,14 @@ import {
   Hierarchy,
   ChatPlus,
   ChatRoundLine,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock,
   Folder,
   FolderAdd,
   FolderOpen,
+  Layers,
   Github,
   History,
   Magnifier,
@@ -122,7 +124,41 @@ const allSessions = computed(() =>
 );
 
 /** A project whose sessions fill the list, like a folder that opens in place. */
-const projectFilter = shallowRef<string | null>(null);
+const projectFilter = computed({
+  // One that is gone would leave an empty list.
+  get: () => (sidebar.project && available.value.has(sidebar.project) ? sidebar.project : null),
+  set: (path) => (sidebar.project = path),
+});
+
+/** What the user makes is in view, also when the list shows another project. */
+function followFilter(path: string) {
+  if (projectFilter.value) projectFilter.value = path;
+}
+
+const filterName = computed(() => {
+  const name = projectFilter.value && projectName(projectFilter.value);
+  if (sidebar.showArchived) return name ? `Archived in ${name}` : "Archived";
+  return name || "Sessions";
+});
+
+function chooseFilter(event: MouseEvent) {
+  opener = event.currentTarget as HTMLElement;
+  const { left, bottom } = opener.getBoundingClientRect();
+  const item = (label: string, path: string | null, icon: MenuItem["icon"]): MenuItem => ({
+    label,
+    icon: projectFilter.value === path ? Check : icon,
+    run: () => (projectFilter.value = path),
+  });
+  const items = places.value
+    .filter(({ path }) => available.value.has(path))
+    .map(({ name, path, isHome }) => item(name, path, isHome ? ChatRoundLine : Folder));
+  menu.value = {
+    x: left,
+    y: bottom,
+    label: "Show the sessions of",
+    items: [item("All projects", null, Layers), ...items],
+  };
+}
 
 function projectName(path: string): string {
   return places.value.find(({ path: known }) => known === path)?.name ?? baseName(path);
@@ -275,7 +311,9 @@ const showsSearch = computed(() => projects.value.length > 1 || allSessions.valu
 /** Opens a folder and shows the project that is now open. */
 async function chooseProject() {
   await store.choose();
-  if (openPath.value) emit("project");
+  if (!openPath.value) return;
+  followFilter(openPath.value);
+  emit("project");
 }
 
 async function openChat({ id, project }: Chat) {
@@ -302,6 +340,7 @@ async function createChat(path: string) {
   await store.open(path);
   if (openPath.value !== path) return;
   chats.create(path);
+  followFilter(path);
   emit("chat");
 }
 
@@ -317,10 +356,11 @@ async function showWorktrees(path: string) {
   worktrees.isOpen = true;
 }
 
-/** A new chat in the open project, or the first one there is. Without any, it needs none. */
+/** A new chat in the project that the list shows, the open one, or the first one there is. Without any, it needs none. */
 async function newChat() {
   const current = places.value.find(({ path }) => path === openPath.value);
-  const place = [current, ...projects.value, home.value].find((place) => place && !place.isMissing);
+  const shown = places.value.find(({ path }) => path === projectFilter.value);
+  const place = [shown, current, ...projects.value, home.value].find((place) => place && !place.isMissing);
   if (place) await createChat(place.path);
 }
 
@@ -367,7 +407,16 @@ async function confirmRemoval() {
   await store.remove(path);
 }
 
+/** Gets the focus back from its menu. */
+let opener: HTMLElement | null = null;
+
+function closeMenu(isCancelled: boolean) {
+  menu.value = null;
+  if (isCancelled) opener?.focus();
+}
+
 function openMenu(event: MouseEvent, label: string, items: MenuItem[]) {
+  opener = event.currentTarget as HTMLElement;
   menu.value = { x: event.clientX, y: event.clientY, label, items };
 }
 
@@ -465,12 +514,13 @@ function rhythmOf({ messages }: Chat): Rhythm {
   <section ref="root" class="projects" aria-label="Sessions">
     <header class="header">
       <h2 class="heading">
-        {{ sidebar.showArchived ? "Archived" : projectFilter ? projectName(projectFilter) : "Sessions" }}
+        <button v-if="places.length > 1" type="button" class="chooser" aria-haspopup="menu" @click="chooseFilter">
+          <span class="name">{{ filterName }}</span>
+          <ChevronDown :size="12" aria-hidden="true" />
+        </button>
+        <template v-else>{{ filterName }}</template>
       </h2>
       <span class="header-actions">
-        <button v-if="projectFilter" type="button" class="clear-filter" @click="projectFilter = null">
-          All sessions
-        </button>
         <IconButton
           v-if="home && projects.length > 0"
           small
@@ -560,6 +610,9 @@ function rhythmOf({ messages }: Chat): Rhythm {
       <p>No sessions yet.</p>
       <Button @click="newChat">New chat</Button>
     </div>
+    <p v-else-if="isReady && rows.length === 0 && emptyProjects.length === 0 && projectFilter && !query" class="note">
+      Nothing here yet.
+    </p>
     <p v-else-if="rows.length === 0 && emptyProjects.length === 0 && query && projectMatches.length === 0" class="note">
       Nothing matches your search.
     </p>
@@ -750,7 +803,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
       </li>
     </ul>
 
-    <ContextMenu v-if="menu" v-bind="menu" @close="menu = null" />
+    <ContextMenu v-if="menu" v-bind="menu" @close="closeMenu" />
     <ConfirmDialog
       v-if="removing"
       :title="QUESTIONS[removing.type].title"
@@ -811,15 +864,43 @@ function rhythmOf({ messages }: Chat): Rhythm {
 
 .header-actions {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
 }
 
 .heading {
+  min-width: 0;
   margin: 0;
   color: var(--text-tertiary);
   font-size: 12px;
   font-weight: 500;
+}
+
+/* Its words stand where the heading without a button has them. */
+.chooser {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+/* As wide as its words, so that the arrow stands next to them. */
+.chooser .name {
+  flex: 0 1 auto;
+}
+
+.chooser:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .search {
@@ -1063,21 +1144,6 @@ button .project-name[title]:hover {
 }
 
 .more:hover {
-  color: var(--text-primary);
-}
-
-.clear-filter {
-  height: 22px;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-small);
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 11px;
-}
-
-.clear-filter:hover {
   color: var(--text-primary);
 }
 
