@@ -6,6 +6,8 @@ const { options, label } = defineProps<{
   label: string;
 }>();
 
+defineSlots<{ option?: (option: { value: T; label: string }) => unknown }>();
+
 const chosen = defineModel<T>({ required: true });
 const name = useId();
 </script>
@@ -13,8 +15,17 @@ const name = useId();
 <template>
   <fieldset class="group" :aria-label="label">
     <label v-for="option in options" :key="option.value" class="option">
-      <input v-model="chosen" class="input" type="radio" :name="name" :value="option.value" />
-      <span>{{ option.label }}</span>
+      <input
+        v-model="chosen"
+        class="input"
+        type="radio"
+        :name="name"
+        :value="option.value"
+        :aria-label="option.label"
+      />
+      <slot name="option" v-bind="option">
+        <span>{{ option.label }}</span>
+      </slot>
     </label>
   </fieldset>
 </template>
