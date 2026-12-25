@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
 import { formatDuration } from "../../lib/age";
-import { ChevronRight, Sparkles } from "reicon-vue";
+import { ChevronRight, Bulb2 } from "reicon-vue";
 import { useClock } from "../../lib/clock";
 import { secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
 import StepRow from "./StepRow.vue";
@@ -47,7 +47,7 @@ const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*
       <div v-if="wasOpened" class="steps">
         <template v-for="(step, i) in others" :key="i">
           <ToolStep v-if="step.type === 'tool'" :tool="step" />
-          <StepRow v-else :icon="Sparkles" :is-running="!step.endedAt">
+          <StepRow v-else :icon="Bulb2" :is-running="!step.endedAt">
             <template #label>
               <template v-if="step.endedAt">Thought for {{ formatDuration(secondsOf([step], now)) }}</template>
               <template v-else>
