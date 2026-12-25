@@ -15,8 +15,8 @@ import type { ViewId } from "../views";
 import SideFiles from "./SideFiles.vue";
 import SidePager from "./SidePager.vue";
 import SideSpace from "./SideSpace.vue";
-import { SIDE_APPS, homeOf, sideApp } from "./side-apps";
-import { HOME, useSpacesStore } from "./spaces-store";
+import { SCRATCHPAD, SIDE_APPS, homeOf, sideApp } from "./side-apps";
+import { HOME, NOTES, useSpacesStore } from "./spaces-store";
 
 /** The right sidebar: what belongs to the view in the center, and beside it the apps that the user opened. */
 const { isOpen } = defineProps<{ isOpen: boolean; chatActions: ChatAction[] }>();
@@ -48,6 +48,7 @@ const { active: chat } = storeToRefs(chats);
 const home = computed(() => homeOf(area.value));
 const pages = computed(() => [
   { id: HOME, label: home.value.label, icon: home.value.icon },
+  ...(home.value.id === "notes" ? [] : [{ id: NOTES, label: SCRATCHPAD.label, icon: SCRATCHPAD.icon }]),
   ...spaces.value.map((space) => ({
     id: space.id,
     label: store.titleOf(space),
@@ -132,9 +133,9 @@ defineExpose({
             <SideFiles ref="files" @open="(path, place) => emit('file', path, place)" />
           </div>
           <template v-if="openPath">
-            <div v-if="area === 'agent'" class="home">
+            <div v-if="home.id === 'notes'" class="home">
               <BrowserPreview
-                v-if="chat?.browser && !chats.isBrowserShown"
+                v-if="area === 'agent' && chat?.browser && !chats.isBrowserShown"
                 :port="chat.browser"
                 @open="((chats.isBrowserShown = true), emit('chat'))"
                 @gone="chat.browser = undefined"
@@ -147,6 +148,7 @@ defineExpose({
             <DrawingSessions v-else-if="area === 'graph'" />
           </template>
         </template>
+        <Scratchpad v-else-if="id === NOTES && openPath && seen.has(id)" :key="openPath" :project="openPath" />
         <SideSpace
           v-else-if="byId.get(id) && seen.has(id)"
           :space="byId.get(id)!"
@@ -160,7 +162,7 @@ defineExpose({
         />
       </template>
       <template #start>
-        <IconButton v-if="front !== HOME" small :icon="X" label="Close" @click="closeFront" />
+        <IconButton v-if="byId.has(front)" small :icon="X" label="Close" @click="closeFront" />
       </template>
       <template #end>
         <IconButton

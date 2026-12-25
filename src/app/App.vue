@@ -68,7 +68,7 @@ watch(activeView, (view) => {
   if (view !== "agent") isCloning.value = false;
 });
 const side = useSpacesStore();
-watch(activeView, (view) => !isOwnView(view) && (side.area = view), { immediate: true, flush: "sync" });
+watch(activeView, (view) => (side.area = view), { immediate: true, flush: "sync" });
 watch(
   () => side.opened,
   () => shell.value?.showRight(),
@@ -198,7 +198,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   <SplashScreen />
   <LeaveQuestion />
   <CloseTerminal />
-  <AppShell ref="shell" v-model:active-view="activeView" :has-right="!isOwnView(activeView)">
+  <AppShell ref="shell" v-model:active-view="activeView">
     <template #left-header>
       <span class="brand">KrakenCode</span>
     </template>

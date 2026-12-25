@@ -32,8 +32,8 @@ export async function toPrompt(
   const images = contents.flatMap((content) => (content.type === "image" ? [content] : []));
 
   const mentions = last.content.filter((piece) => typeof piece !== "string");
-  const outputs = mentions.flatMap(({ label, text }) =>
-    text ? [`The newest output of the terminal “${label}”:\n\n${text}`] : [],
+  const outputs = mentions.flatMap(({ kind, label, text }) =>
+    kind === "terminal" && text ? [`The newest output of the terminal “${label}”:\n\n${text}`] : [],
   );
   const projectSkills = mentions.flatMap(({ kind, id, label }) =>
     kind === "projectSkill" ? [`Use the skill “${label}”. Read its instructions first: ${home}${id}`] : [],
@@ -43,10 +43,14 @@ export async function toPrompt(
     kind === "server" ? [`With “${id}” I mean the MCP server of that name. Use its tools.`] : [],
   );
 
+  const apps = mentions.flatMap(({ kind, text }) => (kind === "app" && text ? [text] : []));
+
   // A command such as `/compact` would take the earlier messages as its words.
   const history = withHistory && !last.command ? historyText(messages.slice(0, -1), home) : "";
   return {
-    text: [history, wordsOf(last, home), ...projectSkills, ...servers, ...outputs, ...paths, ...texts].filter(Boolean).join("\n\n"),
+    text: [history, wordsOf(last, home), ...projectSkills, ...servers, ...apps, ...outputs, ...paths, ...texts]
+      .filter(Boolean)
+      .join("\n\n"),
     command: last.command ?? null,
     skills: mentions.flatMap(({ kind, id }) => (kind === "skill" ? [id] : [])),
     images: images.map(({ mediaType, data }) => ({ mediaType, data })),

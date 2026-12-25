@@ -10,8 +10,6 @@ import { useSidePanel } from "./side-panel";
 import { useWindowControls } from "./window-controls";
 
 const activeView = defineModel<ViewId>("activeView", { required: true });
-/** Some views have nothing for the right sidebar. They get its place, and it comes back after them. */
-const { hasRight } = defineProps<{ hasRight: boolean }>();
 
 const left = useSidePanel("left");
 const right = useSidePanel("right");
@@ -44,7 +42,7 @@ function handleShortcut(event: KeyboardEvent) {
   if (event.code !== "KeyB") return;
   event.preventDefault();
   if (!event.altKey) left.toggle();
-  else if (hasRight) right.toggle();
+  else right.toggle();
 }
 
 onMounted(() => window.addEventListener("keydown", handleShortcut));
@@ -84,7 +82,6 @@ defineExpose({
           v-model:active-view="activeView"
           :left-open="leftOpen"
           :right-open="rightOpen"
-          :has-right="hasRight"
           :shortcuts="shortcuts"
           @toggle-left="left.toggle"
           @toggle-right="right.toggle"
@@ -95,7 +92,7 @@ defineExpose({
     <SidePanel
       side="right"
       label="Right sidebar"
-      :open="rightOpen && hasRight"
+      :open="rightOpen"
       :width="rightWidth"
       @pointerenter="right.enter"
       @pointerleave="right.leave"
@@ -105,12 +102,12 @@ defineExpose({
       <div class="ghost" aria-hidden="true">
         <img :src="banner" alt="" draggable="false" />
       </div>
-      <div class="panel-apps"><slot name="right" :is-open="rightOpen && hasRight" /></div>
+      <div class="panel-apps"><slot name="right" :is-open="rightOpen" /></div>
     </SidePanel>
 
     <!-- A closed sidebar opens when the pointer reaches its edge of the window. -->
     <div v-if="!leftOpen" class="edge-zone left" aria-hidden="true" @pointerenter="left.show" />
-    <div v-if="!rightOpen && hasRight" class="edge-zone right" aria-hidden="true" @pointerenter="right.show" />
+    <div v-if="!rightOpen" class="edge-zone right" aria-hidden="true" @pointerenter="right.show" />
   </div>
 </template>
 

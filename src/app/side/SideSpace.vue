@@ -30,7 +30,6 @@ const emit = defineEmits<{
   task: [key: string, chat: string];
 }>();
 
-const Scratchpad = defineAsyncComponent(() => import("../../features/scratchpad/Scratchpad.vue"));
 const ChatView = defineAsyncComponent(() => import("../../features/chat/ChatView.vue"));
 const EditorView = defineAsyncComponent(() => import("../../features/editor/EditorView.vue"));
 const ChangesView = defineAsyncComponent(() => import("../../features/changes/ChangesView.vue"));
@@ -139,7 +138,6 @@ function enlarge() {
     </div>
     <ChangedFiles v-else :agent="active?.setup.agent" @open="isDiff = true" @ask="emit('message', [$event])" />
   </template>
-  <Scratchpad v-else-if="space.app === 'notes'" :key="space.place" :project="space.place" />
   <ChatSubagents v-else-if="space.app === 'subagents'" :chat="active" />
   <ProjectItems
     v-else-if="space.app === 'pulls' || space.app === 'issues'"

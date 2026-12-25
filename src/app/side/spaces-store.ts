@@ -21,6 +21,8 @@ export interface Space {
 
 /** The first space. It shows what belongs to the view in the center, and is always there. */
 export const HOME = "home";
+/** The scratchpad, second beside every view that has a list of its own. */
+export const NOTES = "notes";
 
 const KEY = "kraken.spaces";
 
@@ -45,7 +47,7 @@ export const useSpacesStore = defineStore("spaces", () => {
   const web = useWebStore();
   const drawings = useDrawingsStore();
 
-  /** The view in the center. One without a right sidebar does not count. */
+  /** The view in the center. */
   const area = shallowRef<ViewId>("agent");
   const saved = readSaved();
   const all = shallowRef(saved.spaces);
@@ -61,10 +63,13 @@ export const useSpacesStore = defineStore("spaces", () => {
   const spaces = computed(() => all.value.filter(({ app, place }) => place === placeOf(app)));
   const kept = computed(() => spaces.value.filter(({ id }) => !leaving.value.includes(id)));
 
+  /** Those that are always there. */
+  const fixed = computed(() => (homeOf(area.value).id === "notes" ? [HOME] : [HOME, NOTES]));
+
   const front = computed({
     get: () => {
       const id = fronts.get(area.value);
-      return kept.value.some((space) => space.id === id) ? id! : HOME;
+      return id && [...fixed.value, ...kept.value.map(({ id }) => id)].includes(id) ? id : HOME;
     },
     set: (id) => void fronts.set(area.value, id),
   });
@@ -274,7 +279,7 @@ export const useSpacesStore = defineStore("spaces", () => {
   }
 
   function step(by: number): void {
-    const ids = [HOME, ...kept.value.map(({ id }) => id)];
+    const ids = [...fixed.value, ...kept.value.map(({ id }) => id)];
     const next = ids[ids.indexOf(front.value) + by];
     if (next) front.value = next;
   }
@@ -296,7 +301,10 @@ export const useSpacesStore = defineStore("spaces", () => {
 
   const shown = computed(() => (isShown.value ? frontSpace.value : null));
   /** The app that can be seen, also when it is the one of the view. */
-  const shownApp = computed(() => (isShown.value ? (frontSpace.value?.app ?? homeOf(area.value).id) : null));
+  const shownApp = computed(() => {
+    if (!isShown.value) return null;
+    return frontSpace.value?.app ?? (front.value === NOTES ? NOTES : homeOf(area.value).id);
+  });
   // A page of the web lies above the window, so it must not show while it moves.
   watch(
     () =>
