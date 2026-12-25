@@ -1,4 +1,4 @@
-import type { Ref } from "vue";
+import { watch, type Ref } from "vue";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import type { DrawingWish } from "../features/diagrams/agent-drawing";
 import { useDrawingsStore } from "../features/diagrams/drawings-store";
@@ -40,16 +40,27 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
   /** Beside what the user looks at. In another project, it would show nothing that belongs there. */
   const canShow = (chat: Chat) => chat.project === projects.openPath;
 
+  /** The drawing that an agent showed beside the chat last. It fills the center as soon as the user goes to the drawings. */
+  let shownDrawing: string | null = null;
+  watch(activeView, (view) => {
+    if (view !== "graph" || !shownDrawing) return;
+    const drawing = drawings.drawingOf(shownDrawing);
+    if (drawing?.project !== projects.openPath) return;
+    if (drawings.aside.has(shownDrawing)) drawings.open(shownDrawing);
+    shownDrawing = null;
+  });
+
   async function showDrawing(chat: Chat, name: string): Promise<void> {
     await drawings.load();
     const drawing = drawings.drawings.find((drawing) => drawing.name === name);
     if (!drawing || (activeView.value === "graph" && drawings.active?.id === drawing.id)) return;
-    if (canShow(chat))
-      await spaces.show(
-        "draw",
-        () => drawings.setAside(drawing.id),
-        () => drawing.id,
-      );
+    if (!canShow(chat)) return;
+    await spaces.show(
+      "draw",
+      () => drawings.setAside(drawing.id),
+      () => drawing.id,
+    );
+    if (activeView.value !== "graph") shownDrawing = drawing.id;
   }
 
   async function draw(chat: Chat, { name: _, ...wish }: Input, name: string): Promise<string> {
