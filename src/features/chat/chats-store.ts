@@ -762,6 +762,7 @@ export const useChatsStore = defineStore("chats", () => {
             chat.messages.splice(-1, 1, { ...read, sentAt: Date.now() });
             message = beginReply(chat, agent);
             message.files = part.files;
+            message.plan = part.plan;
             continue;
           }
           part.status = "done";
@@ -769,6 +770,11 @@ export const useChatsStore = defineStore("chats", () => {
           earlier.push(part);
           chat.messages.push({ ...read, sentAt: Date.now() });
           message = beginReply(chat, agent);
+          if (part.plan?.some(({ status }) => status !== "done")) {
+            // The agent goes on with it here, and may not tell it again.
+            message.plan = part.plan;
+            part.plan = undefined;
+          }
           message.files = await remember(chat.worktree ?? chat.project);
           if (part.files) part.files = await compare(part.files, message.files?.before);
           void save(chat.id);

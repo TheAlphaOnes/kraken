@@ -9,6 +9,7 @@ import { formatDuration, replyText, toBlocks, type AgentMessage, type Approval, 
 import CopyButton from "../../ui/CopyButton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import FilesChanged from "./FilesChanged.vue";
+import PlanList from "./PlanList.vue";
 import QuestionCard from "./QuestionCard.vue";
 import SubagentsBlock from "./SubagentsBlock.vue";
 import WorkBlock from "./WorkBlock.vue";
@@ -88,6 +89,7 @@ function reply() {
       />
     </template>
     <FilesChanged v-if="isWorking && message.files?.paths.length" :files="message.files" is-working />
+    <PlanList v-if="message.plan?.length" :steps="message.plan" :is-working="isWorking" />
     <WorkStatus v-if="isWorking" class="status" :message="message" @stop="emit('stop')" />
     <p v-if="message.status === 'stopped'" class="note">You stopped this reply.</p>
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">
