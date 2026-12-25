@@ -189,10 +189,19 @@ defineExpose({ show });
   color: var(--text-secondary);
 }
 
-/* In the sidebar, the icon and the title have to do. */
+/* In the sidebar, the icon and the title have to do, and the menu is as wide as the message box. */
 @container center (max-width: 420px) {
   .chosen {
     display: none;
+  }
+
+  .picker {
+    position: static;
+  }
+
+  .menu {
+    inset: auto 0 calc(100% + var(--space-2));
+    width: auto;
   }
 }
 </style>

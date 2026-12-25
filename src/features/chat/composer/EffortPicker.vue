@@ -184,4 +184,16 @@ defineExpose({ show });
   padding: var(--space-1) var(--space-2);
   color: var(--text-secondary);
 }
+
+/* In the sidebar, the menu is as wide as the message box, so that it is never cut off. */
+@container center (max-width: 420px) {
+  .picker {
+    position: static;
+  }
+
+  .menu {
+    inset: auto 0 calc(100% + var(--space-2));
+    width: auto;
+  }
+}
 </style>

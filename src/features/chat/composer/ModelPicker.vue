@@ -80,6 +80,8 @@ defineExpose({ show });
             type="button"
             class="agent"
             :aria-pressed="other === agent"
+            :aria-label="`${other.name}, ${summaryOf(other)}`"
+            :title="other.name"
             @click="chooseAgent(other)"
           >
             <AgentLogo :agent="other.id" :size="18" />
@@ -88,9 +90,15 @@ defineExpose({ show });
               <span class="summary">{{ summaryOf(other) }}</span>
             </span>
           </button>
-          <button type="button" class="add" @click="agents.isAdding = true">
+          <button
+            type="button"
+            class="add"
+            aria-label="Add an agent"
+            title="Add an agent"
+            @click="agents.isAdding = true"
+          >
             <span class="add-icon"><Add :size="14" aria-hidden="true" /></span>
-            Add an agent
+            <span class="add-label">Add an agent</span>
           </button>
         </div>
         <ModelList ref="list" class="models" :agent="agent" :setup="setup" @choose="choose" @step-agent="stepAgent" />
@@ -193,5 +201,30 @@ defineExpose({ show });
 
 .models {
   border-left: 1px solid var(--border-default);
+}
+
+/* In the sidebar, the logos have to do, so that the names of the models have the room. */
+@container center (max-width: 420px) {
+  .panes {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .agents {
+    --row: 40px;
+
+    scrollbar-width: none;
+  }
+
+  .agent,
+  .add {
+    justify-content: center;
+    width: 40px;
+    padding-inline: 0;
+  }
+
+  .names,
+  .add-label {
+    display: none;
+  }
 }
 </style>

@@ -23,6 +23,11 @@ defineOptions({ inheritAttrs: false });
   overflow: hidden;
 }
 
+/* The color of the message box there. */
+[data-beside] .drawer {
+  background: var(--bg-panel);
+}
+
 /* The top edge moves, and stays round on the way. */
 .drawer-enter-active {
   transition: clip-path 220ms var(--ease-out);
