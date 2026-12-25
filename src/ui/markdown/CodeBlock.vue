@@ -1,16 +1,34 @@
 <script setup lang="ts">
-import { onScopeDispose, shallowRef, watch } from "vue";
+import { computed, inject, onScopeDispose, shallowRef, watch } from "vue";
 import type { ThemedToken } from "shiki";
-import { TextalignJustifyleft } from "reicon-vue";
+import { Play, TextalignJustifyleft } from "reicon-vue";
 import CopyButton from "../CopyButton.vue";
 import IconButton from "../IconButton.vue";
-import { highlight } from "../../lib/highlight";
+import FileIcon from "../file-icons/FileIcon.vue";
+import { highlight, highlighted } from "../../lib/highlight";
+import { commandOf, RUN_COMMAND } from "./run-command";
 
-const { code, language } = defineProps<{ code: string; language?: string }>();
+const { code, language, file, hasHead, isOpen, note } = defineProps<{
+  code: string;
+  language?: string;
+  /** The file that the code is from. */
+  file?: string;
+  /** The language and the buttons stand above the code. Otherwise they show over it, under the pointer. */
+  hasHead?: boolean;
+  /** An agent still writes it. */
+  isOpen?: boolean;
+  /** Stands below the code. */
+  note?: string;
+}>();
 
-const lines = shallowRef<ThemedToken[][] | null>(null);
+const run = inject(RUN_COMMAND, null);
+const command = computed(() => (run && hasHead && !isOpen ? commandOf(code, language) : null));
+
+/** Code that was colored before shows its colors at once, for example when its chat opens again. */
+const known = language ? highlighted(code, language.toLowerCase()) : undefined;
+const lines = shallowRef<ThemedToken[][] | null>(known ?? null);
 /** The code that `lines` belongs to. Newer text shows plain until it is colored. */
-const coloredCode = shallowRef("");
+const coloredCode = shallowRef(known ? code : "");
 
 /** Each time colors all of the code, so code that an agent still writes is colored only this often. */
 const COLOR_DELAY = 250;
@@ -21,9 +39,9 @@ async function color() {
   timer = undefined;
   lastTime = performance.now();
   const [nextCode, nextLanguage] = [code, language];
-  if (!nextLanguage) return;
+  if (!nextLanguage || (lines.value && coloredCode.value === nextCode)) return;
   try {
-    const colored = await highlight(nextCode, nextLanguage.toLowerCase());
+    const colored = await highlight(nextCode, nextLanguage.toLowerCase(), !isOpen);
     if (language !== nextLanguage || !code.startsWith(nextCode)) return;
     lines.value = colored;
     coloredCode.value = nextCode;
@@ -49,9 +67,12 @@ const isWrapped = shallowRef(false);
 </script>
 
 <template>
-  <figure class="block">
+  <figure class="block" :class="{ headed: hasHead }">
     <figcaption class="tools">
-      <span v-if="language" class="language">{{ language }}</span>
+      <span v-if="file" class="language file" :title="file"><FileIcon :name="file" />{{ file }}</span>
+      <span v-else-if="language || hasHead" class="language">{{ language ?? "Text" }}</span>
+      <slot />
+      <IconButton v-if="command" small :icon="Play" label="Write in a new terminal" @click="run?.(command)" />
       <IconButton
         small
         :icon="TextalignJustifyleft"
@@ -70,6 +91,7 @@ const isWrapped = shallowRef(false);
     ><span
       v-for="(token, j) in line" :key="j" :style="{ color: token.color }"
     >{{ token.content }}</span>{{ i < lines.length - 1 ? "\n" : "" }}</template>{{ code.slice(coloredCode.length) }}</code><code v-else>{{ code }}</code></pre>
+    <p v-if="note" class="note">{{ note }}</p>
   </figure>
 </template>
 
@@ -98,6 +120,39 @@ const isWrapped = shallowRef(false);
 
 .block:is(:hover, :focus-within) > .tools {
   opacity: 1;
+}
+
+.headed > .tools {
+  position: static;
+  padding: 4px 4px 0 var(--space-3);
+  opacity: 1;
+}
+
+.headed > .tools > .language {
+  flex: 1;
+  padding: 0;
+}
+
+.headed > .code {
+  padding-top: var(--space-1);
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .code {

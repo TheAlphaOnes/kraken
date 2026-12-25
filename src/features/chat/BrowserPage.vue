@@ -89,7 +89,7 @@ function paste(event: ClipboardEvent) {
 
 <template>
   <section ref="page" class="page" aria-label="Browser">
-    <header class="header" data-tauri-drag-region @keydown.esc="emit('close')">
+    <header class="header" data-tauri-drag-region @keydown.esc.prevent="emit('close')">
       <IconButton small :icon="ArrowLeft" :label="`Back to ${chatTitle || 'the chat'}`" @click="emit('close')" />
       <span class="chat">{{ chatTitle || "New chat" }}</span>
       <span class="separator" aria-hidden="true">/</span>

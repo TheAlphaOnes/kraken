@@ -62,7 +62,11 @@ function reply() {
 <template>
   <article ref="root" class="agent" :aria-label="message.agent" :aria-busy="isWorking">
     <template v-for="(block, i) in blocks" :key="i">
-      <MarkdownText v-if="block.type === 'text'" :source="block.text" />
+      <MarkdownText
+        v-if="block.type === 'text'"
+        :source="block.text"
+        :is-writing="isWorking && i === blocks.length - 1"
+      />
       <SubagentsBlock
         v-else-if="block.type === 'subagents'"
         :agents="block.agents"
