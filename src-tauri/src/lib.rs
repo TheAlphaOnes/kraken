@@ -183,6 +183,7 @@ pub fn run() {
             agents::agent_recall,
             agents::writer::agent_write_commit,
             agents::writer::agent_write_pull_request,
+            agents::writer::agent_write_title,
             agents::agent_open,
             agents::agent_prompt,
             agents::agent_answer,

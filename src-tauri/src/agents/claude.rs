@@ -105,7 +105,7 @@ const MODES: [(&str, &str, &str); 6] = [
     ("bypassPermissions", "Bypass permissions", "Does everything without asking"),
 ];
 /// The app has its own control for these, and would not notice a change.
-const OWN_CONTROLS: [&str; 5] = ["clear", "model", "effort", "color", "focus"];
+const OWN_CONTROLS: [&str; 6] = ["clear", "model", "effort", "color", "focus", "rename"];
 const DEFAULT_MODEL: &str = "default";
 const INITIALIZE: &str = "initialize";
 const SERVERS_TIME: Duration = Duration::from_millis(1500);
