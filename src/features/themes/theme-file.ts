@@ -25,6 +25,14 @@ export const BUILT_IN_THEMES: readonly Theme[] = [
       red: "#f0787a", green: "#9fbf8a", yellow: "#e5c07a", blue: "#8c9fe0",
       magenta: "#c79bc4", cyan: "#86bdc0", orange: "#f5a070",
     }),
+    palette("Fez", {
+      bg: "#151413", panel: "#1e1c1b", raised: "#2b2826",
+      text: "#f9e8ac", muted: "#bfb38d", faint: "#998f72",
+      accent: "#bd3733", accentHover: "#c5403a", accentText: "#ea7a6b", onAccent: "#fdf3cf",
+      red: "#f0806f", green: "#a9a94a", yellow: "#e8c66a", blue: "#8fb0b5",
+      magenta: "#cf93a0", cyan: "#93b89d", orange: "#dd9560",
+      code: { keyword: "#ea7a6b", function: "#e8c66a" },
+    }),
     palette("Rosé Pine", {
       bg: "#191724", panel: "#1f1d2e", raised: "#26233a",
       text: "#e0def4", muted: "#908caa", faint: "#6e6a86",
@@ -99,6 +107,8 @@ interface Palette {
   faint: string;
   accent: string;
   accentHover: string;
+  /** For an accent that is too dark to read as text. */
+  accentText?: string;
   onAccent: string;
   red: string;
   green: string;
@@ -146,6 +156,7 @@ function palette(name: string, p: Palette): Theme {
       "focus-ring": p.accent,
       accent: p.accent,
       "accent-hover": p.accentHover,
+      "accent-text": p.accentText ?? p.accent,
       "text-on-accent": p.onAccent,
       "text-danger": p.red,
       "text-success": p.green,
