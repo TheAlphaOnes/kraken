@@ -67,6 +67,8 @@ export interface Chat {
   worktree?: string;
   /** The first message makes a worktree that begins at this branch. */
   worktreeFrom?: string;
+  /** After a limit. The agent goes on by itself then, in milliseconds. */
+  goesOnAt?: number;
   /** Of the agent that answered last. It goes on there, also after a restart. */
   session?: AgentSession;
   /** An earlier message that is in the message box again, and what was in the box before. Not saved. */
@@ -109,6 +111,11 @@ const MOST_WAITING = 3;
 
 /** Before the files are looked at again, while an agent works. */
 const FILES_DELAY = 700;
+
+/** How often it is checked whether a limit is over. One long timer would stand still while the computer sleeps. */
+const LIMIT_CHECK = 15_000;
+/** After a limit ends, because clocks differ. */
+const LIMIT_REST = 30_000;
 
 /** The chats of each project, in `.kraken/chats`. A reply goes on while another chat is open. */
 export const useChatsStore = defineStore("chats", () => {
@@ -241,10 +248,12 @@ export const useChatsStore = defineStore("chats", () => {
           updatedAt: 0,
           subagents: [],
         };
-        const { setup = agents.newSetup(), subagents: savedSubagents, archived = false, ...rest } = header;
+        const { setup = agents.newSetup(), subagents: savedSubagents, archived = false, goesOnAt, ...rest } = header;
         add(project, {
           id: name,
           ...rest,
+          // One that passed while the app was closed waits for the user, who may not expect it any more.
+          goesOnAt: goesOnAt && goesOnAt > Date.now() ? goesOnAt : undefined,
           setup,
           savedSubagents,
           isLoaded: false,
@@ -389,6 +398,8 @@ export const useChatsStore = defineStore("chats", () => {
   function setUp(id: string, setup: Setup): void {
     const chat = all.get(id);
     if (!chat) return;
+    // Another agent has other limits.
+    if (chat.setup.agent !== setup.agent) chat.goesOnAt = undefined;
     chat.setup = setup;
     // The next message is for this choice, and not for the reply that runs with the last one.
     if (chat.isWorking) closed.add(id);
@@ -528,6 +539,10 @@ export const useChatsStore = defineStore("chats", () => {
 
   function listenerOf(chat: Chat, agent: Agent): Listener {
     return {
+      retired: () =>
+        chatSubagents(chat.messages).flatMap(({ id, provider, session, status, model, effort }) =>
+          provider && session && status !== "running" ? [{ id, agent: provider, session, model, effort }] : [],
+        ),
       tasks: (source, tasks) => {
         // An archived chat has no list any more.
         if (chat.isLoaded) chat.tasks = [...chat.tasks.filter((task) => task.source !== source), ...tasks];
@@ -737,6 +752,7 @@ export const useChatsStore = defineStore("chats", () => {
     }
 
     const abort = new AbortController();
+    chat.goesOnAt = undefined;
     running.set(chat.id, abort);
     chat.isWorking = true;
     void save(chat.id);
@@ -814,6 +830,12 @@ export const useChatsStore = defineStore("chats", () => {
     } catch (reason) {
       message.status = abort.signal.aborted ? "stopped" : "failed";
       if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
+      // Something else can go wrong while a limit is reached.
+      const reset = message.status === "failed" && /limit/i.test(message.error ?? "") && limits.resetOf(agentInCharge);
+      if (reset) {
+        message.limitedUntil = reset;
+        if (useSettingsStore().goesOnAfterLimits) chat.goesOnAt = reset + LIMIT_REST;
+      }
     } finally {
       const wasResting = resting.delete(chat.id);
       if (abort.signal.aborted) message.status = wasResting ? "done" : "stopped";
@@ -1018,6 +1040,34 @@ export const useChatsStore = defineStore("chats", () => {
     if (chat.messages.length > 0) void reply(chat);
   }
 
+  /** Goes on after a failure. What the agent already did stays. */
+  function goOnAfterFailure(id: string): void {
+    const chat = all.get(id);
+    const last = chat?.messages[chat.messages.length - 1];
+    if (!chat || chat.isWorking || last?.role !== "agent") return;
+    if (last.parts.length === 0 && chat.messages[chat.messages.length - 2]?.role === "user") retry(id);
+    else send(id, { content: ["Continue where you stopped."], attachments: [] });
+  }
+
+  /** The agent waits for the user after the limit. */
+  function stayAfterLimit(id: string): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    chat.goesOnAt = undefined;
+    void save(id);
+  }
+
+  window.setInterval(() => {
+    const due = [...all.values()].filter(({ goesOnAt }) => goesOnAt && goesOnAt <= Date.now());
+    for (const chat of due) {
+      chat.goesOnAt = undefined;
+      if (chat.isArchived || !useSettingsStore().goesOnAfterLimits) continue;
+      loadMessages(chat)
+        .then(() => goOnAfterFailure(chat.id))
+        .catch((reason) => (error.value = `“${chat.title}” could not go on after the limit. ${reason}`));
+    }
+  }, LIMIT_CHECK);
+
   /** Ends the reply. Its subagents go on, as far as the agent lets them. */
   function stop(id: string): void {
     running.get(id)?.abort();
@@ -1108,6 +1158,8 @@ export const useChatsStore = defineStore("chats", () => {
     chatsIn,
     isBusy,
     retry,
+    goOnAfterFailure,
+    stayAfterLimit,
     stop,
     stopSubagent,
     answerApproval,

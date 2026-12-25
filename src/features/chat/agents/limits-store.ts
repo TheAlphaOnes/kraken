@@ -62,7 +62,16 @@ export const useLimitsStore = defineStore("limits", () => {
     return near.sort((a, b) => Number(b.isReached) - Number(a.isReached) || b.used - a.used)[0] ?? null;
   }
 
-  return { known, load, change, windowsOf, tightest };
+  /**
+   * When an agent may answer again. Null when no limit is reached, or the agent does not tell. The first of several,
+   * because one can be of another model. If it was not enough, the next failure tells the next time.
+   */
+  function resetOf(agent: Agent): number | null {
+    const resets = windowsOf(agent).flatMap(({ isReached, resetsAt }) => (isReached && resetsAt ? [resetsAt] : []));
+    return resets.length > 0 ? Math.min(...resets) : null;
+  }
+
+  return { known, load, change, windowsOf, tightest, resetOf };
 });
 
 /** The same in one or two words, such as "8:40 PM" or "Mon 4". */
