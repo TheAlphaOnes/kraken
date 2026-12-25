@@ -3,7 +3,8 @@ import { computed } from "vue";
 import { Pen } from "reicon-vue";
 import CodeBlock from "../../ui/markdown/CodeBlock.vue";
 import LineCount from "../changes/LineCount.vue";
-import { countLines, TOOL_LABELS, type ToolPart } from "./conversation";
+import { countLines, fileOf, TOOL_LABELS, type ToolPart } from "./conversation";
+import OpenFile from "./OpenFile.vue";
 import StepRow from "./StepRow.vue";
 
 /** All edits of one file in a row, with their diffs. */
@@ -12,6 +13,7 @@ const { edits } = defineProps<{ file: string; edits: ToolPart[] }>();
 const isRunning = computed(() => edits.some(({ status }) => status === "running"));
 const hasFailed = computed(() => edits.every(({ status }) => status === "failed"));
 const shown = computed(() => edits.filter(({ output }) => output));
+const written = computed(() => edits.map(fileOf).find(Boolean) ?? null);
 const lines = computed(() => {
   const diffs = edits.filter(({ status, language }) => status === "done" && language === "diff");
   return countLines(diffs.map(({ output }) => output).join("\n"));
@@ -28,6 +30,7 @@ const lines = computed(() => {
         <span v-if="hasFailed" class="failure">Failed</span>
       </span>
     </template>
+    <template #action><OpenFile :file="written" /></template>
     <div class="diffs">
       <CodeBlock v-for="edit in shown" :key="edit.id" :code="edit.output!" :language="edit.language" />
     </div>

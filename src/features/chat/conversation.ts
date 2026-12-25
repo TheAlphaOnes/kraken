@@ -418,6 +418,46 @@ export function formatDuration(seconds: number): string {
   return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
 
+/** What each kind of step did, so many times. */
+const DONE_WORDS = {
+  run: (count: number) => `ran ${counted(count, "command")}`,
+  read: (count: number) => `read ${counted(count, "file")}`,
+  page: (count: number) => `read ${counted(count, "page")}`,
+  search: (count: number) => (count === 1 ? "searched once" : `searched ${count} times`),
+  ask: (count: number) => `asked ${counted(count, "question")}`,
+};
+const MOST_KINDS = 3;
+
+const counted = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
+const isPage = (target: string) => /^https?:\/\//.test(target);
+
+/** What a group of steps does now, or what it did. Finished edits have rows of their own. */
+export function workLabel(steps: readonly Step[], isRunning: boolean): string {
+  const current = isRunning ? steps.filter(({ endedAt }) => !endedAt).pop() : undefined;
+  if (current?.type === "thinking") return "Thinking";
+  if (current) return `${TOOL_LABELS[current.kind].running} ${current.target}`;
+
+  const done = new Map<keyof typeof DONE_WORDS, string[]>();
+  for (const step of steps) {
+    if (step.type !== "tool" || step.kind === "edit") continue;
+    const kind = step.kind === "read" && isPage(step.target) ? "page" : step.kind;
+    const targets = done.get(kind) ?? [];
+    // A long file is read in parts, and is still one file.
+    if (step.kind !== "read" || !targets.includes(step.target)) targets.push(step.target);
+    done.set(kind, targets);
+  }
+  if (done.size === 0) return "Thought";
+  const words = [...done].slice(0, MOST_KINDS).map(([kind, { length }]) => DONE_WORDS[kind](length));
+  const text = `${words.join(", ")}${done.size > MOST_KINDS ? " and more" : ""}`;
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+/** The one file of the project that a step read or wrote. Null for a page, several files or one elsewhere. */
+export function fileOf({ kind, status, target }: ToolPart): string | null {
+  if (status !== "done" || (kind !== "read" && kind !== "edit")) return null;
+  return !target || isPage(target) || /^([/~\\]|[a-z]:[\\/])|, |\n/i.test(target) ? null : target;
+}
+
 /** How the loader moves. */
 export type Rhythm = "think" | "write" | "work" | "wait";
 

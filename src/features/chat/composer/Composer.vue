@@ -160,6 +160,8 @@ watchEffect(() => {
 });
 
 function handleKey(event: KeyboardEvent): boolean {
+  // The menu takes it, and nothing outside should.
+  if (event.key === "Escape" && isOpen.value) event.stopPropagation();
   // 229: WebKit reports the Enter that ends an input method this way.
   if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return false;
   if (isOpen.value && items.value.length > 0) return false; // The menu takes it.
@@ -281,8 +283,11 @@ function focus() {
   editor.value?.commands.focus();
 }
 
+/** Whether a key was pressed in the message box while nothing is in it. */
+const isIdleAt = (target: Node) => !canSend.value && Boolean(editor.value?.view.dom.contains(target));
+
 onMounted(() => editor.value?.commands.focus("end"));
-defineExpose({ focus, attachPaths, reply, take, restore, append });
+defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 </script>
 
 <template>
@@ -353,7 +358,7 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
         type="button"
         class="send"
         aria-label="Stop"
-        title="Stop"
+        title="Stop (Esc)"
         @click="emit('stop')"
       >
         <span class="stop-mark" />
