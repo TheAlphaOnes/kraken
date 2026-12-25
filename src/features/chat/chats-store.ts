@@ -293,7 +293,8 @@ export const useChatsStore = defineStore("chats", () => {
     );
     // An empty chat takes the last choices, also one that waited.
     if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
-    open((unused ?? add(project)).id);
+    const unsent = unused ? undefined : drafts.takeUnsent(project);
+    open((unused ?? add(project, unsent ? { id: unsent } : {})).id);
   }
 
   /** Opens an empty chat that works in a worktree which is already there. */
@@ -793,6 +794,11 @@ export const useChatsStore = defineStore("chats", () => {
     closeApproval(message, approval);
     answer(choice);
   }
+
+  drafts.followEmpty((id) => {
+    const chat = all.get(id);
+    return chat?.isLoaded && !chat.isSaved && chat.messages.length === 0 ? chat.project : undefined;
+  });
 
   function release({ messages, queue }: Chat): void {
     for (const message of [...messages, ...queue]) {
