@@ -131,6 +131,9 @@ export interface ChangedFiles {
   /** Missing when the app closed in the middle of the reply. */
   after?: string;
   paths: string[];
+  /** Lines. Missing in chats from before they were kept. */
+  added?: number;
+  removed?: number;
 }
 
 export interface AgentMessage {
@@ -370,6 +373,12 @@ export function toBlocks(parts: readonly Part[]): Block[] {
     else blocks.push({ type: "work", steps: [part] });
   }
   return blocks;
+}
+
+/** The lines that a diff adds and removes. */
+export function countLines(diff: string): { added: number; removed: number } {
+  const count = (mark: RegExp) => diff.match(mark)?.length ?? 0;
+  return { added: count(/^\+(?!\+\+ )/gm), removed: count(/^-(?!-- )/gm) };
 }
 
 /** Whole seconds from the first start to the last end, or until now. */

@@ -263,17 +263,29 @@ fn info(root: &Path) -> ProjectInfo {
 }
 
 fn watch(app: AppHandle, root: &Path) -> notify::Result<RecommendedWatcher> {
+    let project = root.to_string_lossy().into_owned();
+    watch_for(root, move || {
+        if let Err(error) = app.emit(EVENT, &project) {
+            eprintln!("could not report a project change: {error}");
+        }
+    })
+}
+
+/// Reports changes of the files, and of the commits here and those that the server is known to have.
+fn watch_for(root: &Path, report: impl Fn() + Send + 'static) -> notify::Result<RecommendedWatcher> {
     let (changes, inbox) = mpsc::channel();
     let base = root.to_owned();
-    let project = root.to_string_lossy().into_owned();
+    let own = git::folders(root);
+    let git = own.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         let Ok(event) = event else { return };
         let matters = event.paths.iter().any(|path| {
-            files::relative(&base, path).is_some_and(|path| {
-                // Git writes them with each commit, and for another branch.
-                path == ".git/logs/HEAD" || path == ".git/HEAD"
-                    || !kraken::PRIVATE.iter().any(|private| path.starts_with(private))
-                        && !path.split('/').any(|part| NOISY.contains(&part))
+            // Git writes these with each commit, for another branch, and with a push or a fetch.
+            git.as_ref().is_some_and(|[own, shared]| {
+                [own.join("HEAD"), own.join("logs/HEAD")].contains(path) || path.starts_with(shared.join("logs/refs/remotes"))
+            }) || files::relative(&base, path).is_some_and(|path| {
+                !kraken::PRIVATE.iter().any(|private| path.starts_with(private))
+                    && !path.split('/').any(|part| NOISY.contains(&part))
             })
         });
         if matters && !event.kind.is_access() {
@@ -281,13 +293,25 @@ fn watch(app: AppHandle, root: &Path) -> notify::Result<RecommendedWatcher> {
         }
     })?;
     watcher.watch(root, RecursiveMode::Recursive)?;
+    // They are elsewhere for a worktree, and for a project in a folder of its repository.
+    if let Some([own, shared]) = own.filter(|[own, _]| !own.starts_with(root)) {
+        for (folder, mode) in [
+            (own.clone(), RecursiveMode::NonRecursive),
+            (own.join("logs"), RecursiveMode::NonRecursive),
+            (shared.join("logs"), RecursiveMode::Recursive),
+        ] {
+            if folder.is_dir()
+                && let Err(error) = watcher.watch(&folder, mode)
+            {
+                eprintln!("cannot watch the commits: {error}");
+            }
+        }
+    }
     // Ends with the watcher, which holds the sender.
     thread::spawn(move || {
         while inbox.recv().is_ok() {
             while inbox.recv_timeout(QUIET_TIME).is_ok() {}
-            if let Err(error) = app.emit(EVENT, &project) {
-                eprintln!("could not report a project change: {error}");
-            }
+            report();
         }
     });
     Ok(watcher)
@@ -599,4 +623,37 @@ pub async fn kraken_skills(
     project: String,
 ) -> Result<Vec<KrakenSkill>, String> {
     with_root(projects, project, kraken::skills).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::{git::tests::Repo, *};
+
+    #[test]
+    fn hears_of_commits_and_pushes_also_in_a_worktree() {
+        let repo = Repo::new("watch");
+        repo.commit();
+        let server = repo.0.join("target/server");
+        repo.git(&["init", "-q", "--bare", &server.to_string_lossy()]);
+        repo.git(&["remote", "add", "origin", &server.to_string_lossy()]);
+        repo.git(&["push", "-q", "origin", "HEAD:refs/heads/first"]);
+        let tree = repo.0.join("target/tree");
+        repo.git(&["worktree", "add", "-q", "-b", "other", &tree.to_string_lossy()]);
+        for root in [repo.root(), repo.0.clone(), tree] {
+            let (sender, heard) = mpsc::channel();
+            let _watcher = watch_for(&root, move || sender.send(()).unwrap_or_default()).unwrap();
+            // What was before it can still arrive.
+            while heard.recv_timeout(Duration::from_millis(1500)).is_ok() {}
+            let at = root.to_string_lossy().into_owned();
+            let branch = format!("HEAD:refs/heads/b{}", at.len());
+            for args in [&["commit", "-q", "--allow-empty", "-m", "x"][..], &["push", "-q", "origin", &branch]] {
+                let began = Instant::now();
+                repo.git(&[&["-C", at.as_str()], args].concat());
+                assert!(heard.recv_timeout(Duration::from_secs(5)).is_ok(), "{at}: {args:?} after {:?}", began.elapsed());
+                while heard.recv_timeout(Duration::from_millis(600)).is_ok() {}
+            }
+        }
+    }
 }
