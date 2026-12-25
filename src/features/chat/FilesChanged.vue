@@ -2,37 +2,18 @@
 import { computed, shallowRef, watch } from "vue";
 import { ChevronRight } from "reicon-vue";
 import LineCount from "../changes/LineCount.vue";
-import { gitOf, type Change, type Earlier } from "../project/git-api";
+import { gitOf, type Change } from "../project/git-api";
 import FileDiff from "./FileDiff.vue";
 import type { ChangedFiles } from "./conversation";
 
-/** The files that one reply changed, with their diffs and a way back. */
-const { files, isWorking } = defineProps<{
-  files: ChangedFiles;
-  /** More can follow, so there is nothing to undo yet. */
-  isWorking: boolean;
-}>();
+/** The files that one reply changed, with their diffs. */
+const { files } = defineProps<{ files: ChangedFiles }>();
 
 const lines = computed(() => ({ added: files.added ?? null, removed: files.removed ?? null }));
 const count = computed(() => (files.paths.length === 1 ? "1 file" : `${files.paths.length} files`));
 
-/** Set after an undo, to take that back too. */
-const undone = shallowRef<Earlier[] | null>(null);
 const isOpen = shallowRef(false);
-const isBusy = shallowRef(false);
 const note = shallowRef("");
-
-async function run(action: () => Promise<void>) {
-  isBusy.value = true;
-  note.value = "";
-  try {
-    await action();
-  } catch (reason) {
-    note.value = String(reason);
-  } finally {
-    isBusy.value = false;
-  }
-}
 
 const changes = shallowRef<Change[]>([]);
 const scope = computed(() =>
@@ -47,36 +28,14 @@ watch([isOpen, scope], async ([isOpen, wanted]) => {
     note.value = String(reason);
   }
 });
-
-const undo = () =>
-  run(async () => {
-    const git = gitOf(files.place);
-    // Asked again, because the files can have changed since.
-    const touched = await git.touched([{ before: files.before, after: files.after }]);
-    if (touched.length === 0) {
-      note.value = "They are already as before.";
-      return;
-    }
-    const tree = await git.putBack(touched);
-    undone.value = touched.map(({ path }) => ({ path, tree }));
-  });
-
-const redo = () =>
-  run(async () => {
-    if (undone.value) await gitOf(files.place).putBack(undone.value);
-    undone.value = null;
-  });
 </script>
 
 <template>
   <div class="changed">
     <button type="button" class="summary" :aria-expanded="isOpen" @click="isOpen = !isOpen">
-      {{ undone ? `Undid the changes in ${count}` : `Changed ${count}` }}
-      <LineCount v-if="!undone" :change="lines" />
+      Changed {{ count }}
+      <LineCount :change="lines" />
       <ChevronRight class="chevron" :size="14" aria-hidden="true" />
-    </button>
-    <button v-if="!isWorking" type="button" class="action" :disabled="isBusy" @click="undone ? redo() : undo()">
-      {{ undone ? "Bring them back" : "Undo" }}
     </button>
     <span v-if="note" class="note" role="status">{{ note }}</span>
     <ul v-if="isOpen" class="list">
@@ -105,8 +64,7 @@ const redo = () =>
   gap: var(--space-1);
 }
 
-.summary:hover,
-.action:hover {
+.summary:hover {
   color: var(--text-primary);
 }
 
@@ -125,18 +83,13 @@ const redo = () =>
   list-style: none;
 }
 
-.summary,
-.action {
+.summary {
   padding: 0;
   border: 0;
   border-radius: var(--radius-small);
   background: none;
   color: inherit;
   font: inherit;
-}
-
-.action {
-  color: var(--accent-text);
 }
 
 .note {

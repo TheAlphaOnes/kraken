@@ -34,6 +34,8 @@ export interface ChatHeader {
   session?: AgentSession;
   /** Where the agent works, when that is not the folder of the project. */
   worktree?: string;
+  /** When the agent goes on by itself after a limit, in milliseconds. */
+  goesOnAt?: number;
   /** So that the list shows them before the messages are read. */
   subagents: Subagent[];
 }
@@ -52,13 +54,35 @@ interface SavedAttachment {
 const LARGEST_FILE = 10 * 1024 * 1024;
 
 export async function writeChat(
-  { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree }: Omit<ChatHeader, "subagents">,
+  {
+    title,
+    createdAt,
+    updatedAt,
+    setup,
+    archived,
+    branchOf,
+    session,
+    worktree,
+    goesOnAt,
+  }: Omit<ChatHeader, "subagents">,
   messages: readonly Message[],
   queue: readonly UserMessage[] = [],
 ): Promise<string> {
   // Only what the list shows. The work is in the messages.
   const subagents = chatSubagents(messages).map(({ parts: _, ...subagent }) => subagent);
-  const header = { version: 1, title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, subagents };
+  const header = {
+    version: 1,
+    title,
+    createdAt,
+    updatedAt,
+    setup,
+    archived,
+    branchOf,
+    session,
+    worktree,
+    goesOnAt,
+    subagents,
+  };
   const waiting = (await Promise.all(queue.map(toSaved))).map((message) => ({ ...message, isWaiting: true }));
   const lines = [header, ...(await Promise.all(messages.map(toSaved))), ...waiting];
   return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
@@ -95,9 +119,8 @@ async function saveAttachment({ id, name, path, isFolder, file }: Attachment): P
 
 export function readHeader(line: string | null): ChatHeader | null {
   try {
-    const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, subagents } = JSON.parse(
-      line ?? "",
-    ) as Partial<ChatHeader>;
+    const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, goesOnAt, subagents } =
+      JSON.parse(line ?? "") as Partial<ChatHeader>;
     if (typeof title !== "string" || typeof createdAt !== "number" || typeof updatedAt !== "number") return null;
     return {
       title,
@@ -108,6 +131,7 @@ export function readHeader(line: string | null): ChatHeader | null {
       branchOf: typeof branchOf === "string" ? branchOf : undefined,
       session: typeof session?.agent === "string" && typeof session.id === "string" ? session : undefined,
       worktree: typeof worktree === "string" ? worktree : undefined,
+      goesOnAt: typeof goesOnAt === "number" ? goesOnAt : undefined,
       subagents: Array.isArray(subagents) ? subagents.filter(isSubagent) : [],
     };
   } catch {
