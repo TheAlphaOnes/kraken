@@ -7,7 +7,12 @@ import { filesOf, projectApi, type ProjectInfo, type Starts } from "./api";
  * belongs to a project names it by its path.
  */
 export const useProjectStore = defineStore("project", () => {
-  const projects = shallowRef<ProjectInfo[]>([]);
+  /** With the home. */
+  const places = shallowRef<ProjectInfo[]>([]);
+  /** The folders that the user opened. */
+  const projects = computed(() => places.value.filter(({ isHome }) => !isHome));
+  /** Where the chats without a project work. For Rust, it is a project like the others. */
+  const home = computed(() => places.value.find(({ isHome }) => isHome) ?? null);
   const openPath = shallowRef<string | null>(null);
   /** The worktree of the open chat. Null when it works in the folder of the project. */
   const worktree = shallowRef<string | null>(null);
@@ -41,7 +46,7 @@ export const useProjectStore = defineStore("project", () => {
     if (place === folder.value) doubts.value = null;
   }
 
-  const project = computed(() => projects.value.find(({ path }) => path === openPath.value) ?? null);
+  const project = computed(() => places.value.find(({ path }) => path === openPath.value) ?? null);
 
   async function attempt(action: () => Promise<void>): Promise<void> {
     error.value = null;
@@ -66,7 +71,7 @@ export const useProjectStore = defineStore("project", () => {
     return attempt(async () => {
       const chosen = await projectApi.choose();
       if (!chosen) return;
-      projects.value = (await projectApi.list()).projects;
+      await refresh();
       await open(chosen.path);
     });
   }
@@ -76,14 +81,14 @@ export const useProjectStore = defineStore("project", () => {
 
   /** Reads the list again, after a clone added a project. */
   async function refresh(): Promise<void> {
-    projects.value = (await projectApi.list()).projects;
+    places.value = (await projectApi.list()).projects;
   }
 
   /** Takes a project out of the list. Its folder stays as it is. */
   function remove(path: string): Promise<void> {
     return attempt(async () => {
       await projectApi.remove(path);
-      projects.value = projects.value.filter((other) => other.path !== path);
+      places.value = places.value.filter((other) => other.path !== path);
       if (openPath.value !== path) return;
       openPath.value = null;
       const next = projects.value.find(({ isMissing }) => !isMissing);
@@ -116,7 +121,7 @@ export const useProjectStore = defineStore("project", () => {
 
   void attempt(async () => {
     const list = await projectApi.list();
-    projects.value = list.projects;
+    places.value = list.projects;
     openPath.value = list.open;
   }).finally(() => (isReady.value = true));
   projectApi
@@ -126,7 +131,9 @@ export const useProjectStore = defineStore("project", () => {
     .catch((reason) => (error.value = String(reason)));
 
   return {
+    places,
     projects,
+    home,
     project,
     openPath,
     worktree,
