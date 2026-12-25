@@ -72,7 +72,10 @@ export const useDrawingsStore = defineStore("drawings", () => {
   }
 
   function freeName(project: string, wanted: string): string {
-    const taken = new Set(drawingsOf(project).map(({ name }) => name.toLowerCase()));
+    return freeOf(new Set(drawingsOf(project).map(({ name }) => name.toLowerCase())), wanted);
+  }
+
+  function freeOf(taken: ReadonlySet<string>, wanted: string): string {
     for (let number = 1; ; number++) {
       const name = number === 1 ? wanted : `${wanted} ${number}`;
       if (!taken.has(name.toLowerCase())) return name;
@@ -113,7 +116,7 @@ export const useDrawingsStore = defineStore("drawings", () => {
 
   function keepOneActive(project: string): void {
     const active = activeIds.get(project) ?? "";
-    if (all.has(active) && !aside.has(active)) return;
+    if (all.get(active)?.project === project && !aside.has(active)) return;
     const { id } =
       drawingsOf(project).find(({ id }) => !aside.has(id)) ?? add(project, freeName(project, UNTITLED), null);
     activeIds.set(project, id);
@@ -250,6 +253,28 @@ export const useDrawingsStore = defineStore("drawings", () => {
     });
   }
 
+  /** Takes drawings to another project. One whose name is taken there gets a number. Rejects at the first that fails. */
+  function moveToProject(ids: string[], project: string): Promise<void> {
+    const work = last.then(async () => {
+      const taken = new Set((await names(project)).map((name) => name.toLowerCase()));
+      for (const id of ids) {
+        const drawing = all.get(id);
+        if (!drawing || drawing.version === null || drawing.project === project) continue;
+        const files = filesOf(drawing.project);
+        const name = freeOf(taken, drawing.name);
+        const written = await filesOf(project).write(name, (await files.read(drawing.name)).text);
+        if (written.type !== "saved") continue;
+        await files.trash(drawing.name);
+        taken.add(name.toLowerCase());
+        aside.delete(id);
+        update(id, { project, name, version: written.version });
+        keepOneActive(drawing.project);
+      }
+    });
+    last = work.catch(() => undefined);
+    return work;
+  }
+
   watch([openPath, revision], load, { immediate: true });
 
   const inCenter = computed(() => drawings.value.filter(({ id }) => !aside.has(id)));
@@ -279,6 +304,7 @@ export const useDrawingsStore = defineStore("drawings", () => {
     rewrite,
     rename,
     remove,
+    moveToProject,
     pathOf,
   };
 });

@@ -53,8 +53,18 @@ export async function readNotes(project: string): Promise<string> {
 }
 
 /** Adds Markdown at the end. What the user wrote stays as it is. */
-export async function addNotes(project: string, markdown: string): Promise<void> {
-  const added = toNotes(markdown);
+export const addNotes = (project: string, markdown: string) => append(project, toNotes(markdown));
+
+const contentOf = async (project: string) =>
+  (open.get(project)?.getJSON() ?? (await loadNotes(project)))?.content ?? [];
+
+export const hasNotes = async (project: string) =>
+  (await contentOf(project)).some(({ type, content }) => type !== "paragraph" || content);
+
+/** Adds the notes of one project at the end of those of another, which has them too then. */
+export const copyNotes = async (from: string, to: string) => append(to, await contentOf(from));
+
+async function append(project: string, added: JSONContent[]): Promise<void> {
   const editor = open.get(project);
   if (editor) {
     if (editor.isEmpty) editor.commands.setContent(added, { emitUpdate: true });
