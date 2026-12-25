@@ -28,8 +28,7 @@ export const webApi = {
   focus: (id: string | null) => invoke<void>("web_focus", { id }),
   go: (id: string, url: string) => invoke<void>("web_go", { id, url }),
   step: (id: string, step: Step) => invoke<void>("web_step", { id, step }),
-  look: (id: string) =>
-    invoke<{ url: string | null; canGoBack: boolean; canGoForward: boolean }>("web_look", { id }),
+  look: (id: string) => invoke<{ url: string | null; canGoBack: boolean; canGoForward: boolean }>("web_look", { id }),
   close: (id: string) => invoke<void>("web_close", { id }),
   /** Fails with the reason why the server of an address does not answer. */
   probe: (url: string) => invoke<void>("web_probe", { url }),

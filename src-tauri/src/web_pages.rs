@@ -152,16 +152,18 @@ pub async fn web_open(app: AppHandle, id: String, url: String) -> Result<bool, S
     .await
 }
 
+fn tell(app: &AppHandle, id: &str, told: Told) {
+    if let Err(error) = app.emit_to(WINDOW, EVENT, Event { id: id.to_owned(), told }) {
+        eprintln!("could not tell about a page: {error}");
+    }
+}
+
 fn build(app: &AppHandle, id: &str, url: &Url) -> Result<WebView, String> {
     let window = app.get_webview_window(WINDOW).ok_or("The window is gone.")?;
     let folder = app.path().app_local_data_dir().map_err(|error| error.to_string())?.join("web-pages");
     let tell = {
         let (app, id) = (app.clone(), id.to_owned());
-        move |told: Told| {
-            if let Err(error) = app.emit_to(WINDOW, EVENT, Event { id: id.clone(), told }) {
-                eprintln!("could not tell about a page: {error}");
-            }
-        }
+        move |told| tell(&app, &id, told)
     };
     CONTEXT.with(|context| {
         let mut context = context.try_borrow_mut().map_err(|_| "Another page is still opening.")?;
@@ -214,6 +216,8 @@ fn build(app: &AppHandle, id: &str, url: &Url) -> Result<WebView, String> {
                     Ok(folder) => {
                         let name = destination.file_name().map_or_else(|| PathBuf::from("download"), PathBuf::from);
                         *destination = free_path(&folder, &name, |path| path.exists());
+                        // Nothing else comes: the page before it stays.
+                        tell(Told::Loaded { url: String::new() });
                         true
                     }
                     Err(error) => {
@@ -384,6 +388,15 @@ pub async fn web_probe(url: String) -> Result<(), String> {
 
 fn is_here(host: &str) -> bool {
     host == "localhost" || host.ends_with(".localhost") || host.starts_with("127.") || host == "[::1]" || host == "0.0.0.0"
+}
+
+/// A key that the menu of macOS got. Only when a page shows, and then it is for that page.
+#[cfg(target_os = "macos")]
+pub fn take_key(app: &AppHandle, code: &'static str) -> bool {
+    let shown = with_pages(|pages| Ok(pages.iter().find(|(_, page)| page.is_shown).map(|(id, _)| id.clone())));
+    let Ok(Some(id)) = shown else { return false };
+    tell(app, &id, Told::Key { code: code.to_owned() });
+    true
 }
 
 /// Before the window goes. Runs on the main thread.
