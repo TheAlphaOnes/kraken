@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { shallowRef, watch } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import type { ItemKind } from "../git/github-api";
-import { beginChat, problemText, workOf, type Work } from "./begin-chat";
+import { useOpeningStore } from "../git/opening-store";
+import { beginChat, workOf, type Work } from "./begin-chat";
 import ItemList from "./ItemList.vue";
 import ItemPage from "./ItemPage.vue";
 import type { ProjectItem } from "./items-store";
@@ -20,28 +21,23 @@ const shown = shallowRef<ProjectItem | null>(null);
 watch(kind, (kind) => {
   localStorage.setItem(TAB_KEY, kind);
   shown.value = null;
-  problem.value = "";
+  opening.failed = null;
 });
 
-const opening = shallowRef<string | null>(null);
-const problem = shallowRef("");
+/** Goes on when the user leaves this view, and is still here when they come back. */
+const opening = useOpeningStore();
+const isOpening = ({ project, number }: ProjectItem) =>
+  opening.now?.project === project && opening.now.number === number;
+const problem = computed(() =>
+  opening.failed ? `#${opening.failed.number} did not open. ${opening.failed.reason}` : "",
+);
 async function begin(item: ProjectItem, work: Work) {
-  if (opening.value) return;
-  opening.value = item.url;
-  problem.value = "";
-  try {
-    await beginChat(item, work);
-    emit("chat");
-  } catch (reason) {
-    problem.value = problemText(reason);
-  } finally {
-    opening.value = null;
-  }
+  if (await opening.run(item, () => beginChat(item, work))) emit("chat");
 }
 
 function show(item: ProjectItem | null) {
   shown.value = item;
-  problem.value = "";
+  opening.failed = null;
 }
 </script>
 
@@ -56,7 +52,7 @@ function show(item: ProjectItem | null) {
       :key="shown.url"
       class="tab"
       :item="shown"
-      :is-opening="opening === shown.url"
+      :is-opening="isOpening(shown)"
       :problem="problem"
       @close="show(null)"
       @begin="begin(shown, $event)"
@@ -68,7 +64,7 @@ function show(item: ProjectItem | null) {
         :key="kind"
         class="tab"
         :kind="kind"
-        :opening="opening"
+        :is-opening="isOpening"
         :problem="problem"
         @show="show"
         @begin="begin($event, workOf($event))"
