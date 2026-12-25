@@ -71,7 +71,7 @@ defineExpose({ show });
       @click="isOpen ? leave() : show()"
     >
       <component :is="chosen?.isRisky ? TriangleWarning : ShieldCheck" :size="14" aria-hidden="true" />
-      {{ label }}
+      <span class="chosen">{{ label }}</span>
     </PickerButton>
 
     <Transition name="menu">
@@ -187,5 +187,12 @@ defineExpose({ show });
   margin: 0;
   padding: var(--space-1) var(--space-2);
   color: var(--text-secondary);
+}
+
+/* In the sidebar, the icon and the title have to do. */
+@container center (max-width: 420px) {
+  .chosen {
+    display: none;
+  }
 }
 </style>

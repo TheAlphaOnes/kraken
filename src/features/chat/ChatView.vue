@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { Add, Globe, Magnifier } from "reicon-vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
+import { AnimatePresence, motion } from "motion-v";
+import { Add, ArrowDown, Globe, Magnifier } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
-import Button from "../../ui/Button.vue";
+import { isBeside } from "../../ui/beside";
+import { GLIDE, isMotionOff } from "../../ui/motion";
 import IconButton from "../../ui/IconButton.vue";
 import type { Touched } from "../project/git-api";
 import { baseName, useProjectStore } from "../project/project-store";
@@ -40,8 +42,16 @@ import WaitingMessages from "./WaitingMessages.vue";
 import WorkspaceRow from "./WorkspaceRow.vue";
 
 /** Give it a key per chat. */
-const { chat, actions, findMentions, readMention } = defineProps<{
+const {
+  chat,
+  isAside = false,
+  actions,
+  findMentions,
+  readMention,
+} = defineProps<{
   chat: Chat;
+  /** In the right sidebar, beside what the center shows. */
+  isAside?: boolean;
   /** Commands of the app, offered after a slash. */
   actions: ChatAction[];
   /** What the user can name after `@`, for the agent with this id. */
@@ -53,7 +63,18 @@ const { chat, actions, findMentions, readMention } = defineProps<{
 const emit = defineEmits<{ openUsage: []; openChanges: []; openTask: [key: string] }>();
 
 const { project, folder, doubts } = storeToRefs(useProjectStore());
+/** The branch, the changes and the trust that the app knows are those of the open chat. */
+const isInFolder = computed(() => (chat.worktree ?? chat.project) === folder.value);
 const chats = useChatsStore();
+/** What stands in the place of the messages. The left sidebar opens these too, but only in the center. */
+const pages = isAside
+  ? shallowReactive({
+      shownSubagent: null as string | null,
+      isManagingSubagents: false,
+      isBrowserShown: false,
+      isResuming: false,
+    })
+  : chats;
 const agents = useAgentsStore();
 const limits = useLimitsStore();
 const drafts = useDraftStore();
@@ -118,7 +139,7 @@ function isFree(event: KeyboardEvent): boolean {
 function handleEscape(event: KeyboardEvent) {
   if (event.repeat || !isFree(event)) return;
   // Without a view, another page is in the place of the chat.
-  if (subagent.value) chats.shownSubagent = null;
+  if (subagent.value) pages.shownSubagent = null;
   else if (!view.value) return;
   else if (isFinding.value) closeFind();
   else if (chat.isWorking) chats.stop(chat.id);
@@ -127,6 +148,8 @@ function handleEscape(event: KeyboardEvent) {
 }
 
 function handleKey(event: KeyboardEvent) {
+  // Two chats can be open. Another view in the center has the keys that nobody else takes.
+  if (isBeside(event.target as Element) !== isAside) return;
   if (event.key === "Escape") return handleEscape(event);
   const by = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
   if (by !== 0) {
@@ -244,7 +267,7 @@ function editWaiting(message: Question) {
 }
 
 /** The subagent whose work is shown instead of the chat. */
-const subagent = computed(() => chats.subagentsOf(chat).find(({ id }) => id === chats.shownSubagent) ?? null);
+const subagent = computed(() => chats.subagentsOf(chat).find(({ id }) => id === pages.shownSubagent) ?? null);
 
 function answer(approval: Approval, choice: Choice) {
   chats.answerApproval(chat.id, approval, choice);
@@ -254,20 +277,21 @@ function answer(approval: Approval, choice: Choice) {
 /** Shows the earlier sessions, in a chat that is still empty. */
 function resume() {
   if (chat.messages.length > 0) chats.create(chat.project);
-  chats.isResuming = true;
+  pages.isResuming = true;
 }
 
 /** Opens the list too, so that the user sees what went and can bring it back. */
 function clearSubagents() {
-  chats.isManagingSubagents = true;
+  pages.isManagingSubagents = true;
   chats.clearSubagents(chat.id);
 }
 
 const ownActions = computed<ChatAction[]>(() => [
   // Without a message there is nothing to name it after.
   ...(chat.messages.length > 0 ? [{ ...RENAME_COMMAND, run: () => void chats.nameByContent(chat.id) }] : []),
-  { ...RESUME_COMMAND, run: resume },
-  { ...SUBAGENTS_COMMAND, run: () => (chats.isManagingSubagents = true) },
+  // It begins in the place of an empty chat, which is in the center.
+  ...(isAside ? [] : [{ ...RESUME_COMMAND, run: resume }]),
+  { ...SUBAGENTS_COMMAND, run: () => (pages.isManagingSubagents = true) },
   { ...CLEAR_SUBAGENTS_COMMAND, run: clearSubagents },
   ...actions,
 ]);
@@ -278,6 +302,7 @@ async function startWriting() {
 }
 
 function startNew() {
+  if (isAside) return void chats.createAside(chat.project);
   chats.create(chat.project);
   composer.value?.focus();
 }
@@ -290,24 +315,24 @@ function startNew() {
     :chat-title="chat.title"
     :provider="chat.setup.agent"
     :problem="chats.error"
-    @close="chats.shownSubagent = null"
+    @close="pages.shownSubagent = null"
     @stop="chats.stopSubagent(chat.id, subagent.id)"
   />
-  <SubagentsPage v-else-if="chats.isManagingSubagents" :chat="chat" @close="chats.isManagingSubagents = false" />
+  <SubagentsPage v-else-if="pages.isManagingSubagents" :chat="chat" @close="pages.isManagingSubagents = false" />
   <BrowserPage
-    v-else-if="chat.browser && chats.isBrowserShown"
+    v-else-if="chat.browser && pages.isBrowserShown"
     :port="chat.browser"
     :chat-title="chat.title"
-    @close="chats.isBrowserShown = false"
+    @close="pages.isBrowserShown = false"
     @gone="chat.browser = undefined"
   />
   <EarlierSessions
-    v-else-if="chats.isResuming && chat.messages.length === 0"
+    v-else-if="pages.isResuming && chat.messages.length === 0"
     :project="chat.project"
-    @close="chats.isResuming = false"
+    @close="pages.isResuming = false"
   />
   <section v-else ref="view" class="chat" aria-label="Chat">
-    <header v-if="chat.messages.length > 0" class="header" data-tauri-drag-region>
+    <header v-if="chat.messages.length > 0 && !isAside" class="header" data-tauri-drag-region>
       <template v-if="project">
         <span class="project">{{ project.name }}</span>
         <span class="separator" aria-hidden="true">/</span>
@@ -347,7 +372,7 @@ function startNew() {
             @answer="answer"
             @reply="composer?.reply({ agent: message.agent, text: $event })"
             @branch="chats.branch(chat.id, message.id)"
-            @open-subagent="chats.showSubagent(chat, $event)"
+            @open-subagent="pages.shownSubagent = $event"
             @stop-subagent="chats.stopSubagent(chat.id, $event)"
           />
         </template>
@@ -356,7 +381,23 @@ function startNew() {
 
     <div class="footer">
       <div class="above">
-        <Button v-if="!isFollowing && chat.messages.length > 0" class="jump" @click="follow">Jump to latest</Button>
+        <!-- It comes up from the message box, and goes back with the scroll. -->
+        <AnimatePresence>
+          <motion.button
+            v-if="!isFollowing && chat.messages.length > 0"
+            type="button"
+            class="jump"
+            :initial="{ opacity: 0, y: 12, scale: 0.94 }"
+            :animate="{ opacity: 1, y: 0, scale: 1 }"
+            :exit="{ opacity: 0, y: 12, scale: 0.94 }"
+            :while-press="{ scale: 0.96 }"
+            :transition="{ type: 'spring', bounce: 0, visualDuration: isMotionOff() ? 0 : GLIDE.quick }"
+            @click="follow"
+          >
+            Jump to latest
+            <ArrowDown class="jump-arrow" :size="14" aria-hidden="true" />
+          </motion.button>
+        </AnimatePresence>
       </div>
       <p v-if="chats.error" class="notice problem" role="alert">
         {{ chats.error }}
@@ -364,13 +405,13 @@ function startNew() {
       <p v-if="drafts.error" class="notice problem" role="alert">{{ drafts.error }}</p>
       <div class="facts">
         <WorkspaceRow
-          v-if="chat.isLoaded"
+          v-if="chat.isLoaded && isInFolder"
           :chat="chat"
           @close="composer?.focus()"
           @open-changes="emit('openChanges')"
           @add="composer?.append([$event])"
         />
-        <button v-if="chat.browser" type="button" class="browser" @click="chats.isBrowserShown = true">
+        <button v-if="chat.browser" type="button" class="browser" @click="pages.isBrowserShown = true">
           <Globe :size="14" aria-hidden="true" />
           Browser
         </button>
@@ -382,7 +423,7 @@ function startNew() {
         />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
-      <TrustQuestion v-if="doubts" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />
+      <TrustQuestion v-if="doubts && isInFolder" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-else-if="chat.isLoaded"
@@ -535,14 +576,35 @@ function startNew() {
 }
 
 .jump {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 30px;
+  padding-inline: var(--space-3) var(--space-2);
+  border: 0;
+  border-radius: 15px;
   /* Opaque, so the message behind it does not show through. */
   background: var(--bg-raised);
   box-shadow: var(--shadow-panel);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: 500;
   pointer-events: auto;
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.jump.jump:hover {
-  background: var(--bg-panel);
+.jump:hover {
+  color: var(--text-primary);
+}
+
+.jump-arrow {
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+/* It points to where it goes. */
+.jump:hover .jump-arrow {
+  transform: translateY(2px);
 }
 
 /* One line: where the agent works, and how much of the limit is left. */

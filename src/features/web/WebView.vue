@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplate
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Gear, Refresh, User, UserAdd } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
-import { hasKeys, isBeside } from "../../ui/beside";
+import { hasKeys, leavesFocus } from "../../ui/beside";
 import { isCovered } from "../../ui/covers";
 import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
 import IconButton from "../../ui/IconButton.vue";
@@ -14,13 +14,18 @@ import { shortAddress, toAddress } from "./address";
 import { webApi } from "./api";
 import { useWebStore } from "./web-store";
 
+/** With an id, it shows only that page, in the right sidebar. */
+const { only } = defineProps<{ only?: string }>();
 const emit = defineEmits<{ manage: [] }>();
 
 const LOOK_EVERY = 1000;
 
 const store = useWebStore();
 const settings = useSettingsStore();
-const { active, isShown, pressed, profile, profiles } = storeToRefs(store);
+const { pressed, profiles } = storeToRefs(store);
+const active = computed(() => (only ? store.pageOf(only) : store.active));
+const isShown = computed(() => (only ? store.besideId === only : store.isShown));
+const profile = computed(() => store.profileOf(active.value));
 const { openPath } = storeToRefs(useProjectStore());
 
 const root = useTemplateRef<HTMLElement>("root");
@@ -52,9 +57,9 @@ const choices = computed<MenuItem[]>(() => [
   ...profiles.value.map(({ id, name }) => ({
     label: name,
     icon: id === profile.value.id ? Check : User,
-    run: () => void store.useProfile(id).catch(tell),
+    run: () => void store.useProfile(id, active.value).catch(tell),
   })),
-  { label: "New profile", icon: UserAdd, run: () => void store.useProfile(store.addProfile()).catch(tell) },
+  { label: "New profile", icon: UserAdd, run: () => void store.useProfile(store.addProfile(), active.value).catch(tell) },
   { label: "Manage profiles", icon: Gear, run: manage },
 ]);
 
@@ -94,7 +99,7 @@ function enter() {
   typed.value = url;
   field.value?.blur();
   isEntering = true;
-  if (!active.value) store.create(url);
+  if (!active.value) store.create(url, !!only);
   else void store.go(active.value.id, url);
 }
 
@@ -109,7 +114,7 @@ function giveUp() {
 function handleKey(code: string): boolean {
   const id = active.value?.id;
   if (code === "KeyL") void toField();
-  else if (code === "KeyT") store.create();
+  else if (code === "KeyT") store.create(undefined, !!only);
   else if (code === "KeyR" && id) void store.step(id, "reload");
   else if (code === "KeyW") {
     if (id) store.close(id).catch(tell);
@@ -127,7 +132,7 @@ function handleShortcut(event: KeyboardEvent) {
 }
 
 watch(pressed, (key) => {
-  if (!key || !isShown.value || handleKey(key.code)) return;
+  if (!key || !isShown.value || key.id !== active.value?.id || handleKey(key.code)) return;
   // The rest is for the whole app, such as another view.
   const main = isMac ? { metaKey: true } : { ctrlKey: true };
   window.dispatchEvent(new KeyboardEvent("keydown", { code: key.code, bubbles: true, cancelable: true, ...main }));
@@ -135,6 +140,7 @@ watch(pressed, (key) => {
 
 /** What Rust was told last, or empty when no page shows. */
 let placed = "";
+let placedId = "";
 let last = "";
 let frame = 0;
 let isAsking = false;
@@ -155,14 +161,18 @@ function follow() {
   if (next === placed || (!placed && !isStill)) return;
   isAsking = true;
   const { x, y, width, height } = box;
+  const before = placedId;
   const asked = isWanted
     ? store.load(page.id).then(() => {
-        if (isShown.value) return webApi.show(page.id, { x, y, width, height });
+        if (!isShown.value) return;
+        placedId = page.id;
+        return webApi.show(page.id, { x, y, width, height });
       })
-    : webApi.hideAll();
+    : webApi.hide(placedId);
   asked
     .then(() => {
       placed = next;
+      if (isWanted && before && before !== page.id) void webApi.hide(before).catch(tell);
       if (!isWanted || !isEntering) return;
       isEntering = false;
       if (!isTyping.value) return webApi.focus(page.id);
@@ -176,8 +186,7 @@ onMounted(() => {
   window.addEventListener("keydown", handleShortcut, { capture: true });
   frame = requestAnimationFrame(follow);
   timer = window.setInterval(() => isShown.value && active.value && void store.look(active.value.id), LOOK_EVERY);
-  // Beside a chat, the user may be writing there.
-  if (!hasPage.value && !isBeside(root.value)) void toField();
+  if (!hasPage.value && !leavesFocus(root.value)) void toField();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleShortcut, { capture: true });

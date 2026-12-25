@@ -42,7 +42,7 @@ const now = useClock(() => subagents.value.some(({ status }) => status === "runn
   />
   <SessionList
     v-else
-    title="Agents"
+    title="Subagents"
     :items="items"
     :active-id="null"
     empty-text="The subagents of this chat are listed here."

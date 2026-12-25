@@ -24,6 +24,7 @@ import {
   MinusCircle,
   MoreH,
   Pen,
+  SidebarRight,
   StopCircle,
   Trash2,
   TriangleWarning,
@@ -326,6 +327,12 @@ async function openChat({ id, project }: Chat) {
   emit("chat");
 }
 
+/** Beside what the center shows. */
+async function openAside({ id, project }: Chat) {
+  await store.open(project);
+  if (openPath.value === project) chats.setAside(id);
+}
+
 async function branch(chat: Chat) {
   await store.open(chat.project);
   if (openPath.value !== chat.project) return;
@@ -512,6 +519,9 @@ function chatMenu(event: MouseEvent, chat: Chat) {
     });
   }
   openMenu(event, `Actions for ${chat.title}`, [
+    ...(chat.isArchived || chats.aside.has(chat.id)
+      ? []
+      : [{ label: "Open in the sidebar", icon: SidebarRight, run: () => void openAside(chat) }]),
     { label: "Rename", icon: Pen, run: () => void startRename(chat) },
     ...copies,
     ...subagentItems,

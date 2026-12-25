@@ -81,7 +81,7 @@ defineExpose({ show });
       title="More effort gives better answers, but takes longer and uses more of your plan"
       @click="isOpen ? leave() : show()"
     >
-      {{ label }}
+      <span class="chosen">{{ label }}</span>
     </PickerButton>
 
     <Transition name="menu">
@@ -116,6 +116,11 @@ defineExpose({ show });
 </template>
 
 <style scoped>
+.chosen {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .picker {
   position: relative;
   flex: none;

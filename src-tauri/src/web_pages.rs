@@ -319,8 +319,9 @@ pub async fn web_show(app: AppHandle, id: Option<String>, place: Option<Place>) 
     on_main(&app, move |app| {
         let has_left = with_pages(|pages| {
             let mut has_left = false;
-            for (name, page) in pages.iter_mut() {
-                let is_wanted = place.filter(|_| Some(name) == id.as_ref());
+            // One can stand in the center and another one in the sidebar, so each is told alone.
+            for (_, page) in pages.iter_mut().filter(|(name, _)| id.as_ref().is_none_or(|id| id == *name)) {
+                let is_wanted = place.filter(|_| id.is_some());
                 if let Some(place) = is_wanted {
                     page.view.set_bounds(place.into()).map_err(|error| error.to_string())?;
                 }

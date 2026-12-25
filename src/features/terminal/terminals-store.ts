@@ -30,8 +30,17 @@ export const useTerminalsStore = defineStore("terminals", () => {
   const activeIds = shallowReactive(new Map<string | null, number | null>());
   const { folder } = storeToRefs(useProjectStore());
   const activeId = computed(() => activeIds.get(folder.value) ?? null);
+  /** Those that the right sidebar shows. The center goes to another one. */
+  const aside = shallowReactive(new Set<number>());
   const idsOf = (project: string | null) =>
     [...tabs.values()].filter((tab) => tab.project === project).map(({ id }) => id);
+  /** The one that takes the place of another in the center. */
+  function nextTo(project: string | null, id: number): number | null {
+    const ids = idsOf(project);
+    const index = ids.indexOf(id);
+    const isFree = (other: number) => other !== id && !aside.has(other);
+    return ids.slice(index).find(isFree) ?? ids.slice(0, index).reverse().find(isFree) ?? null;
+  }
   const error = shallowRef<string | null>(null);
   /** The grid of the pane. A new shell starts at this size. */
   const gridSize = shallowRef<GridSize | null>(null);
@@ -63,7 +72,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
     }
     if (event.type === "title") update(event.id, { title: event.title });
     else if (event.type === "bell") {
-      update(event.id, { wantsAttention: event.id !== activeId.value });
+      update(event.id, { wantsAttention: event.id !== activeId.value && !aside.has(event.id) });
       for (const [project, id] of running) if (id === event.id) failed.set(project, id);
     } else if (event.failed) update(event.id, { failed: true });
     else void close(event.id);
@@ -99,6 +108,23 @@ export const useTerminalsStore = defineStore("terminals", () => {
     } catch (reason) {
       error.value = String(reason);
     }
+  }
+
+  /** Opens a shell in the right sidebar. */
+  async function openAside(): Promise<number> {
+    await load();
+    const project = folder.value;
+    const id = await terminalApi.open(project, gridSize.value ?? UNSEEN, readTerminalTheme());
+    add(id, "", project);
+    if (tabs.has(id)) aside.add(id);
+    return id;
+  }
+
+  function setAside(id: number): void {
+    const tab = tabs.get(id);
+    if (!tab) return;
+    if (activeIds.get(tab.project) === id) activeIds.set(tab.project, nextTo(tab.project, id));
+    aside.add(id);
   }
 
   /** Writes a command in a new terminal. The user reads it and presses Enter. */
@@ -156,6 +182,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
 
   function activate(id: number): void {
     shownTask.value = null;
+    aside.delete(id);
     activeIds.set(tabs.get(id)?.project ?? null, id);
     update(id, { wantsAttention: false });
   }
@@ -180,13 +207,11 @@ export const useTerminalsStore = defineStore("terminals", () => {
     if (pendingClose.value === id) pendingClose.value = null;
     const tab = tabs.get(id);
     if (!tab) return;
-    const ids = idsOf(tab.project);
+    const next = nextTo(tab.project, id);
     tabs.delete(id);
+    aside.delete(id);
     for (const [project, other] of failed) if (other === id) failed.delete(project);
-    if (activeIds.get(tab.project) === id) {
-      const index = ids.indexOf(id);
-      activeIds.set(tab.project, ids[index + 1] ?? ids[index - 1] ?? null);
-    }
+    if (activeIds.get(tab.project) === id) activeIds.set(tab.project, next);
     try {
       await terminalApi.close(id);
     } catch (reason) {
@@ -197,6 +222,14 @@ export const useTerminalsStore = defineStore("terminals", () => {
   return {
     /** Those of the open project. */
     tabs: computed(() => [...tabs.values()].filter(({ project }) => project === folder.value)),
+    /** Those of them that the center can show. */
+    inCenter: computed(() =>
+      [...tabs.values()].filter(({ id, project }) => project === folder.value && !aside.has(id)),
+    ),
+    tabOf: (id: number) => tabs.get(id),
+    aside,
+    setAside,
+    openAside,
     activeId,
     error,
     gridSize,

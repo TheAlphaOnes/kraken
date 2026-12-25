@@ -5,7 +5,7 @@ import { useProjectStore } from "../project/project-store";
 import { drawingText, oldDrawings, parseDrawing, previewOf } from "./drawing-file";
 
 export interface Drawing {
-  /** Only for this launch. The name can change, and is the name of the file. */
+  /** The name can change, and is the name of the file. This stays as it is until the next launch. */
   id: string;
   project: string;
   name: string;
@@ -25,6 +25,8 @@ export const useDrawingsStore = defineStore("drawings", () => {
   const { openPath, revision } = storeToRefs(useProjectStore());
   const all = shallowReactive(new Map<string, Drawing>());
   const activeIds = shallowReactive(new Map<string, string>());
+  /** Those that the right sidebar shows. The center goes to another one. */
+  const aside = shallowReactive(new Set<string>());
   const error = shallowRef<string | null>(null);
 
   const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
@@ -53,8 +55,12 @@ export const useDrawingsStore = defineStore("drawings", () => {
     return next;
   }
 
+  /** The one that a drawing has after the next launch. */
+  const idOf = (project: string, name: string) => `${project}/${name}`;
+
   function add(project: string, name: string, version: string | null): Drawing {
-    const id = crypto.randomUUID();
+    const usual = idOf(project, name);
+    const id = all.has(usual) ? crypto.randomUUID() : usual;
     const drawing: Drawing = { id, project, name, version, preview: null, isEmpty: true, reloads: 0 };
     all.set(id, drawing);
     return drawing;
@@ -81,7 +87,7 @@ export const useDrawingsStore = defineStore("drawings", () => {
       await moveOldDrawings(project);
       const items = await filesOf(project).list();
       for (const { id, name, version } of drawingsOf(project)) {
-        if (version !== null && !items.some((item) => item.name === name)) all.delete(id);
+        if (version !== null && !items.some((item) => item.name === name)) forget(id);
       }
       for (const { name, version } of items) {
         const known = drawingsOf(project).find((drawing) => drawing.name === name);
@@ -90,6 +96,8 @@ export const useDrawingsStore = defineStore("drawings", () => {
         if (known) update(id, { version, reloads: known.reloads + 1 });
         describe(id, (await filesOf(project).read(name)).text);
       }
+      // The sidebar had one that is no longer there.
+      for (const id of aside) if (id.startsWith(`${project}/`) && !all.has(id)) aside.delete(id);
       keepOneActive(project);
     });
   }
@@ -104,9 +112,22 @@ export const useDrawingsStore = defineStore("drawings", () => {
   }
 
   function keepOneActive(project: string): void {
-    if (all.has(activeIds.get(project) ?? "")) return;
-    const { id } = drawingsOf(project)[0] ?? add(project, UNTITLED, null);
+    const active = activeIds.get(project) ?? "";
+    if (all.has(active) && !aside.has(active)) return;
+    const { id } = drawingsOf(project).find(({ id }) => !aside.has(id)) ?? add(project, freeName(project, UNTITLED), null);
     activeIds.set(project, id);
+  }
+
+  function forget(id: string): void {
+    all.delete(id);
+    aside.delete(id);
+  }
+
+  function setAside(id: string): void {
+    const drawing = all.get(id);
+    if (!drawing) return;
+    aside.add(id);
+    keepOneActive(drawing.project);
   }
 
   /** From before each project had its own. The first project gets them. The old copies stay. */
@@ -122,19 +143,23 @@ export const useDrawingsStore = defineStore("drawings", () => {
     localStorage.setItem(MOVED_KEY, project);
   }
 
-  function create(): void {
+  /** `isAside` opens it in the right sidebar. */
+  function create(isAside = false): void {
     const project = openPath.value;
     if (!project) return;
-    const blank = drawingsOf(project).find(({ version }) => version === null);
+    const blank = drawingsOf(project).find(({ id, version }) => version === null && !aside.has(id));
     const { id } = blank ?? add(project, freeName(project, UNTITLED), null);
-    activeIds.set(project, id);
+    if (isAside) setAside(id);
+    else activeIds.set(project, id);
     // Asked for, so it is also there before something is drawn in it.
     void save(id, drawingText([], "#121212"));
   }
 
   function open(id: string): void {
     const drawing = all.get(id);
-    if (drawing) activeIds.set(drawing.project, id);
+    if (!drawing) return;
+    aside.delete(id);
+    activeIds.set(drawing.project, id);
   }
 
   async function read(id: string): Promise<string | null> {
@@ -184,12 +209,36 @@ export const useDrawingsStore = defineStore("drawings", () => {
       const drawing = all.get(id);
       if (!drawing) return;
       if (drawing.version !== null) await filesOf(drawing.project).trash(drawing.name);
-      all.delete(id);
+      forget(id);
       keepOneActive(drawing.project);
     });
   }
 
   watch([openPath, revision], load, { immediate: true });
 
-  return { drawings, active, error, load, create, open, read, save, rename, remove, pathOf };
+  const inCenter = computed(() => drawings.value.filter(({ id }) => !aside.has(id)));
+  /** What to remember of an open drawing until the next launch. */
+  function nextId(id: string): string {
+    const drawing = all.get(id);
+    return drawing ? idOf(drawing.project, drawing.name) : id;
+  }
+
+  return {
+    drawings,
+    inCenter,
+    drawingOf: (id: string) => all.get(id) ?? null,
+    nextId,
+    aside,
+    setAside,
+    active,
+    error,
+    load,
+    create,
+    open,
+    read,
+    save,
+    rename,
+    remove,
+    pathOf,
+  };
 });
