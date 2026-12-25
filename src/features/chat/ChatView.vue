@@ -551,6 +551,7 @@ function startNew() {
 /* One line: where the agent works, and how much of the limit is left. */
 .facts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: 0 var(--space-2) var(--space-1);
 }
