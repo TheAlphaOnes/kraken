@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AgentEvent, Approval, Choice, LimitWindow } from "../conversation";
-import type { AgentListing, BackgroundTask, Offer, PastSession, Said } from "./agent";
+import type { AgentListing, BackgroundTask, Offer, PastSession, RetiredSubagent, Said } from "./agent";
 
 /** The typed edge to `src-tauri/src/agents`. Keep in step with `protocol.rs`. */
 
@@ -128,7 +128,7 @@ export const agentApi = {
     invoke<Said[]>("agent_recall", { project, agent, session }),
   /**
    * `earlier` is the id of a session to go on with. `others` are the ids of the
-   * agents that may work for it.
+   * agents that may work for it, and `retired` those that did so before.
    */
   open: (
     project: string,
@@ -136,6 +136,7 @@ export const agentApi = {
     credits: boolean,
     earlier: string | null,
     others: string[],
+    retired: RetiredSubagent[],
     onEvent: (event: LocalEvent) => void,
   ) =>
     invoke<number>("agent_open", {
@@ -144,6 +145,7 @@ export const agentApi = {
       credits,
       earlier,
       others,
+      retired,
       events: new Channel<LocalEvent>(onEvent),
     }),
   prompt: (id: number, prompt: Prompt) => invoke<void>("agent_prompt", { id, prompt }),

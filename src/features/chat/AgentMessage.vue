@@ -16,14 +16,19 @@ import WorkBlock from "./WorkBlock.vue";
 import WorkStatus from "./WorkStatus.vue";
 import { clockTime, formatDuration } from "../../lib/age";
 
-const { message, isLast } = defineProps<{
+const { message, isLast, goesOnAt } = defineProps<{
   message: AgentMessage;
   isLast: boolean;
   /** It answers a message, which can be asked again. */
   canRetry: boolean;
+  /** When the agent goes on by itself after a limit, in milliseconds. */
+  goesOnAt?: number;
 }>();
 const emit = defineEmits<{
   retry: [];
+  goOn: [];
+  /** It must not go on by itself. */
+  stay: [];
   stop: [];
   answer: [approval: Approval, choice: Choice];
   openSubagent: [id: string];
@@ -46,6 +51,14 @@ const time = computed(() => {
   const took = startedAt ? `, took ${formatDuration(Math.round((endedAt - startedAt) / 1000))}` : "";
   return `${clockTime(endedAt)}${took}`;
 });
+
+/** Such as "at 6:00 PM" or "on Mon, Dec 28, at 6:00 PM". */
+function when(time: number): string {
+  const date = new Date(time);
+  const clock = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === new Date().toDateString()) return `at ${clock}`;
+  return `on ${date.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}, at ${clock}`;
+}
 
 const text = computed(() => (isWorking.value ? "" : replyText(message)));
 
@@ -92,16 +105,25 @@ function reply() {
         @answer="emit('answer', approval, $event)"
       />
     </template>
-    <FilesChanged v-if="isWorking && message.files?.paths.length" :files="message.files" is-working />
+    <FilesChanged v-if="isWorking && message.files?.paths.length" :files="message.files" />
     <PlanList v-if="message.plan?.length" :steps="message.plan" :is-working="isWorking" />
     <WorkStatus v-if="isWorking" class="status" :message="message" @stop="emit('stop')" />
     <p v-if="message.status === 'stopped'" class="note">You stopped this reply.</p>
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">
       {{ message.error }}
     </p>
-    <Button v-if="message.status === 'failed' && canRetry" class="retry" @click="emit('retry')">Try again</Button>
+    <div v-if="message.status === 'failed' && isLast" class="next">
+      <Button v-if="message.parts.length > 0" @click="emit('goOn')">{{
+        goesOnAt ? "Continue now" : "Continue"
+      }}</Button>
+      <Button v-else-if="canRetry" @click="emit('retry')">{{ goesOnAt ? "Try now" : "Try again" }}</Button>
+      <template v-if="goesOnAt && message.limitedUntil">
+        <span class="note">Goes on by itself {{ when(message.limitedUntil) }}</span>
+        <Button @click="emit('stay')">Cancel</Button>
+      </template>
+    </div>
 
-    <FilesChanged v-if="!isWorking && message.files?.paths.length" :files="message.files" :is-working="false" />
+    <FilesChanged v-if="!isWorking && message.files?.paths.length" :files="message.files" />
 
     <div v-if="text" class="actions" :class="{ last: isLast }">
       <CopyButton :text="text" label="Copy reply" />
@@ -137,8 +159,11 @@ function reply() {
   color: var(--text-danger);
 }
 
-.retry {
-  justify-self: start;
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .time {
