@@ -2,14 +2,16 @@
 import { storeToRefs } from "pinia";
 import { computed, shallowRef } from "vue";
 import { Magnifier, MessageText, TriangleWarning, Undo } from "reicon-vue";
+import Button from "../../ui/Button.vue";
 import CheckBox from "../../ui/CheckBox.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import FileIcon from "../../ui/file-icons/FileIcon.vue";
 import CommitBox from "../git/CommitBox.vue";
+import { publishOf } from "../git/publish-api";
 import { usePublishStore } from "../git/publish-store";
 import { useSyncStore } from "../git/sync-store";
 import type { Change } from "../project/git-api";
-import { baseName, parentFolder } from "../project/project-store";
+import { baseName, parentFolder, useProjectStore } from "../project/project-store";
 import { useChangesStore } from "./changes-store";
 import LineCount from "./LineCount.vue";
 import ScopePicker from "./ScopePicker.vue";
@@ -21,7 +23,7 @@ const emit = defineEmits<{ ask: [text: string] }>();
 const changes = useChangesStore();
 const publish = usePublishStore();
 const { work } = storeToRefs(publish);
-const { scope, files, active, chosen, comments, picked, pickedPaths, parts } = storeToRefs(changes);
+const { scope, files, isReady, error, active, chosen, comments, picked, pickedPaths, parts } = storeToRefs(changes);
 const { sync } = storeToRefs(useSyncStore());
 /** Nothing to choose: another comparison, or a merge that is only finished as a whole. */
 const isFixed = computed(() => scope.value !== null || Boolean(sync.value?.unfinished));
@@ -36,6 +38,25 @@ const shown = computed(() =>
     .sort((a, b) => Number(conflicts.value.has(b.path)) - Number(conflicts.value.has(a.path))),
 );
 const isCommented = (path: string) => comments.value.some((comment) => comment.path === path);
+
+const EMPTY = {
+  last: "Nothing changed since the last commit.",
+  base: "The branch adds nothing to it.",
+  commit: "This commit changed no file of the project.",
+};
+
+const { folder } = storeToRefs(useProjectStore());
+const problem = shallowRef("");
+async function startGit() {
+  if (!folder.value) return;
+  problem.value = "";
+  try {
+    await publishOf(folder.value).init();
+    await changes.look();
+  } catch (reason) {
+    problem.value = String(reason);
+  }
+}
 
 const discarding = shallowRef<Change | null>(null);
 async function discard() {
@@ -135,6 +156,11 @@ function handleKey(event: KeyboardEvent, file: Change) {
       </li>
     </ul>
     <p v-else-if="files?.length" class="empty">Nothing matches your search.</p>
+    <template v-else-if="isReady && !error">
+      <p class="empty">{{ files ? EMPTY[scope?.type ?? "last"] : "This project is not in Git yet." }}</p>
+      <Button v-if="!files" class="start" @click="startGit">Start with Git</Button>
+      <p v-if="problem" class="empty problem" role="alert">{{ problem }}</p>
+    </template>
     <CommitBox
       v-if="!scope"
       class="bottom"
@@ -339,6 +365,16 @@ function handleKey(event: KeyboardEvent, file: Change) {
   min-width: 0;
   color: var(--text-tertiary);
   font-size: 12px;
+}
+
+.start {
+  align-self: start;
+  margin: var(--space-1) var(--space-2);
+}
+
+.empty.problem {
+  color: var(--text-danger);
+  overflow-wrap: anywhere;
 }
 
 .empty {

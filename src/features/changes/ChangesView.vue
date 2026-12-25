@@ -6,7 +6,7 @@ import { MessagePlus, Undo } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import CheckBox from "../../ui/CheckBox.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
-import { publishOf } from "../git/publish-api";
+import WelcomeBanner from "../../ui/WelcomeBanner.vue";
 import { usePublishStore } from "../git/publish-store";
 import PullRequestPage from "../git/PullRequestPage.vue";
 import { useSyncStore } from "../git/sync-store";
@@ -201,23 +201,6 @@ onMounted(() => {
 });
 onBeforeUnmount(() => (changes.isShown = false));
 
-const EMPTY = {
-  last: "Nothing changed since the last commit.",
-  base: "The branch adds nothing to it.",
-  commit: "This commit changed no file of the project.",
-};
-
-async function startGit() {
-  if (!folder.value) return;
-  problem.value = "";
-  try {
-    await publishOf(folder.value).init();
-    await changes.look();
-  } catch (reason) {
-    problem.value = String(reason);
-  }
-}
-
 const SIGNS = { same: "", added: "+", removed: "−" };
 </script>
 
@@ -334,11 +317,8 @@ const SIGNS = { same: "", added: "+", removed: "−" };
         </div>
 
         <template v-if="isReady && !error">
-          <p v-if="files === null" class="note">
-            This project is not in Git, so there is nothing to compare it with.
-            <button type="button" class="link start" @click="startGit">Start with Git</button>
-          </p>
-          <p v-else-if="files.length === 0" class="note">{{ EMPTY[scope?.type ?? "last"] }}</p>
+          <!-- The right sidebar says why there is nothing. -->
+          <div v-if="!files?.length" class="empty"><WelcomeBanner v-if="!problem && outdated.length === 0" /></div>
           <p v-else-if="shownPath && lines.length === 0 && !problem" class="note">
             {{
               active?.from
@@ -435,11 +415,6 @@ const SIGNS = { same: "", added: "+", removed: "−" };
 
 .was {
   margin-right: var(--space-3);
-}
-
-.start {
-  padding: 0;
-  color: var(--accent-text);
 }
 
 .link:hover {
@@ -575,6 +550,12 @@ const SIGNS = { same: "", added: "+", removed: "−" };
   display: flex;
   justify-content: center;
   padding: var(--space-4);
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
 }
 
 .note {
