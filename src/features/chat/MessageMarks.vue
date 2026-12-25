@@ -166,21 +166,21 @@ function move(by: number) {
 .mark {
   display: flex;
   align-items: center;
-  width: var(--space-4);
-  height: 10px;
-  padding: 0 0 0 var(--space-1);
+  width: 34px;
+  height: 12px;
+  padding: 0 0 0 var(--space-2);
   border: 0;
   outline: none;
   background: none;
 }
 
 .mark::before {
-  width: 8px;
-  height: 2px;
-  border-radius: 1px;
+  width: 24px;
+  height: 3px;
+  border-radius: 1.5px;
   background: var(--text-tertiary);
   content: "";
-  opacity: 0.35;
+  opacity: 0.6;
   transform: scaleX(0.5);
   transform-origin: left;
   transition:
@@ -190,7 +190,8 @@ function move(by: number) {
 
 .mark[aria-current]::before {
   background: var(--text-primary);
-  opacity: 0.8;
+  opacity: 1;
+  transform: scaleX(0.75);
 }
 
 .close::before {
@@ -198,7 +199,7 @@ function move(by: number) {
 }
 
 .near::before {
-  opacity: 0.8;
+  opacity: 0.9;
   transform: scaleX(0.8);
 }
 
@@ -210,7 +211,7 @@ function move(by: number) {
 
 .card {
   position: absolute;
-  left: var(--space-4);
+  left: 36px;
   width: max-content;
   max-width: 320px;
   padding: var(--space-3);
