@@ -127,6 +127,12 @@ export interface Approval {
   answer: (choice: Choice) => void;
 }
 
+/** A step of the to-do list that an agent keeps while it works. */
+export interface PlanStep {
+  text: string;
+  status: "pending" | "working" | "done";
+}
+
 /** What a reply did to the files, by snapshots of Git. */
 export interface ChangedFiles {
   /** The folder where the agent worked. */
@@ -155,6 +161,8 @@ export interface AgentMessage {
   endedAt?: number;
   /** Missing outside of Git. */
   files?: ChangedFiles;
+  /** The to-do list as it was last. Missing when the agent made none. */
+  plan?: PlanStep[];
 }
 
 export type Message = UserMessage | AgentMessage;
@@ -205,6 +213,8 @@ export type AgentEvent =
   | { type: "notSteered" }
   /** It gave back the message that the chat asked for, unread. */
   | { type: "takenBack" }
+  /** The whole to-do list of the agent of the chat. */
+  | { type: "plan"; steps: PlanStep[] }
   /** Where the agent keeps what was said. With it, the chat can go on later. */
   | { type: "session"; id: string }
   /** How full the memory of the model is, in tokens. */
@@ -279,6 +289,9 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       message.approvals.push(approval);
       return;
     }
+    case "plan":
+      message.plan = event.steps;
+      return;
     case "approvalEnd":
       closeApproval(message, event.id);
   }
