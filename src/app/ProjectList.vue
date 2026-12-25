@@ -882,7 +882,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: 100%;
+  max-width: calc(100% + 6px);
   height: 24px;
   margin-left: -6px;
   padding: 0 6px;
