@@ -1,0 +1,155 @@
+import { generateJSON, type Editor, type JSONContent } from "@tiptap/core";
+import Image from "@tiptap/extension-image";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { TableKit } from "@tiptap/extension-table";
+import StarterKit from "@tiptap/starter-kit";
+import MarkdownIt from "markdown-it";
+import { readValue } from "../../lib/local-store";
+import { krakenOf } from "../project/kraken-api";
+
+/** The notes of a project, for the scratchpad and for the agents. */
+
+const NOTES = "scratchpad";
+
+/** What notes can hold. */
+export const NOTE_EXTENSIONS = [
+  StarterKit.configure({ link: { openOnClick: false } }),
+  TaskList,
+  TaskItem.configure({ nested: true }),
+  TableKit,
+  Image.configure({ allowBase64: true }),
+];
+
+/** The scratchpads that are open, by project. Each has newer notes than its file. */
+const open = new Map<string, Editor>();
+export function register(project: string, editor: Editor): () => void {
+  open.set(project, editor);
+  return () => void (open.get(project) === editor && open.delete(project));
+}
+
+/** What is still written, so that nobody reads the notes from before. */
+let saving: Promise<unknown> = Promise.resolve();
+
+export function saveNotes(project: string, content: JSONContent): Promise<void> {
+  const text = JSON.stringify(content);
+  const write = async () => void (await krakenOf(project, "notes").write(NOTES, text));
+  const done = saving.then(write);
+  saving = done.catch(() => {}); // Whoever saves hears of it.
+  return done;
+}
+
+export async function loadNotes(project: string): Promise<JSONContent | undefined> {
+  await saving;
+  const notes = krakenOf(project, "notes");
+  const isSaved = (await notes.list()).some(({ name }) => name === NOTES);
+  // Before the `.kraken` folder, the notes were in the browser storage.
+  return isSaved ? JSON.parse((await notes.read(NOTES)).text) : readValue<JSONContent>(`scratchpad:${project}`);
+}
+
+/** The notes as Markdown. */
+export async function readNotes(project: string): Promise<string> {
+  const content = open.get(project)?.getJSON() ?? (await loadNotes(project));
+  return content ? blocks(content).trim() : "";
+}
+
+/** Adds Markdown at the end. What the user wrote stays as it is. */
+export async function addNotes(project: string, markdown: string): Promise<void> {
+  const added = toNotes(markdown);
+  const editor = open.get(project);
+  if (editor) {
+    if (editor.isEmpty) editor.commands.setContent(added, { emitUpdate: true });
+    else editor.commands.insertContentAt(editor.state.doc.content.size, added);
+    return;
+  }
+  const before = ((await loadNotes(project))?.content ?? []).slice();
+  // The empty line that the editor keeps at the end.
+  while (before.length > 0 && before[before.length - 1].type === "paragraph" && !before[before.length - 1].content)
+    before.pop();
+  await saveNotes(project, { type: "doc", content: [...before, ...added] });
+}
+
+// A picture from the web would tell its server that the notes are open.
+const parser = new MarkdownIt({ html: false, linkify: true }).disable("image");
+
+const TASK = /^\s*\[([ xX])\]\s+/;
+
+function toNotes(markdown: string): JSONContent[] {
+  // Nothing in this document runs or loads.
+  const page = new DOMParser().parseFromString(parser.render(markdown), "text/html");
+  for (const list of page.querySelectorAll("ul")) {
+    // Markdown makes one list of to-dos and points that follow each other. The notes have a list for each.
+    let part: HTMLElement | undefined;
+    for (const item of [...list.children] as HTMLElement[]) {
+      const [, mark] = TASK.exec(item.textContent ?? "") ?? [];
+      const type = mark ? "taskList" : "list";
+      if (part?.dataset.type !== type) {
+        part = page.createElement("ul");
+        part.dataset.type = type;
+        list.before(part);
+      }
+      part.append(item);
+      if (!mark) continue;
+      item.dataset.type = "taskItem";
+      item.dataset.checked = String(mark !== " ");
+      const texts = page.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode() && !texts.currentNode.nodeValue?.trim());
+      texts.currentNode.nodeValue = texts.currentNode.nodeValue?.replace(TASK, "") ?? "";
+    }
+    list.remove();
+  }
+  return generateJSON(page.body.innerHTML, NOTE_EXTENSIONS).content ?? [];
+}
+
+const blocks = (node: JSONContent) => (node.content ?? []).map(toMarkdown).join("\n\n");
+const indent = (text: string, by: string) => text.replace(/\n(?=.)/g, `\n${by}`);
+
+function toMarkdown(node: JSONContent): string {
+  const words = () => (node.content ?? []).map(inline).join("");
+  const list = (sign: (item: JSONContent, index: number) => string) =>
+    (node.content ?? [])
+      .map((item, i) => {
+        const text = (item.content ?? []).map(toMarkdown).join("\n");
+        return `${sign(item, i)} ${indent(text, "   ")}`;
+      })
+      .join("\n");
+  switch (node.type) {
+    case "heading":
+      return `${"#".repeat(node.attrs?.level ?? 1)} ${words()}`;
+    case "bulletList":
+      return list(() => "-");
+    case "orderedList":
+      return list((_, i) => `${(node.attrs?.start ?? 1) + i}.`);
+    case "taskList":
+      return list(({ attrs }) => `- [${attrs?.checked ? "x" : " "}]`);
+    case "codeBlock":
+      return `\`\`\`${node.attrs?.language ?? ""}\n${words()}\n\`\`\``;
+    case "blockquote":
+      return blocks(node).replace(/^/gm, "> ");
+    case "horizontalRule":
+      return "---";
+    case "image":
+      return "(a picture)";
+    case "table": {
+      const rows = (node.content ?? []).map((row) => {
+        const cells = (row.content ?? []).map((cell) => blocks(cell).replace(/\n+/g, " ").replace(/\|/g, "\\|"));
+        return { line: `| ${cells.join(" | ")} |`, count: cells.length };
+      });
+      const [first, ...others] = rows;
+      if (!first) return "";
+      return [first.line, `|${" --- |".repeat(first.count)}`, ...others.map(({ line }) => line)].join("\n");
+    }
+    default:
+      return words();
+  }
+}
+
+function inline({ type, text = "", marks = [] }: JSONContent): string {
+  if (type === "hardBreak") return "\n";
+  return marks.reduce((text, { type, attrs }) => {
+    if (type === "bold") return `**${text}**`;
+    if (type === "italic") return `*${text}*`;
+    if (type === "strike") return `~~${text}~~`;
+    if (type === "code") return `\`${text}\``;
+    return type === "link" ? `[${text}](${attrs?.href})` : text;
+  }, text);
+}

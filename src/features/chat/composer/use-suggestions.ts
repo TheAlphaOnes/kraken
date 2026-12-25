@@ -1,6 +1,18 @@
 import { h, shallowRef } from "vue";
 import type { Editor, Range } from "@tiptap/core";
-import { Github, Command as CommandIcon, Hierarchy, Puzzle, Sparkle, TerminalSquare } from "reicon-vue";
+import {
+  Brush,
+  Github,
+  Command as CommandIcon,
+  Globe,
+  Hierarchy,
+  Note,
+  PlusMinus,
+  Puzzle,
+  Sparkle,
+  TerminalSquare,
+  type IconComponent,
+} from "reicon-vue";
 import FileIcon from "../../../ui/file-icons/FileIcon.vue";
 import { useSuggestionMenu, type SuggestionItem } from "../../../ui/suggestions/use-suggestion-menu";
 import type { Command, Skill } from "../agents/agent";
@@ -18,6 +30,14 @@ interface Sources {
   clear: () => void;
 }
 
+const APP_ICONS: Record<string, IconComponent> = {
+  draw: Brush,
+  notes: Note,
+  terminal: TerminalSquare,
+  web: Globe,
+  changes: PlusMinus,
+};
+
 /** How something of the app looks in the menu. */
 function looksOf({ kind, id, label, note = "" }: Mention): Pick<SuggestionItem, "group" | "icon" | "description"> {
   switch (kind) {
@@ -30,6 +50,8 @@ function looksOf({ kind, id, label, note = "" }: Mention): Pick<SuggestionItem, 
       return { group: "Skills", icon: Sparkle, description: "" };
     case "issue":
       return { group: "Issues", icon: Github, description: "" };
+    case "app":
+      return { group: "KrakenCode", icon: APP_ICONS[id] ?? Puzzle, description: note };
     case "server":
       return { group: "MCP servers", icon: Puzzle, description: note };
     case "file":

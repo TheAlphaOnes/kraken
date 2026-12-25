@@ -1,37 +1,32 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef } from "vue";
 import { Extension, type JSONContent } from "@tiptap/core";
-import Image from "@tiptap/extension-image";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
-import StarterKit from "@tiptap/starter-kit";
 import Suggestion from "@tiptap/suggestion";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import { beforeLeaving } from "../../lib/leaving";
-import { readValue } from "../../lib/local-store";
-import { krakenOf } from "../project/kraken-api";
 import SuggestionMenu from "../../ui/suggestions/SuggestionMenu.vue";
 import { useSuggestionMenu } from "../../ui/suggestions/use-suggestion-menu";
 import { blockCommands } from "./commands";
+import { NOTE_EXTENSIONS, loadNotes, register, saveNotes } from "./notes";
+import TableTools from "./TableTools.vue";
 
 /** Give it a key per project. Each one has its own notes. */
 const { project } = defineProps<{ project: string }>();
-
-const NOTES = "scratchpad";
-const notes = krakenOf(project, "notes");
 
 const STORE_DELAY = 400;
 const MENU_HEIGHT = 340;
 
 const menuId = useId();
 const picker = useTemplateRef<HTMLInputElement>("picker");
+const area = useTemplateRef<HTMLElement>("area");
 const problem = shallowRef<string | null>(null);
 const editor = shallowRef<Editor>();
 const { items, activeIndex, isOpen, query, place, choose, optionsFor } = useSuggestionMenu();
 
 let timer: number | undefined;
 let isGone = false;
+let unregister = () => {};
 
 const SlashMenu = Extension.create({
   name: "slashMenu",
@@ -50,7 +45,7 @@ async function store() {
   timer = undefined;
   if (!editor.value) return;
   try {
-    await notes.write(NOTES, JSON.stringify(editor.value.getJSON()));
+    await saveNotes(project, editor.value.getJSON());
     problem.value = null;
   } catch (reason) {
     problem.value = `Could not save your notes: ${String(reason)}`;
@@ -93,11 +88,7 @@ function menuStyle() {
 onMounted(async () => {
   let content: JSONContent | undefined;
   try {
-    const isSaved = (await notes.list()).some(({ name }) => name === NOTES);
-    // Before the `.kraken` folder, the notes were in the browser storage.
-    content = isSaved
-      ? (JSON.parse((await notes.read(NOTES)).text) as JSONContent)
-      : await readValue<JSONContent>(`scratchpad:${project}`);
+    content = await loadNotes(project);
   } catch (reason) {
     // Without this, typing would replace notes that could not be read.
     problem.value = `Could not open your notes: ${String(reason)}`;
@@ -107,11 +98,7 @@ onMounted(async () => {
   editor.value = new Editor({
     content,
     extensions: [
-      StarterKit.configure({ link: { openOnClick: false } }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      TableKit,
-      Image.configure({ allowBase64: true }),
+      ...NOTE_EXTENSIONS,
       Placeholder.configure({ placeholder: "Write anything. Press / for lists, code and more." }),
       SlashMenu,
     ],
@@ -124,12 +111,14 @@ onMounted(async () => {
       timer = window.setTimeout(store, STORE_DELAY);
     },
   });
+  unregister = register(project, editor.value);
 });
 
 const forget = beforeLeaving(() => timer !== undefined && store());
 onBeforeUnmount(() => {
   forget();
   isGone = true;
+  unregister();
   if (timer !== undefined) void store();
   editor.value?.destroy();
 });
@@ -139,7 +128,10 @@ onBeforeUnmount(() => {
   <section class="scratchpad" aria-label="Scratchpad">
     <header class="header" data-tauri-drag-region><h2 class="title">Scratchpad</h2></header>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <EditorContent v-if="editor" class="content" :editor="editor" />
+    <div ref="area" class="content">
+      <EditorContent v-if="editor" class="editor" :editor="editor" />
+      <TableTools v-if="editor && area" :editor="editor" :area="area" />
+    </div>
     <input ref="picker" hidden type="file" accept="image/*" multiple @change="pickPictures" />
     <Teleport to="body">
       <SuggestionMenu
@@ -198,9 +190,14 @@ onBeforeUnmount(() => {
 }
 
 .content {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+.editor {
+  height: 100%;
 }
 
 .content :deep(.notes) {
@@ -313,6 +310,8 @@ onBeforeUnmount(() => {
 
 .content :deep(table) {
   width: 100%;
+  /* Room for the edge that adds a row. */
+  margin-bottom: 20px;
   border-collapse: collapse;
   table-layout: fixed;
 }

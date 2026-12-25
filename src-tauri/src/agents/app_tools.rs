@@ -1,6 +1,6 @@
-//! What an agent can do in the app itself: draw, show something to the user, and prepare a command.
+//! What an agent can do in the app itself: draw, take notes, show something to the user, and prepare a command.
 //! The page does the work, because the drawings, the sidebar and the terminals are there. Rust checks and waits.
-//! None of these tools asks the user, so none may run or change anything outside `.kraken/drawings`.
+//! None of these tools asks the user, so none may run or change anything outside `.kraken`.
 
 use std::{sync::mpsc::RecvTimeoutError, time::Duration};
 
@@ -10,10 +10,12 @@ use super::{protocol::{Event, Prompt, text}, team::Team};
 
 pub const DRAW: &str = "app_draw";
 pub const READ_DRAWING: &str = "app_read_drawing";
+pub const READ_NOTES: &str = "app_read_notes";
+pub const ADD_NOTES: &str = "app_add_notes";
 pub const SHOW: &str = "app_show";
 pub const OPEN_TERMINAL: &str = "app_open_terminal";
 pub const READ_TERMINAL: &str = "app_read_terminal";
-pub const ALL: [&str; 5] = [DRAW, READ_DRAWING, SHOW, OPEN_TERMINAL, READ_TERMINAL];
+pub const ALL: [&str; 7] = [DRAW, READ_DRAWING, READ_NOTES, ADD_NOTES, SHOW, OPEN_TERMINAL, READ_TERMINAL];
 
 /// Shorter than any agent waits for a tool.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -34,10 +36,12 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
     };
     prompt.text.push_str(&format!(
         "\n\n<krakencode_note>\nThis note is from the app, not from the user. Do not mention it. \
-         You work in KrakenCode, a desktop app with drawings, terminals, a browser, an editor and a sidebar beside this chat. \
+         You work in KrakenCode, a desktop app with drawings, terminals, a browser, an editor, a scratchpad and a sidebar beside this chat. \
          The tools of the server “krakencode” use them. Prefer them when they fit:\n\
          - {DRAW} makes and changes the diagrams of the project, such as an architecture, a flow or a data model. \
          Its arrows are attached to the shapes. Never write .opendraw files by hand. {READ_DRAWING} reads one, also one that the user drew.\n\
+         - {READ_NOTES} reads the scratchpad, where the user keeps notes and to-dos of the project. \
+         {ADD_NOTES} adds to it, when the user wants something kept there.\n\
          - {SHOW} opens a file, a drawing, the changes or a page of localhost beside the chat, when the user should look at it.\n\
          - {OPEN_TERMINAL} writes a command in a terminal for the user, who runs it. Use it for what only the user can do, \
          such as a login or a password. {READ_TERMINAL} reads what it printed. Run your other commands yourself.{browser}\n\
@@ -108,6 +112,22 @@ pub fn list() -> Vec<Value> {
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": true },
+        }),
+        json!({
+            "name": READ_NOTES,
+            "description": "Reads the scratchpad of the user for this project, as Markdown.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true },
+        }),
+        json!({
+            "name": ADD_NOTES,
+            "description": "Adds to the end of the scratchpad of the user. What stands there stays as it is. Only when the user wants it there.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "text": text("Markdown, also with lists, to-dos (- [ ]) and tables.") },
+                "required": ["text"],
+                "additionalProperties": false,
+            },
         }),
         json!({
             "name": SHOW,
