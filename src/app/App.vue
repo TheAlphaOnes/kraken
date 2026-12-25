@@ -27,6 +27,7 @@ import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
 import { useTaskTerminalsStore } from "../features/terminal/task-terminals-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
+import { useWebStore } from "../features/web/web-store";
 import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
@@ -49,6 +50,8 @@ const ChatView = defineAsyncComponent(() => import("../features/chat/ChatView.vu
 const ChangesView = defineAsyncComponent(() => import("../features/changes/ChangesView.vue"));
 const EditorView = defineAsyncComponent(() => import("../features/editor/EditorView.vue"));
 
+const WebView = defineAsyncComponent(() => import("../features/web/WebView.vue"));
+const WebPages = defineAsyncComponent(() => import("../features/web/WebPages.vue"));
 const GithubView = defineAsyncComponent(() => import("../features/github/GithubView.vue"));
 const Scratchpad = defineAsyncComponent(() => import("../features/scratchpad/Scratchpad.vue"));
 const DrawingSessions = defineAsyncComponent(() => import("../features/diagrams/DrawingSessions.vue"));
@@ -136,6 +139,10 @@ void onNotificationOpened(async (id) => {
 function showProject() {
   if (isOwnView(activeView.value)) activeView.value = "agent";
 }
+
+// At once, because the page would stay above the view that slides in.
+const { isShown: showsWeb } = storeToRefs(useWebStore());
+watchEffect(() => (showsWeb.value = activeView.value === "web"));
 
 // These can be asked for from any view.
 const { isAdding } = storeToRefs(useAgentsStore());
@@ -225,6 +232,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
+      <WebView v-else-if="activeView === 'web'" />
       <GithubView v-else-if="activeView === 'github'" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" @open="openFile" />
@@ -262,6 +270,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       </div>
       <ChangedFiles v-else-if="activeView === 'changes'" :agent="chat?.setup.agent" @ask="addToMessage([$event])" />
       <TerminalSessions v-else-if="activeView === 'terminal'" />
+      <WebPages v-else-if="activeView === 'web'" />
       <DrawingSessions v-else-if="activeView === 'graph'" />
     </template>
   </AppShell>

@@ -47,7 +47,7 @@ pub fn handler<R: Runtime>() -> impl Fn(Webview<R>, DownloadEvent<'_>) -> bool +
 }
 
 /// `drawing.png`, then `drawing (1).png` and so on, so no file is overwritten.
-fn free_path(folder: &Path, name: &Path, is_taken: impl Fn(&Path) -> bool) -> PathBuf {
+pub fn free_path(folder: &Path, name: &Path, is_taken: impl Fn(&Path) -> bool) -> PathBuf {
     let first = folder.join(name);
     if !is_taken(&first) {
         return first;
