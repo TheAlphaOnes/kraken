@@ -345,12 +345,22 @@ pub struct Follower {
 pub enum Next {
     Printed(Vec<u8>),
     Nothing,
+    /// Nothing, and it is not known where the output goes.
+    Unknown,
     Over(Status),
 }
 
 impl Follower {
     pub fn new(tasks: &Arc<Tasks>, id: String) -> Self {
         Self { tasks: Arc::downgrade(tasks), id, at: None }
+    }
+
+    /// The command, and when it began in milliseconds since 1970.
+    pub fn about(&self) -> Option<(String, u64)> {
+        let tasks = self.tasks.upgrade()?;
+        let state = tasks.state();
+        let shown = state.shown.iter().find(|shown| shown.task.id == self.id)?;
+        Some((shown.task.title.clone(), shown.task.started_at))
     }
 
     pub fn next(&mut self) -> Result<Next, String> {
@@ -360,6 +370,7 @@ impl Follower {
             return Ok(Next::Over(Status::Ended));
         };
         let (status, is_open, file) = (shown.task.status, shown.is_open(), shown.file.clone());
+        let is_known = file.is_some() || !shown.output.text.is_empty();
         let (bytes, at) = match file {
             Some(file) => {
                 drop(state);
@@ -373,7 +384,8 @@ impl Follower {
         }
         Ok(match bytes.is_empty() {
             false => Next::Printed(bytes),
-            true if is_open => Next::Nothing,
+            true if is_open && is_known => Next::Nothing,
+            true if is_open => Next::Unknown,
             true => Next::Over(status),
         })
     }
@@ -1018,7 +1030,8 @@ mod tests {
         tasks.watch(&start("t", "npm run dev"));
         tasks.hear(Told::Detached { tool: "t".into(), task: "b".into(), title: "Serve".into() });
         let mut follower = Follower::new(&tasks, "1".into());
-        assert_eq!(follower.next(), Ok(Next::Nothing));
+        assert_eq!(follower.about().unwrap().0, "npm run dev");
+        assert_eq!(follower.next(), Ok(Next::Unknown));
 
         // Claude names the file after it told about the task.
         std::fs::write(&path, "one\n").unwrap();
