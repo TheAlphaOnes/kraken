@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
+import { useCover } from "./covers";
 
 /** Mount it to show a picture large. The parent removes it on `close`. */
 const { source, name } = defineProps<{ source: string; name: string }>();
 const emit = defineEmits<{ close: [] }>();
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
+useCover(dialog);
 
 // The native modal makes the page inert and closes on Escape.
 onMounted(() => dialog.value?.showModal());

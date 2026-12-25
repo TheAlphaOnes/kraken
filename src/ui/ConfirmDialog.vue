@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useId, useTemplateRef } from "vue";
 import Button from "./Button.vue";
+import { useCover } from "./covers";
 
 /** Mount it to ask. It opens at once, and the parent removes it on an answer. */
 const {
@@ -19,6 +20,7 @@ const {
 const emit = defineEmits<{ confirm: []; cancel: [] }>();
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
+useCover(dialog);
 const titleId = useId();
 
 // The native modal traps focus, makes the page inert and closes on Escape.
