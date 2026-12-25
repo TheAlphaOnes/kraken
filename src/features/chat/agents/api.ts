@@ -149,6 +149,10 @@ export const agentApi = {
   prompt: (id: number, prompt: Prompt) => invoke<void>("agent_prompt", { id, prompt }),
   /** False when the agent has to stop before it reads another message. */
   steer: (id: number, prompt: Prompt) => invoke<boolean>("agent_steer", { id, prompt }),
+  /** `later` is how many messages came after it. False when the agent cannot give it back. */
+  takeBack: (id: number, later: number) => invoke<boolean>("agent_take_back", { id, later }),
+  assign: (id: number, agent: string, title: string, earlier: string | undefined, prompt: Prompt) =>
+    invoke<void>("agent_assign", { id, agent, title, earlier, prompt }),
   answer: (id: number, approval: string, choice: Choice) => invoke<void>("agent_answer", { id, approval, choice }),
   stop: (id: number) => invoke<void>("agent_stop", { id }),
   /** Rejects when the agent cannot stop one alone. */

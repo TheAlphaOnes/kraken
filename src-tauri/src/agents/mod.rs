@@ -47,7 +47,7 @@ use past::{PastSession, Said};
 use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
 use tasks::Follower;
-use team::Team;
+use team::{Team, Work};
 pub use team::is_own_tool;
 use tool_server::ToolServer;
 use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
@@ -68,6 +68,8 @@ pub struct Agents {
 }
 
 struct Running {
+    /// The id of the agent of the chat.
+    agent: String,
     session: Arc<Session>,
     team: Arc<Team>,
 }
@@ -274,6 +276,7 @@ pub async fn agent_open(
             eprintln!("could not report the browser of a chat: {error}");
         }
     })?;
+    let own = agent.clone();
     let running = with_agent(&app, projects, project, agent, move |driver, root| {
         let report = move |event| {
             if let Err(error) = events.send(event) {
@@ -295,7 +298,7 @@ pub async fn agent_open(
         let listener = team.clone();
         let session =
             Session::open(driver, &root, credits, earlier.as_deref(), &bridges, Box::new(move |event| listener.pass_on(event)))?;
-        Ok(Arc::new(Running { session, team }))
+        Ok(Arc::new(Running { agent: own, session, team }))
     })
     .await?;
     let id = agents.last_id.fetch_add(1, Ordering::Relaxed) + 1;
@@ -306,8 +309,14 @@ pub async fn agent_open(
 // Not async: Tauri runs these in the order they were sent, so a stop cannot
 // overtake its prompt. They only hand a message over, so they return fast.
 #[tauri::command]
-pub fn agent_prompt(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Result<(), String> {
+pub fn agent_prompt(agents: State<'_, Agents>, id: u32, mut prompt: Prompt) -> Result<(), String> {
     let running = agents.get(id)?;
+    // What follows a command are its words.
+    if prompt.command.is_none()
+        && let Some(news) = running.team.news()
+    {
+        prompt.text = format!("{}\n\n{news}", prompt.text);
+    }
     running.team.begin_reply(&prompt);
     running.session.prompt(prompt)
 }
@@ -321,6 +330,32 @@ pub fn agent_steer(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Result
         running.team.nudge();
     }
     Ok(is_taken)
+}
+
+/// Asks for a message of `agent_steer` that was not read yet, by how many came after it. False when the agent cannot.
+#[tauri::command]
+pub fn agent_take_back(agents: State<'_, Agents>, id: u32, later: usize) -> Result<bool, String> {
+    agents.get(id)?.session.take_back(later)
+}
+
+/// Gives a message of the user to another agent, or to one more of the same kind. `earlier` is the id of a session to go on with.
+#[tauri::command]
+pub fn agent_assign(
+    app: AppHandle,
+    agents: State<'_, Agents>,
+    id: u32,
+    agent: String,
+    title: String,
+    earlier: Option<String>,
+    prompt: Prompt,
+) -> Result<(), String> {
+    let running = agents.get(id)?;
+    let knows_mode = agent == running.agent;
+    if !knows_mode && accounts::others_of(&running.agent, std::slice::from_ref(&agent)).next().is_none() {
+        return Err("Another account cannot work for this chat.".to_owned());
+    }
+    let member = added::find(&app, &agent)?;
+    running.team.assign(member, Work { title, prompt, earlier, knows_mode })
 }
 
 #[tauri::command]

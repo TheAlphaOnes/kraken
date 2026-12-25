@@ -11,8 +11,9 @@ import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
+import AssignMenu from "./AssignMenu.vue";
 import BackgroundTasks from "./BackgroundTasks.vue";
-import { useChatsStore, type Chat, type Draft } from "./chats-store";
+import { useChatsStore, type Assignee, type Chat, type Draft } from "./chats-store";
 import { RESUME_COMMAND, type ChatAction } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
 import { useDraftStore } from "./composer/draft-store";
@@ -109,9 +110,42 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener("keydown", handleKey));
 const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(paths));
 
-async function send(draft: Draft) {
+async function read(draft: Draft): Promise<Draft> {
   const pieces = draft.content.map((piece) => (typeof piece === "string" ? piece : readMention(piece)));
-  const whole = { ...draft, content: await Promise.all(pieces) };
+  return { ...draft, content: await Promise.all(pieces) };
+}
+
+/** Where the menu with the subagents is. Null while it is closed. */
+const assignMenu = shallowRef<{ x: number; y: number } | null>(null);
+/** The waiting message that it is for. Without one, it is for the message box. The choice comes after the menu closed. */
+let assigned: string | undefined;
+
+function openAssignMenu(button: HTMLElement, waiting?: string) {
+  const { left, top } = button.getBoundingClientRect();
+  assignMenu.value = { x: left, y: top - 4 };
+  assigned = waiting;
+}
+
+async function assign(to: Assignee) {
+  composer.value?.focus();
+  if (assigned) return chats.assign(chat.id, assigned, to);
+  const draft = composer.value?.take();
+  if (!draft) return;
+  try {
+    await chats.assignDraft(chat.id, await read(draft), to);
+  } catch (reason) {
+    composer.value?.restore({ ...draft, id: "", role: "user" });
+    chats.error = `The message was not given to a subagent. ${reason instanceof Error ? reason.message : reason}`;
+  }
+}
+
+function closeAssignMenu(isCancelled: boolean) {
+  assignMenu.value = null;
+  if (isCancelled) composer.value?.focus();
+}
+
+async function send(draft: Draft) {
+  const whole = await read(draft);
   if (chat.editing && !chat.isWorking) {
     try {
       await chats.sendInstead(chat.id, chat.editing.id, whole, filesToUndo.value);
@@ -289,6 +323,7 @@ function startNew() {
         :actions="[{ ...RESUME_COMMAND, run: resume }, ...actions]"
         :find-mentions="findMentions"
         @send="send"
+        @assign="openAssignMenu"
         @stop="chats.stop(chat.id)"
         @clear="startNew"
         @set-up="chats.setUp(chat.id, $event)"
@@ -308,12 +343,15 @@ function startNew() {
           :messages="chat.queue"
           :steering="chat.steering"
           :is-working="chat.isWorking"
+          :can-take-back="agent.canTakeBack"
+          @assign="(id, button) => openAssignMenu(button, id)"
           @send="chats.sendNow(chat.id, $event)"
           @move-up="chats.moveWaitingUp(chat.id, $event)"
           @edit="editWaiting"
           @remove="chats.replaceWaiting(chat.id, $event, null)"
         />
       </Composer>
+      <AssignMenu v-if="assignMenu" :chat="chat" v-bind="assignMenu" @choose="assign" @close="closeAssignMenu" />
     </div>
   </section>
 </template>

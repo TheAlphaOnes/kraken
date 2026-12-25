@@ -8,7 +8,7 @@ import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Fragment, Slice, type ResolvedPos } from "@tiptap/pm/model";
 import { EditorContent, useEditor } from "@tiptap/vue-3";
-import { Add, ArrowUp, FileText, Folder, X } from "reicon-vue";
+import { Add, ArrowUp, FileText, Folder, UserAdd, X } from "reicon-vue";
 import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
@@ -47,6 +47,8 @@ const { chatId, setup, context, isWorking, isDropTarget, actions, findMentions }
 
 const emit = defineEmits<{
   send: [draft: Draft];
+  /** To a subagent. The menu opens at the button. */
+  assign: [button: HTMLElement];
   stop: [];
   clear: [];
   setUp: [setup: Setup];
@@ -338,6 +340,13 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
         :context="context"
         @close="focus"
         @open-usage="emit('openUsage')"
+      />
+      <IconButton
+        v-if="isWorking && canSend"
+        :icon="UserAdd"
+        label="Give to a subagent"
+        aria-haspopup="menu"
+        @click="emit('assign', $event.currentTarget as HTMLElement)"
       />
       <button
         v-if="isWorking && !canSend"
