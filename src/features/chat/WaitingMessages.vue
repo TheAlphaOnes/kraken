@@ -5,13 +5,11 @@ import IconButton from "../../ui/IconButton.vue";
 import { messageText, type UserMessage } from "./conversation";
 
 /** What the user sent while the agent worked, on top of the message box. */
-const { messages, steering, isWorking, canSteer } = defineProps<{
+const { messages, steering, isWorking } = defineProps<{
   messages: readonly UserMessage[];
   /** The ids of those that the agent has and did not read yet. */
   steering: readonly string[];
   isWorking: boolean;
-  /** The agent reads a message without a stop. */
-  canSteer: boolean;
 }>();
 const emit = defineEmits<{
   send: [id: string];
@@ -21,10 +19,6 @@ const emit = defineEmits<{
 }>();
 
 const isGiven = ({ id }: UserMessage) => steering.includes(id);
-
-function sendLabel(message: UserMessage): string {
-  return isWorking && (!canSteer || isGiven(message)) ? "Stop the reply and send now" : "Send now";
-}
 
 /** The row moves in the page, which takes the focus from its button. */
 async function moveUp(id: string, event: MouseEvent) {
@@ -51,7 +45,12 @@ const nameOf = (message: UserMessage) =>
         label="Move up"
         @click="moveUp(message.id, $event)"
       />
-      <IconButton small :icon="ArrowUp" :label="sendLabel(message)" @click="emit('send', message.id)" />
+      <IconButton
+        small
+        :icon="ArrowUp"
+        :label="isWorking ? 'Stop the reply and send now' : 'Send now'"
+        @click="emit('send', message.id)"
+      />
       <template v-if="!isGiven(message)">
         <IconButton small :icon="Edit" label="Edit" @click="emit('edit', message)" />
         <IconButton small :icon="X" label="Remove" @click="emit('remove', message.id)" />
