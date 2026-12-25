@@ -94,31 +94,37 @@ function prepare(editor: OpenDrawEditor) {
     timer = window.setTimeout(flush, SAVE_DELAY);
   });
   addPinchZoom(editor);
-  if (isBeside(view.value)) showAll(editor);
+  showAll(editor);
   // OpenDraw hears its shortcuts only while focus is inside it.
   if (!leavesFocus(view.value))
     view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
 }
 
-/** The controls above and below the drawing. */
+/** The controls above and below the drawing in the sidebar. */
 const TOP = 40;
 const BOTTOM = 72;
+/** In the center, OpenDraw's toolbar is at the top and the app's bottom bar is at the bottom. */
+const CENTER_TOP = 72;
+const CENTER_BOTTOM = 78;
 /** The space beside it. */
 const EDGE = 16;
 
-/** The sidebar is narrow, and shows what an agent drew somewhere. */
+/** Fits the whole drawing between the controls, so that a new one does not sit in a corner. */
 function showAll(editor: OpenDrawEditor) {
   const canvas = view.value?.querySelector<HTMLElement>(".opendraw-canvas");
   if (!canvas) return;
+  const beside = isBeside(view.value);
+  const top = beside ? TOP : CENTER_TOP;
+  const bottom = beside ? BOTTOM : CENTER_BOTTOM;
   const { clientWidth: width, clientHeight: height } = canvas;
   // The editor learns its size only later. Between the controls, nothing lies on the drawing.
   editor.setViewportSize({
-    width: Math.max(BOTTOM, width - 2 * EDGE),
-    height: Math.max(BOTTOM, height - TOP - BOTTOM),
+    width: Math.max(bottom, width - 2 * EDGE),
+    height: Math.max(bottom, height - top - bottom),
   });
   editor.zoomToFitAll();
   editor.setViewportSize({ width, height });
-  editor.panBy(EDGE, TOP);
+  editor.panBy(EDGE, top);
 }
 
 const forget = beforeLeaving(flush);
