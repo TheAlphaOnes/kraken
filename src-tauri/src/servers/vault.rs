@@ -1,14 +1,34 @@
 //! The values of the servers, such as keys. Only the keychain of the system has them.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, MutexGuard},
+};
 
 /// By the name of the variable or the header.
 pub type Values = BTreeMap<String, String>;
 
+/// What was read or written since the start. macOS can ask for a password at each
+/// read, and every chat reads the values of its servers.
+static KNOWN: Mutex<BTreeMap<String, Values>> = Mutex::new(BTreeMap::new());
+
+fn known() -> Result<MutexGuard<'static, BTreeMap<String, Values>>, String> {
+    KNOWN.lock().map_err(|_| "The values of the servers cannot be read any more. Restart KrakenCode.".to_owned())
+}
+
 pub fn read(id: &str) -> Result<Values, String> {
-    let Some(text) = place::get(id)? else { return Ok(Values::new()) };
-    // Without the reason, which could quote the text.
-    serde_json::from_str(&text).map_err(|_| "The values in the keychain are damaged. Set them again.".to_owned())
+    // Kept while the system asks, so that a second reader waits for the same answer.
+    let mut known = known()?;
+    if let Some(values) = known.get(id) {
+        return Ok(values.clone());
+    }
+    let values = match place::get(id)? {
+        // Without the reason, which could quote the text.
+        Some(text) => serde_json::from_str(&text).map_err(|_| "The values in the keychain are damaged. Set them again.".to_owned())?,
+        None => Values::new(),
+    };
+    known.insert(id.to_owned(), values.clone());
+    Ok(values)
 }
 
 pub fn write(id: &str, values: &Values) -> Result<(), String> {
@@ -16,10 +36,16 @@ pub fn write(id: &str, values: &Values) -> Result<(), String> {
         return remove(id);
     }
     let text = serde_json::to_string(values).map_err(|_| "Could not save the values.".to_owned())?;
-    place::set(id, &text)
+    let mut known = known()?;
+    known.remove(id);
+    place::set(id, &text)?;
+    known.insert(id.to_owned(), values.clone());
+    Ok(())
 }
 
 pub fn remove(id: &str) -> Result<(), String> {
+    let mut known = known()?;
+    known.remove(id);
     place::delete(id)
 }
 
@@ -78,5 +104,24 @@ mod place {
 
     pub fn delete(id: &str) -> Result<(), String> {
         with(|kept| drop(kept.remove(id)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asks_the_keychain_once() {
+        let id = "asks-once";
+        let values = |value: &str| Values::from([("KEY".to_owned(), value.to_owned())]);
+        place::set(id, r#"{"KEY":"a"}"#).unwrap();
+        assert_eq!(read(id).unwrap(), values("a"));
+        place::delete(id).unwrap();
+        assert_eq!(read(id).unwrap(), values("a"), "from memory");
+        write(id, &values("b")).unwrap();
+        assert_eq!(read(id).unwrap(), values("b"));
+        remove(id).unwrap();
+        assert_eq!(read(id).unwrap(), Values::new());
     }
 }
