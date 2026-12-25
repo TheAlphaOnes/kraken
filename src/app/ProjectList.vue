@@ -9,6 +9,7 @@ import {
   FolderConnection,
   Hierarchy,
   ChatPlus,
+  ChatRoundLine,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -60,7 +61,7 @@ const SEARCH_DELAY = 120;
 const LETTERS_BEFORE = 14;
 
 const store = useProjectStore();
-const { projects, openPath, isReady, error } = storeToRefs(store);
+const { places, projects, home, openPath, isReady, error } = storeToRefs(store);
 const clones = useCloneStore();
 const chats = useChatsStore();
 const sidebar = useSidebarStore();
@@ -99,16 +100,16 @@ const removing = shallowRef<
 
 // Every session of every project is in the list, so read them all.
 watch(
-  [projects, isReady],
+  [places, isReady],
   () => {
-    for (const { path, isMissing } of projects.value) {
+    for (const { path, isMissing } of places.value) {
       if (!isMissing) void chats.load(path);
     }
   },
   { immediate: true },
 );
 
-const available = computed(() => new Set(projects.value.filter(({ isMissing }) => !isMissing).map(({ path }) => path)));
+const available = computed(() => new Set(places.value.filter(({ isMissing }) => !isMissing).map(({ path }) => path)));
 
 /** The order while the user drags a session, so that an answer does not move the others. */
 const heldOrder = shallowRef<string[]>();
@@ -124,7 +125,7 @@ const allSessions = computed(() =>
 const projectFilter = shallowRef<string | null>(null);
 
 function projectName(path: string): string {
-  return projects.value.find(({ path: known }) => known === path)?.name ?? baseName(path);
+  return places.value.find(({ path: known }) => known === path)?.name ?? baseName(path);
 }
 
 /** The sessions that were put away, kept out of the main list. */
@@ -196,8 +197,8 @@ const sessions = computed(() => matching(allSessions.value));
 /** What the user types can be the name of a project, to see only that one. */
 const projectMatches = computed(() => {
   const wanted = query.value.trim().toLowerCase();
-  if (!wanted || projectFilter.value || projects.value.length < 2) return [];
-  return projects.value.filter(
+  if (!wanted || projectFilter.value || places.value.length < 2) return [];
+  return places.value.filter(
     ({ name, path, isMissing }) =>
       !isMissing && name.toLowerCase().includes(wanted) && allSessions.value.some((chat) => chat.project === path),
   );
@@ -224,7 +225,7 @@ const rows = computed(() => {
   if (sidebar.showArchived) return archivedRows.value;
   const shown = showingAll.value ? sessions.value : sessions.value.slice(0, sessions.value.length - hiddenCount.value);
   return shown.flatMap((chat) => {
-    const project = projects.value.find(({ path }) => path === chat.project);
+    const project = places.value.find(({ path }) => path === chat.project);
     return project ? [{ chat, project }] : [];
   });
 });
@@ -237,7 +238,7 @@ const hiddenCount = computed(() => {
 
 const archivedRows = computed(() =>
   matching(archived.value).flatMap((chat) => {
-    const project = projects.value.find(({ path }) => path === chat.project);
+    const project = places.value.find(({ path }) => path === chat.project);
     return project ? [{ chat, project }] : [];
   }),
 );
@@ -316,19 +317,11 @@ async function showWorktrees(path: string) {
   worktrees.isOpen = true;
 }
 
-/** A new chat in the open project, or the first one there is. */
+/** A new chat in the open project, or the first one there is. Without any, it needs none. */
 async function newChat() {
-  const current = projects.value.find(({ path }) => path === openPath.value);
-  const path = current && !current.isMissing ? current.path : projects.value.find(({ isMissing }) => !isMissing)?.path;
-  if (path) {
-    await createChat(path);
-    return;
-  }
-  await chooseProject();
-  if (openPath.value) {
-    chats.create(openPath.value);
-    emit("chat");
-  }
+  const current = places.value.find(({ path }) => path === openPath.value);
+  const place = [current, ...projects.value, home.value].find((place) => place && !place.isMissing);
+  if (place) await createChat(place.path);
 }
 
 async function startRename({ id, title }: Chat) {
@@ -425,7 +418,7 @@ const reveal = (path: string) =>
   });
 
 function projectMenu(event: MouseEvent, project: ProjectInfo) {
-  const { path, isMissing } = project;
+  const { path, isMissing, isHome } = project;
   const remove = {
     label: "Remove from the list",
     icon: MinusCircle,
@@ -435,10 +428,10 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
   const use = [
     { label: "New chat", icon: ChatPlus, run: () => void createChat(path) },
     { label: "Resume a session", icon: History, run: () => void resumeSession(path) },
-    { label: "Worktrees", icon: FolderConnection, run: () => void showWorktrees(path) },
+    ...(isHome ? [] : [{ label: "Worktrees", icon: FolderConnection, run: () => void showWorktrees(path) }]),
     { label: "Show in Finder", icon: FolderOpen, run: () => void reveal(path) },
   ];
-  openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : [...use, remove]);
+  openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : isHome ? use : [...use, remove]);
 }
 
 function archiveAction(chat: Chat): MenuItem {
@@ -478,6 +471,13 @@ function rhythmOf({ messages }: Chat): Rhythm {
         <button v-if="projectFilter" type="button" class="clear-filter" @click="projectFilter = null">
           All sessions
         </button>
+        <IconButton
+          v-if="home && projects.length > 0"
+          small
+          :icon="ChatRoundLine"
+          label="New chat without a project"
+          @click="createChat(home.path)"
+        />
         <IconButton small :icon="ChatPlus" label="New chat" @click="newChat" />
         <IconButton small :icon="FolderAdd" label="Add a project" @click="addMenu" />
       </span>
@@ -551,9 +551,10 @@ function rhythmOf({ messages }: Chat): Rhythm {
       </li>
     </ul>
 
-    <div v-if="isReady && projects.length === 0" class="empty">
-      <p>A project is a folder. Its chats, drawings and terminals stay with it.</p>
+    <div v-if="isReady && projects.length === 0 && allSessions.length === 0 && !query" class="empty">
+      <p>A project is a folder. Its chats, drawings and terminals stay with it. A chat can also do without one.</p>
       <Button @click="chooseProject">Open a folder</Button>
+      <Button v-if="home" @click="newChat">New chat without a project</Button>
     </div>
     <div v-else-if="isReady && allSessions.length === 0 && emptyProjects.length === 0 && !query" class="empty">
       <p>No sessions yet.</p>

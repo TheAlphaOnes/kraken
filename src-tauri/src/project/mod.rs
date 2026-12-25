@@ -40,6 +40,8 @@ use tauri_plugin_dialog::DialogExt;
 const EVENT: &str = "project-changed";
 const SAVED_NAME: &str = "projects.json";
 const OLD_SAVED_NAME: &str = "project";
+/// The folder for the chats without a project. The app shows it by this name.
+const HOME_NAME: &str = "No project";
 /// Tools write many files at once. One report is enough for all of them.
 const QUIET_TIME: Duration = Duration::from_millis(200);
 /// Full of changes that nobody looks at.
@@ -51,7 +53,10 @@ pub struct Projects(Mutex<Contents>);
 
 #[derive(Default)]
 struct Contents {
+    /// With the home.
     known: Vec<PathBuf>,
+    /// A folder of the app, where the chats without a project work. It is always there, and nobody else writes in it.
+    home: PathBuf,
     open: Option<Open>,
     /// The worktree of the chat in front.
     entered: Option<Open>,
@@ -89,6 +94,8 @@ pub struct ProjectInfo {
     path: String,
     /// The folder was moved or deleted.
     is_missing: bool,
+    /// The place of the chats without a project.
+    is_home: bool,
 }
 
 #[derive(Serialize)]
@@ -112,7 +119,7 @@ impl Projects {
     fn trusts(&self, root: &Path) -> Result<bool, String> {
         let state = self.lock()?;
         let is_own = root.starts_with(&state.worktrees) && !state.doubted.iter().any(|doubted| doubted == root);
-        Ok(is_own || state.trusted.iter().any(|trusted| trusted == root))
+        Ok(is_own || root == state.home || state.trusted.iter().any(|trusted| trusted == root))
     }
 
     fn trust(&self, app: &AppHandle, root: PathBuf) -> Result<(), String> {
@@ -208,15 +215,21 @@ impl Projects {
                 Saved { projects: only.clone().into_iter().collect(), open: only, ..Saved::default() }
             }
         };
-        let home = app.path().app_data_dir().map_err(|error| error.to_string())?.join("worktrees");
-        fs::create_dir_all(&home).map_err(|error| error.to_string())?;
+        let data = app.path().app_data_dir().map_err(|error| error.to_string())?;
+        // As Git tells the paths in it.
+        let made = |name: &str| {
+            let folder = data.join(name);
+            fs::create_dir_all(&folder).and_then(|()| folder.canonicalize()).map_err(|error| error.to_string())
+        };
+        let (worktrees, home) = (made("worktrees")?, made(HOME_NAME)?);
         {
             let mut state = self.lock()?;
             state.trusted = saved.trusted.unwrap_or_else(|| saved.projects.clone());
             state.doubted = saved.doubted;
             state.known = saved.projects;
-            // As Git tells the paths in it.
-            state.worktrees = home.canonicalize().map_err(|error| error.to_string())?;
+            state.known.push(home.clone());
+            state.home = home;
+            state.worktrees = worktrees;
         }
         if let Some(open) = saved.open.filter(|open| open.is_dir()) {
             self.open(app, open)?;
@@ -249,7 +262,8 @@ impl Projects {
     fn save(&self, app: &AppHandle) -> Result<(), String> {
         let state = self.lock()?;
         let open = state.open.as_ref().map(|open| open.root.clone());
-        let saved = Saved { projects: state.known.clone(), open, trusted: Some(state.trusted.clone()), doubted: state.doubted.clone() };
+        let projects = state.known.iter().filter(|known| **known != state.home).cloned().collect();
+        let saved = Saved { projects, open, trusted: Some(state.trusted.clone()), doubted: state.doubted.clone() };
         let text = serde_json::to_string_pretty(&saved).map_err(|error| error.to_string())?;
         fs::write(config_folder(app)?.join(SAVED_NAME), text)
             .map_err(|error| format!("Could not remember the projects: {error}"))
@@ -265,7 +279,7 @@ fn worktree(home: &Path, path: &str) -> Result<PathBuf, String> {
 fn info(root: &Path) -> ProjectInfo {
     let path = root.to_string_lossy().into_owned();
     let name = root.file_name().map_or(path.clone(), |name| name.to_string_lossy().into_owned());
-    ProjectInfo { name, path, is_missing: !root.is_dir() }
+    ProjectInfo { name, path, is_missing: !root.is_dir(), is_home: false }
 }
 
 fn watch(app: AppHandle, root: &Path) -> notify::Result<RecommendedWatcher> {
@@ -343,7 +357,8 @@ async fn with_root<T: Send + 'static>(
 pub async fn project_list(projects: State<'_, Projects>) -> Result<ProjectList, String> {
     let state = projects.lock()?;
     let open = state.open.as_ref().map(|open| open.root.to_string_lossy().into_owned());
-    Ok(ProjectList { projects: state.known.iter().map(|root| info(root)).collect(), open })
+    let projects = state.known.iter().map(|root| ProjectInfo { is_home: *root == state.home, ..info(root) }).collect();
+    Ok(ProjectList { projects, open })
 }
 
 /// Asks for a folder and adds it to the list. Only a folder chosen here can be
@@ -399,6 +414,9 @@ pub async fn project_remove(
     let root = projects.root(&project)?;
     {
         let mut state = projects.lock()?;
+        if root == state.home {
+            return Err("The chats without a project have to stay somewhere, so this folder cannot be removed.".to_owned());
+        }
         state.known.retain(|known| *known != root);
         if state.open.as_ref().is_some_and(|open| open.root == root) {
             state.open = None;
@@ -636,6 +654,17 @@ mod tests {
     use std::time::Instant;
 
     use super::{git::tests::Repo, *};
+
+    #[test]
+    fn agents_start_without_a_question_where_no_project_is() {
+        let [home, project, worktrees] = ["/data/No project", "/code/project", "/data/worktrees"].map(PathBuf::from);
+        let projects = Projects(Mutex::new(Contents { known: vec![project, home.clone()], home, worktrees, ..Contents::default() }));
+        assert!(projects.trusted_root("/data/No project").is_ok());
+        assert!(projects.trusted_root("/code/project").is_err());
+        // Only the folder itself, and not what is beside it, such as the settings of the app.
+        assert!(projects.root("/data").is_err());
+        assert!(projects.root("/data/No project/..").is_err());
+    }
 
     #[test]
     fn hears_of_commits_and_pushes_also_in_a_worktree() {

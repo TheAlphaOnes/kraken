@@ -10,6 +10,8 @@ export interface ProjectInfo {
   path: string;
   /** The folder was moved or deleted. */
   isMissing: boolean;
+  /** The folder of the app for the chats without a project. */
+  isHome: boolean;
 }
 
 /** Mirrors `src-tauri/src/project/trust.rs`: something that starts together with an agent. */
