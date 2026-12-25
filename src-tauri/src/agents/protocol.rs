@@ -65,6 +65,8 @@ pub enum Event {
     },
     /// The browser of the chat is open, and shows its picture at this port. Also comes between two replies.
     Browser { port: u16 },
+    /// The agent uses a tool of the app, see `app_tools.rs`. The page does it and answers with this id.
+    AppCall { id: String, tool: String, arguments: Value },
     /// The turn of the agent is over, and the reply only waits for its subagents. A stop now cuts nothing short.
     Resting,
     /// The agent has read the oldest message that `steer` took. What follows answers it.

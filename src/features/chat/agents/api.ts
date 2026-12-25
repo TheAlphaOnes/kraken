@@ -26,6 +26,8 @@ export type LocalEvent =
   | { type: "tasks"; of?: string; tasks: Omit<BackgroundTask, "source" | "stop" | "output" | "follow">[] }
   /** The browser of the chat is open. Its picture comes from this port. */
   | { type: "browser"; port: number }
+  /** The agent uses a tool of the app. `appAnswer` tells it the result. */
+  | { type: "appCall"; id: string; tool: string; arguments: Record<string, unknown> }
   /** The agent works although nobody asked. This has an end of its own. */
   | { type: "woke" }
   | { type: "done" }
@@ -158,6 +160,8 @@ export const agentApi = {
   takeBack: (id: number, later: number) => invoke<boolean>("agent_take_back", { id, later }),
   assign: (id: number, agent: string, title: string, earlier: string | undefined, prompt: Prompt) =>
     invoke<void>("agent_assign", { id, agent, title, earlier, prompt }),
+  appAnswer: (id: number, call: string, text: string, failed: boolean) =>
+    invoke<void>("agent_app_answer", { id, call, text, failed }),
   answer: (id: number, approval: string, choice: Choice) => invoke<void>("agent_answer", { id, approval, choice }),
   stop: (id: number) => invoke<void>("agent_stop", { id }),
   /** Rejects when the agent cannot stop one alone. */

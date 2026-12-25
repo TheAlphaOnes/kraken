@@ -4,12 +4,16 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
+        mpsc::{Receiver, Sender, channel},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use super::{
+    app_tools,
     bridge::{self, Bridge},
     driver::Driver,
     process::GRACE,
@@ -24,14 +28,24 @@ pub const WAIT: &str = "wait_for_agents";
 pub const LONG_TOOL_TIME: Duration = Duration::from_secs(60 * 60);
 pub const MOST_AT_WORK: usize = 8;
 
+/// Whether the tool is one of the app, which needs no question.
+pub fn is_own_tool(name: &str) -> bool {
+    is_team_tool(name) || is_one_of(name, &app_tools::ALL)
+}
+
+/// One that works with other agents. Their rows in the chat already show what it does.
+fn is_team_tool(name: &str) -> bool {
+    is_one_of(name, &[LIST, RUN, WAIT])
+}
+
 /// How agents write the name of a tool: "krakencode: run_agents", "mcp__krakencode__run_agents",
 /// "MCP Tool run_agents".
-pub fn is_own_tool(name: &str) -> bool {
+fn is_one_of(name: &str, tools: &[&str]) -> bool {
     let plain = |text: &str| text.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
     let name = plain(name);
     let name = name.strip_prefix("mcptool").or_else(|| name.strip_prefix("mcp")).unwrap_or(&name);
     let name = name.strip_suffix("mcpserver").unwrap_or(name);
-    [LIST, RUN, WAIT].map(plain).iter().any(|tool| {
+    tools.iter().map(|tool| plain(tool)).any(|tool| {
         name == tool || name == format!("{}{tool}", bridge::SERVER) || name == format!("{tool}{}", bridge::SERVER)
     })
 }
@@ -106,6 +120,8 @@ pub struct Team {
     /// A child ended, or the reply did.
     changed: Condvar,
     listings: Mutex<HashMap<String, Arc<Listing>>>,
+    /// What the page was asked to do and has not answered.
+    calls: Mutex<HashMap<String, Sender<Result<String, String>>>>,
     /// The servers of the user, for its children.
     servers: OnceLock<Bridges>,
 }
@@ -188,6 +204,7 @@ impl Team {
             state: Mutex::default(),
             changed: Condvar::new(),
             listings: Mutex::default(),
+            calls: Mutex::default(),
             servers: OnceLock::new(),
         })
     }
@@ -211,6 +228,33 @@ impl Team {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Belongs to a reply, so that the app does nothing that nobody asked for.
+    pub fn open_call(&self) -> Result<(String, Receiver<Result<String, String>>), String> {
+        if !self.state().is_replying {
+            return Err("The reply is over.".to_owned());
+        }
+        let mut id = [0; 8];
+        getrandom::fill(&mut id).map_err(|error| error.to_string())?;
+        let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+        let (sender, answer) = channel();
+        self.calls.lock().map_err(|error| error.to_string())?.insert(id.clone(), sender);
+        Ok((id, answer))
+    }
+
+    pub fn close_call(&self, id: &str) {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+    }
+
+    /// False when nobody waits for it any more.
+    pub fn answer_call(&self, id: &str, result: Result<String, String>) -> bool {
+        let sender = self.calls.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+        sender.is_some_and(|sender| sender.send(result).is_ok())
+    }
+
+    pub fn tell(&self, event: Event) {
+        (self.report)(event);
+    }
+
     pub fn begin_reply(&self, prompt: &Prompt) {
         let mut state = self.state();
         state.is_replying = true;
@@ -224,7 +268,7 @@ impl Team {
     pub fn pass_on(&self, event: Event) {
         let mut state = self.state();
         match &event {
-            Event::ToolStart { id, kind: ToolKind::Run, target } if is_own_tool(target) => {
+            Event::ToolStart { id, kind: ToolKind::Run, target } if is_team_tool(target) => {
                 state.hidden_tools.insert(id.clone());
                 return;
             }
@@ -526,6 +570,7 @@ impl Team {
             | Event::NotSteered
             | Event::TakenBack
             | Event::Browser { .. }
+            | Event::AppCall { .. }
             | Event::Context { .. }
             | Event::Limits { .. }
             | Event::SubagentStart { .. }
@@ -734,10 +779,11 @@ mod tests {
 
     #[test]
     fn knows_its_own_tools_by_every_name() {
-        for name in ["krakencode: run_agents", "mcp__krakencode__list_agents", "wait_for_agents (krakencode MCP Server)", "MCP Tool run_agents"] {
+        for name in ["krakencode: run_agents", "mcp__krakencode__list_agents", "wait_for_agents (krakencode MCP Server)", "MCP Tool run_agents", "krakencode: app_draw"] {
             assert!(is_own_tool(name), "{name}");
         }
-        for name in ["grep run_agents src", "other: run_agents", "krakencode: delete", ""] {
+        assert!(is_team_tool("krakencode: run_agents") && !is_team_tool("krakencode: app_draw"));
+        for name in ["grep run_agents src", "figma: draw", "other: run_agents", "krakencode: delete", ""] {
             assert!(!is_own_tool(name), "{name}");
         }
     }

@@ -42,6 +42,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
+      '@opendrawjs/core':
+        specifier: 0.1.1
+        version: 0.1.1
       '@opendrawjs/editor':
         specifier: 0.1.1
         version: 0.1.1
