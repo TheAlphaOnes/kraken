@@ -144,6 +144,7 @@ pub fn run() {
             themes::themes_load,
             terminal::terminal_set_theme,
             terminal::terminal_open,
+            terminal::terminal_follow,
             terminal::terminal_list,
             terminal::terminal_close,
             terminal::terminal_attach,

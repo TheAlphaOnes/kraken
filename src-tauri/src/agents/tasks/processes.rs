@@ -5,7 +5,10 @@ use std::{cell::OnceCell, collections::HashMap, fs::File, io::{Read, Seek, SeekF
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// So much of an output is shown, from its end.
-const LAST_BYTES: u64 = 8 * 1024;
+pub const LAST_BYTES: u64 = 8 * 1024;
+/// A terminal shows more of it, and reads it in steps.
+const MOST_HISTORY: u64 = 1024 * 1024;
+const READ_SIZE: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Process {
@@ -177,18 +180,48 @@ pub fn end(members: &[Member], agent: u32, is_forced: bool) {
     }
 }
 
+/// Where the output begins. Cursor writes what it knows about the command above it.
+fn first_byte(file: &mut File) -> std::io::Result<u64> {
+    const LINE: &[u8] = b"\n---\n";
+    let mut head = Vec::new();
+    file.take(READ_SIZE).read_to_end(&mut head)?;
+    let end = head.windows(LINE.len()).position(|part| part == LINE).filter(|_| head.starts_with(b"---\npid: "));
+    Ok(end.map_or(0, |end| (end + LINE.len()) as u64))
+}
+
+/// What a file has from a place on, and the place after it. Without a place it
+/// begins with the first whole line of its last part.
+pub fn read_on(path: &Path, from: Option<u64>) -> Result<(Vec<u8>, u64), String> {
+    let problem = |error: std::io::Error| format!("Could not read the output of this task: {error}");
+    let mut file = File::open(path).map_err(problem)?;
+    let size = file.metadata().map_err(problem)?.len();
+    // A shorter one was written again from its start.
+    let first = first_byte(&mut file).map_err(problem)?;
+    let start = from.map_or(size.saturating_sub(MOST_HISTORY).max(first), |from| if from > size { 0 } else { from });
+    file.seek(SeekFrom::Start(start)).map_err(problem)?;
+    let mut bytes = Vec::new();
+    file.take(READ_SIZE).read_to_end(&mut bytes).map_err(problem)?;
+    let next = start + bytes.len() as u64;
+    if from.is_none() && start > first {
+        let line = bytes.iter().position(|&byte| byte == b'\n').map_or(0, |end| end + 1);
+        bytes.drain(..line);
+    }
+    Ok((bytes, next))
+}
+
 /// The last lines of a file, without the codes for colors.
 pub fn last_lines(path: &Path) -> Result<String, String> {
     let problem = |error: std::io::Error| format!("Could not read the output of this task: {error}");
     let mut file = File::open(path).map_err(problem)?;
     let size = file.metadata().map_err(problem)?.len();
-    let start = size.saturating_sub(LAST_BYTES);
+    let first = first_byte(&mut file).map_err(problem)?;
+    let start = size.saturating_sub(LAST_BYTES).max(first);
     file.seek(SeekFrom::Start(start)).map_err(problem)?;
     let mut bytes = Vec::new();
     file.take(LAST_BYTES).read_to_end(&mut bytes).map_err(problem)?;
     let text = String::from_utf8_lossy(&bytes);
     // The first line is cut off.
-    let text = if start > 0 { text.split_once('\n').map_or(&*text, |(_, rest)| rest) } else { &text };
+    let text = if start > first { text.split_once('\n').map_or(&*text, |(_, rest)| rest) } else { &text };
     Ok(readable(text))
 }
 

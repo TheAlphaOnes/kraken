@@ -1,6 +1,7 @@
 import { useSettingsStore } from "../../../lib/settings";
+import { terminalApi } from "../../terminal/api";
 import type { AgentEvent } from "../conversation";
-import type { Agent, Connection, Listener } from "./agent";
+import type { Agent, BackgroundTask, Connection, Listener } from "./agent";
 import { agentApi, type LocalEvent } from "./api";
 import { EventQueue } from "./event-queue";
 import { toPrompt } from "./prompt";
@@ -64,6 +65,7 @@ function connect(
         subagent: of ?? task.subagent,
         stop: () => agentApi.stopTask(id, of, task.id),
         output: () => agentApi.taskOutput(id, of, task.id),
+        follow: (...look: Parameters<BackgroundTask["follow"]>) => terminalApi.follow(id, of, task.id, ...look),
       }));
       listener.tasks(source, tasks);
     };

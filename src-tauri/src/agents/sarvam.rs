@@ -7,6 +7,7 @@ use super::{
     credit::Credit,
     driver::{Driver, Login},
     history,
+    tasks::logs::Logs,
 };
 
 pub fn driver() -> Driver {
@@ -32,6 +33,7 @@ pub fn driver() -> Driver {
         history: Some(history::sarvam),
         past: acp::past_sessions,
         recall: acp::recall,
+        task_logs: Some(|driver| history::home(driver, "SARVAM_HOME", ".sarvam").ok().map(Logs::Sarvam)),
         one_shot: None,
     }
 }
