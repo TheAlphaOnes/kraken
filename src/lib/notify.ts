@@ -16,6 +16,9 @@ export async function notify(about: "answer" | "end", title: string, chat: { id:
 /** One to see whether the system shows them. Throws when it refuses. */
 export const testNotification = () => show("Claude is done", "This is a test from the settings.", null);
 
+/** Opens the page of the system where the user allows them. */
+export const openNotificationSettings = () => invoke<void>("notify_settings");
+
 /** `handler` gets the id of the chat that the user clicked. A test has none. */
 export const onNotificationOpened = (handler: (chat: string | null) => void) =>
   listen<string | null>("notification-opened", ({ payload }) => handler(payload));
