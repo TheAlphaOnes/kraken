@@ -7,6 +7,7 @@ import { isBeside, leavesFocus } from "../../ui/beside";
 import OpenProject from "../project/OpenProject.vue";
 import { useProjectStore } from "../project/project-store";
 import { useThemesStore } from "../themes/themes-store";
+import DrawControls from "./DrawControls.vue";
 import { hasLooseArrows, tieLooseArrows } from "./agent-drawing";
 import { STOCK_BACKGROUND, drawingText, parseDrawing, type DrawingFile } from "./drawing-file";
 import { useDrawingsStore } from "./drawings-store";
@@ -26,6 +27,8 @@ type OpenDrawEditor = InstanceType<typeof OpenDraw>["editor"];
 const { only } = defineProps<{ only?: string }>();
 
 const view = useTemplateRef<HTMLElement>("view");
+const canvas = useTemplateRef<InstanceType<typeof OpenDraw>>("canvas");
+const controls = useTemplateRef<InstanceType<typeof DrawControls>>("controls");
 const drawings = useDrawingsStore();
 const { error } = storeToRefs(drawings);
 const active = computed(() => (only ? drawings.drawingOf(only) : drawings.active));
@@ -97,8 +100,9 @@ function prepare(editor: OpenDrawEditor) {
     view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
 }
 
-/** The bars above and below the drawing. */
-const BARS = 72;
+/** The controls above and below the drawing. */
+const TOP = 40;
+const BOTTOM = 72;
 /** The space beside it. */
 const EDGE = 16;
 
@@ -107,11 +111,14 @@ function showAll(editor: OpenDrawEditor) {
   const canvas = view.value?.querySelector<HTMLElement>(".opendraw-canvas");
   if (!canvas) return;
   const { clientWidth: width, clientHeight: height } = canvas;
-  // The editor learns its size only later. Between the bars, nothing lies on the drawing.
-  editor.setViewportSize({ width: Math.max(BARS, width - 2 * EDGE), height: Math.max(BARS, height - 2 * BARS) });
+  // The editor learns its size only later. Between the controls, nothing lies on the drawing.
+  editor.setViewportSize({
+    width: Math.max(BOTTOM, width - 2 * EDGE),
+    height: Math.max(BOTTOM, height - TOP - BOTTOM),
+  });
   editor.zoomToFitAll();
   editor.setViewportSize({ width, height });
-  editor.panBy(EDGE, BARS);
+  editor.panBy(EDGE, TOP);
 }
 
 const forget = beforeLeaving(flush);
@@ -164,7 +171,23 @@ function matchAppBackground(editor: OpenDrawEditor) {
     <template v-else>
       <p v-if="problem ?? error" class="problem" role="alert">{{ problem ?? error }}</p>
       <!-- A new key per drawing also gives each one its own undo history. -->
-      <OpenDraw v-if="shown" :key="shown.key" theme="dark" :persist="false" @ready="prepare" />
+      <OpenDraw
+        v-if="shown"
+        ref="canvas"
+        :key="shown.key"
+        theme="dark"
+        :ui="only ? 'none' : 'full'"
+        :persist="false"
+        @ready="prepare"
+        @contextmenu="controls?.openMenuAt($event.clientX, $event.clientY)"
+      />
+      <DrawControls
+        v-if="only && canvas"
+        ref="controls"
+        :key="shown?.key"
+        :editor="canvas.editor"
+        @show-all="showAll(canvas.editor)"
+      />
     </template>
   </div>
 </template>
@@ -204,12 +227,6 @@ function matchAppBackground(editor: OpenDrawEditor) {
   --od-hover: var(--bg-hover);
   --od-shadow: var(--shadow-panel);
   --od-radius: var(--radius-medium);
-}
-
-/* The canvas has the color of the sidebar there, so what lies on it needs the other one. */
-[data-beside] .diagram-view :deep([data-theme="dark"]) {
-  --od-surface: var(--bg-panel);
-  --od-surface-low: var(--bg-root);
 }
 
 /* The corner controls share the row of the bottom bar, and move above it when
