@@ -1,4 +1,4 @@
-import { Cpu, Edit, Eraser, Flash, History, ShieldCheck, type IconComponent } from "reicon-vue";
+import { Cpu, Edit, Eraser, Flash, History, ShieldCheck, Users, X, type IconComponent } from "reicon-vue";
 
 /** Runs at once, instead of becoming part of the message. */
 export interface ChatAction {
@@ -26,6 +26,18 @@ export const RENAME_COMMAND = {
   name: "rename",
   description: "Name this chat after what it is about",
   icon: Edit,
+} satisfies Omit<ChatAction, "run">;
+
+export const SUBAGENTS_COMMAND = {
+  name: "subagents",
+  description: "See, stop and clear the subagents of this chat",
+  icon: Users,
+} satisfies Omit<ChatAction, "run">;
+
+export const CLEAR_SUBAGENTS_COMMAND = {
+  name: "clear-subagents",
+  description: "Clear the finished subagents from the sidebar",
+  icon: X,
 } satisfies Omit<ChatAction, "run">;
 
 /** Every agent has these in its terminal. Here they open the pickers of the message box. */
