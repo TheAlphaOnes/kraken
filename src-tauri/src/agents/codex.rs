@@ -18,7 +18,7 @@ use super::{
     preview::{marked, short_path},
     process,
     protocol::{
-        Approval, Asked, AskedOption, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Asked, AskedOption, Choice, Command, Event, Image, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
     rpc::{self, Calls, Incoming},
@@ -106,6 +106,8 @@ fn rules(mode: Option<&str>) -> (&'static str, &'static str, Value) {
 }
 
 enum Call {
+    /// A message for the turn with this name.
+    Steer(String),
     Initialize,
     StartThread,
     StartTurn,
@@ -385,17 +387,13 @@ impl Codex {
             _ => {}
         }
         let (policy, reviewer, sandbox) = rules(prompt.mode.as_deref());
-        let images = prompt.images.iter().map(|image| {
-            json!({ "type": "image", "url": format!("data:{};base64,{}", image.media_type, image.data) })
-        });
         // Codex finds the skills itself, by their `$name` in the text.
         let text = match prompt.command.as_deref() {
             Some(INIT) => format!("{INIT_PROMPT}\n\n{}", prompt.text).trim_end().to_owned(),
             Some(_) => prompt.written(),
             None => prompt.text,
         };
-        let text = json!({ "type": "text", "text": text, "text_elements": [] });
-        let input: Vec<Value> = images.chain([text]).collect();
+        let input = input_of(&text, &prompt.images);
         let params = json!({
             "threadId": thread,
             "input": input,
@@ -479,7 +477,13 @@ impl Codex {
             // A summary only tells its name in a notice.
             (Call::StartTurn, Ok(result)) if text(result, "/turn/id").is_empty() => {}
             (Call::StartTurn, Ok(result)) => self.turn_started(text(result, "/turn/id"), out),
-            (Call::Other, _) => {}
+            (Call::Other | Call::Steer(_), Ok(_)) | (Call::Other, Err(_)) => {}
+            // Without the turn, the message goes out after it.
+            (Call::Steer(turn), Err(_)) => {
+                if self.turn == Some(turn) {
+                    out.emit(Event::NotSteered);
+                }
+            }
             (_, Err(message)) => {
                 self.waiting = None;
                 self.finish(Event::Failed { message }, out);
@@ -582,6 +586,10 @@ impl Codex {
             }
             "item/completed" if text(item, "/type") == "contextCompaction" => {
                 self.add_text(text(item, "/id"), "The chat was summarized.", out);
+            }
+            "item/started" if text(item, "/clientId") == STEER => {
+                self.text_item = None;
+                out.emit(Event::Steered);
             }
             "item/started" if text(item, "/type") == "collabAgentToolCall" => {
                 self.collab_tool_call(item, out);
@@ -1032,6 +1040,20 @@ impl Protocol for Codex {
         }
     }
 
+    fn steer(&mut self, prompt: &Prompt, out: &mut Output) -> bool {
+        let is_busy = self.is_running && !self.is_stopping && self.outcome.is_none() && self.next.is_none();
+        // It would wait for the answer to an open question, and a command is a turn of its own.
+        let is_asking = self.questions.values().any(|(thread, _)| self.thread.as_ref() == Some(thread));
+        let (Some(thread), Some(turn)) = (&self.thread, &self.turn) else { return false };
+        if !is_busy || is_asking || prompt.command.is_some() {
+            return false;
+        }
+        let input = input_of(&prompt.text, &prompt.images);
+        let params = json!({ "threadId": thread, "expectedTurnId": turn, "clientUserMessageId": STEER, "input": input });
+        out.send(self.calls.call(Call::Steer(turn.clone()), "turn/steer", params));
+        true
+    }
+
     fn receive(&mut self, message: &Value, out: &mut Output) {
         match rpc::read(message) {
             Some(Incoming::Reply { id, result }) => {
@@ -1118,6 +1140,15 @@ impl Protocol for Codex {
 /// that the user always sees what really runs.
 /// Names the questions that come at the end of a turn. There is one set at a time.
 const ASKED: &str = "asked";
+/// Tells a message in the middle of a turn from the one that began it.
+const STEER: &str = "krakencode-steer";
+
+fn input_of(text: &str, images: &[Image]) -> Vec<Value> {
+    let images = images.iter().map(|image| {
+        json!({ "type": "image", "url": format!("data:{};base64,{}", image.media_type, image.data) })
+    });
+    images.chain([json!({ "type": "text", "text": text, "text_elements": [] })]).collect()
+}
 
 fn asked(question: &Value) -> Asked {
     let options = list(question, "/options").iter().filter_map(Value::as_str);
@@ -1215,6 +1246,27 @@ mod tests {
     }
 
     /// The shapes are from Codex 0.177.4.
+    #[test]
+    fn takes_a_message_in_the_middle_of_a_turn() {
+        let mut codex = running();
+        let mut out = Output::default();
+        assert!(!codex.steer(&Prompt::default(), &mut out), "the turn has no name yet");
+        receive(&mut codex, json!({ "id": 3, "result": { "turn": { "id": "U" } } }));
+        assert!(codex.steer(&Prompt::default(), &mut out));
+        assert_eq!((&out.messages[0]["method"], &out.messages[0]["params"]["expectedTurnId"]), (&json!("turn/steer"), &json!("U")));
+        let item = json!({ "type": "userMessage", "id": "m", "clientId": STEER });
+        let read = json!({ "method": "item/started", "params": { "threadId": "T", "item": item } });
+        assert_eq!(receive(&mut codex, read).events, [Event::Steered]);
+
+        let refused = |id: u32| json!({ "id": id, "error": { "code": -32600, "message": "no active turn to steer" } });
+        codex.steer(&Prompt::default(), &mut Output::default());
+        assert_eq!(receive(&mut codex, refused(5)).events, [Event::NotSteered]);
+        codex.steer(&Prompt::default(), &mut Output::default());
+        let ended = json!({ "method": "turn/completed", "params": { "threadId": "T", "turn": { "id": "U", "status": "completed" } } });
+        assert_eq!(receive(&mut codex, ended).events, [Event::Done]);
+        assert!(receive(&mut codex, refused(6)).events.is_empty(), "it goes out after the reply");
+    }
+
     #[test]
     fn a_command_can_outlive_its_turn() {
         let item = |method: &str, status: &str| json!({ "method": method, "params": { "threadId": "T", "item": { "type": "commandExecution",

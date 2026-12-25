@@ -312,6 +312,17 @@ pub fn agent_prompt(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Resul
     running.session.prompt(prompt)
 }
 
+/// Gives a message to the agent while it works. False when it has to stop for that.
+#[tauri::command]
+pub fn agent_steer(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Result<bool, String> {
+    let running = agents.get(id)?;
+    let is_taken = running.session.steer(&prompt)?;
+    if is_taken {
+        running.team.nudge();
+    }
+    Ok(is_taken)
+}
+
 #[tauri::command]
 pub fn agent_answer(
     agents: State<'_, Agents>,

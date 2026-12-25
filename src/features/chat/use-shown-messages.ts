@@ -44,5 +44,5 @@ export function useShownMessages(chat: () => Chat, scroller: Readonly<Ref<HTMLEl
     else places.set(id, { first: start.value, top: scroller.value.scrollTop });
   }
 
-  return { shown, start, startTop: place?.top, showEarlier, showAll: () => showFrom(0), keepPlace };
+  return { shown, start, startTop: place?.top, showEarlier, showFrom, showAll: () => showFrom(0), keepPlace };
 }

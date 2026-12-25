@@ -61,6 +61,10 @@ pub enum Event {
     Browser { port: u16 },
     /// The turn of the agent is over, and the reply only waits for its subagents. A stop now cuts nothing short.
     Resting,
+    /// The agent has read the oldest message that `steer` took. What follows answers it.
+    Steered,
+    /// It did not take that message after all, and the reply goes on without it.
+    NotSteered,
     /// The agent works although nobody asked, because a task of it ended. This has an end of its own.
     Woke,
     Done,
@@ -352,6 +356,11 @@ pub trait Protocol: Send {
     /// Ends the running prompt, which then reports `Done`. Its subagents go on where the agent lets them,
     /// and their events also come between two replies. Those that end with it get a `SubagentEnd` before.
     fn stop(&mut self, out: &mut Output);
+    /// Gives a message to the agent in the middle of its reply. False when it cannot take one now.
+    /// `Steered` follows when it was read. A reply that ends without that has not seen it.
+    fn steer(&mut self, _prompt: &Prompt, _out: &mut Output) -> bool {
+        false
+    }
     /// How long the agent may stay silent before `look` is called. Only a message
     /// from the agent may change this from `None`.
     fn patience(&self) -> Option<Duration> {
