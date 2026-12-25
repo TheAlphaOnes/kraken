@@ -598,6 +598,53 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }
 
+  /**
+   * Goes on in another project, with its file. A worktree stays, because it belongs to the old one. Rejects when
+   * that fails, and then nothing has changed.
+   */
+  async function moveToProject(id: string, project: string): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || chat.project === project) return;
+    if (!canMove(chat) || runningTasks(chat).length > 0) throw new Error("Its agent still works.");
+    const from = chat.project;
+    disconnect(id);
+    await save(id);
+    const moved = last.then(async () => {
+      if (chat.isSaved) {
+        const { text } = await filesOf(from).read(id);
+        const header = readHeader(text.split("\n")[0] ?? null);
+        if (!header) throw new Error("The file of this chat is damaged.");
+        // The agent keeps its session with the old folder. A new one gets the messages.
+        const next = replaceHeader(text, { ...header, session: undefined, worktree: undefined });
+        await filesOf(project).write(id, next);
+        try {
+          await filesOf(from).trash(id);
+        } catch (reason) {
+          // It must not be in both.
+          await filesOf(project).trash(id);
+          throw reason;
+        }
+      }
+      Object.assign(chat, {
+        project,
+        worktree: undefined,
+        worktreeFrom: undefined,
+        session: undefined,
+        context: undefined,
+      });
+    });
+    last = moved.catch(() => undefined);
+    // A message that is sent meanwhile waits for it.
+    making.set(id, moved);
+    try {
+      await moved;
+    } finally {
+      making.delete(id);
+    }
+    aside.delete(id);
+    if (activeIds.get(from) === id) create(from);
+  }
+
   /** Other chats whose agent works in the folder of this one now. */
   const neighborsOf = (chat: Chat): Chat[] =>
     chatsAt(chat.worktree ?? chat.project).filter((other) => other.id !== chat.id && isActive(other));
@@ -1288,6 +1335,7 @@ export const useChatsStore = defineStore("chats", () => {
     setAside,
     createAside,
     readSoon,
+    loadMessages,
     allChats,
     archivedChats,
     setArchived,
@@ -1329,6 +1377,7 @@ export const useChatsStore = defineStore("chats", () => {
     canMove,
     moveTo,
     moveToNew,
+    moveToProject,
     isMoving: (id: string) => making.has(id),
     neighborsOf,
     chatsIn,

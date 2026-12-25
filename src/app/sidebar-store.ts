@@ -18,6 +18,9 @@ export const useSidebarStore = defineStore("sidebar", () => {
   /** The list shows the archived sessions instead of the active ones. */
   const showArchived = shallowRef(false);
 
+  /** The id of the open chat, while the user chooses where it moves. */
+  const moving = shallowRef<string | null>(null);
+
   /** Only the sessions of this project are listed. Null lists all. */
   const project = shallowRef(localStorage.getItem(PROJECT_KEY));
   watch(project, (project) => {
@@ -51,5 +54,5 @@ export const useSidebarStore = defineStore("sidebar", () => {
     order.value = [];
   }
 
-  return { showArchived, project, order, arrange, place, sortByTime };
+  return { showArchived, moving, project, order, arrange, place, sortByTime };
 });
