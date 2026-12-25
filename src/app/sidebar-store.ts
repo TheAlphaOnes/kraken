@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { shallowRef, watch } from "vue";
 
 const ORDER_KEY = "kraken.session-order";
+const PROJECT_KEY = "kraken.session-project";
 
 function savedOrder(): string[] {
   try {
@@ -16,6 +17,13 @@ function savedOrder(): string[] {
 export const useSidebarStore = defineStore("sidebar", () => {
   /** The list shows the archived sessions instead of the active ones. */
   const showArchived = shallowRef(false);
+
+  /** Only the sessions of this project are listed. Null lists all. */
+  const project = shallowRef(localStorage.getItem(PROJECT_KEY));
+  watch(project, (project) => {
+    if (project) localStorage.setItem(PROJECT_KEY, project);
+    else localStorage.removeItem(PROJECT_KEY);
+  });
 
   /** The ids of the sessions as the user put them. Empty until they move one. */
   const order = shallowRef(savedOrder());
@@ -43,5 +51,5 @@ export const useSidebarStore = defineStore("sidebar", () => {
     order.value = [];
   }
 
-  return { showArchived, order, arrange, place, sortByTime };
+  return { showArchived, project, order, arrange, place, sortByTime };
 });
