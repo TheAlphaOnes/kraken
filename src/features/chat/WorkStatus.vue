@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { formatDuration } from "../../lib/age";
 import { useClock } from "../../lib/clock";
 import BrailleLoader from "./BrailleLoader.vue";
-import { currentWork, formatDuration, type AgentMessage } from "./conversation";
+import { currentWork, type AgentMessage } from "./conversation";
 
 const { message } = defineProps<{ message: AgentMessage }>();
 const emit = defineEmits<{ stop: [] }>();

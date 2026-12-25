@@ -123,8 +123,9 @@ const pickHunk = (hunk: number) => changes.pickPart(shownPath.value!, patch.valu
 
 /** Waits for a yes, with the patch that the user saw. */
 const discarding = shallowRef<{ path: string; patch: string; hunks: number[] } | null>(null);
-const askToDiscard = (hunk: number) =>
-  (discarding.value = { path: shownPath.value!, patch: patch.value, hunks: [hunk] });
+function askToDiscard(hunk: number) {
+  if (!publish.work.doing) discarding.value = { path: shownPath.value!, patch: patch.value, hunks: [hunk] };
+}
 async function discard() {
   const part = discarding.value;
   discarding.value = null;
@@ -285,7 +286,10 @@ const SIGNS = { same: "", added: "+", removed: "−" };
               class="add discard"
               tabindex="-1"
               :aria-label="`Discard part ${line.hunk + 1}`"
-              title="Discard this part (Delete)"
+              :title="
+                publish.work.doing ? `Wait until this is done: ${publish.work.doing}` : 'Discard this part (Delete)'
+              "
+              :disabled="publish.work.doing !== null"
               @click="askToDiscard(line.hunk)"
             >
               <Undo :size="14" aria-hidden="true" />

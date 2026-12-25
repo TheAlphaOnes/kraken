@@ -2,23 +2,30 @@
 //! app ends nothing reaches the disk any more.
 
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::Duration,
 };
 
-use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent, command};
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, command};
 
 /// A page that hangs must not keep the app open.
 const PATIENCE: Duration = Duration::from_secs(2);
 
+/// Counts each wish to leave and each answer of the page, so that an old wish ends nothing.
 #[derive(Default)]
-pub struct Leaving(AtomicBool);
+pub struct Leaving(AtomicU64);
 
 /// The page has saved everything.
 #[command]
 pub fn leave_now(app: AppHandle) {
     app.exit(0);
+}
+
+/// The page is there, and asks the user first because something still runs.
+#[command]
+pub fn leave_later(leaving: State<'_, Leaving>) {
+    leaving.0.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Starts the app again, as if the user opened it anew.
@@ -28,9 +35,7 @@ pub fn restart_app(app: AppHandle) {
 }
 
 fn leave(app: &AppHandle) {
-    if app.state::<Leaving>().0.swap(true, Ordering::Relaxed) {
-        return;
-    }
+    let wish = app.state::<Leaving>().0.fetch_add(1, Ordering::Relaxed) + 1;
     if let Err(error) = app.emit("leaving", ()) {
         eprintln!("could not tell the page that the app ends: {error}");
         app.exit(0);
@@ -39,7 +44,9 @@ fn leave(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         thread::sleep(PATIENCE);
-        app.exit(0);
+        if app.state::<Leaving>().0.load(Ordering::Relaxed) == wish {
+            app.exit(0);
+        }
     });
 }
 

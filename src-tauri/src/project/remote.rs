@@ -9,6 +9,7 @@ use tauri::State;
 use super::{
     Projects,
     git::{self, first_line},
+    program,
     publish::{self, expect_branch},
     unfinished::{Conflict, Unfinished, conflicts, unfinished},
     with_root,
@@ -183,7 +184,7 @@ pub fn push(root: &Path, branch: &str) -> Result<(), String> {
     }
     args.extend(["--", &place.remote, &what]);
     // Without a limit: an upload takes as long as it takes.
-    publish::run(root, None, &args, b"").map(drop)
+    publish::run_stoppable(root, None, &args, b"").map(drop)
 }
 
 /// Gets what is new on the server, if nothing here is in the way.
@@ -191,7 +192,9 @@ pub fn pull(root: &Path, branch: &str) -> Result<(), String> {
     expect_branch(root, branch)?;
     let place = place_of(root, branch)?.ok_or(NO_REMOTE)?;
     let from = format!("refs/heads/{}", place.target);
-    publish::run(root, None, &["pull", "--ff-only", "--", &place.remote, &from], b"").map(drop)
+    // In two steps, because a stop while Git changes the files would leave them half done.
+    publish::run_stoppable(root, None, &["fetch", "--", &place.remote, &from], b"")?;
+    publish::run(root, None, &["merge", "--ff-only", "FETCH_HEAD"], b"").map(drop)
 }
 
 pub(super) const NO_REMOTE: &str = "This repository has no server to send to.";
@@ -208,12 +211,14 @@ pub async fn git_fetch(projects: State<'_, Projects>, project: String) -> Result
 
 #[tauri::command]
 pub async fn git_push(projects: State<'_, Projects>, project: String, branch: String) -> Result<(), String> {
-    with_root(projects, project, move |root| push(root, &branch)).await
+    let key = project.clone();
+    with_root(projects, project, move |root| program::stoppable(&key, || push(root, &branch))).await
 }
 
 #[tauri::command]
 pub async fn git_pull(projects: State<'_, Projects>, project: String, branch: String) -> Result<(), String> {
-    with_root(projects, project, move |root| pull(root, &branch)).await
+    let key = project.clone();
+    with_root(projects, project, move |root| program::stoppable(&key, || pull(root, &branch))).await
 }
 
 #[cfg(all(test, unix))]

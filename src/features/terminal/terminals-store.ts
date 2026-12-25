@@ -1,5 +1,6 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, shallowReactive, shallowRef, watch } from "vue";
+import { isWindows } from "../../lib/platform";
 import { themeRevision } from "../../lib/theme";
 import { useProjectStore } from "../project/project-store";
 import { terminalApi, type GridSize, type TerminalEvent } from "./api";
@@ -61,8 +62,10 @@ export const useTerminalsStore = defineStore("terminals", () => {
       return;
     }
     if (event.type === "title") update(event.id, { title: event.title });
-    else if (event.type === "bell") update(event.id, { wantsAttention: event.id !== activeId.value });
-    else if (event.failed) update(event.id, { failed: true });
+    else if (event.type === "bell") {
+      update(event.id, { wantsAttention: event.id !== activeId.value });
+      for (const [project, id] of running) if (id === event.id) failed.set(project, id);
+    } else if (event.failed) update(event.id, { failed: true });
     else void close(event.id);
   }
 
@@ -114,6 +117,8 @@ export const useTerminalsStore = defineStore("terminals", () => {
 
   /** The commands that the app started, by their folder, as long as they run. */
   const running = shallowReactive(new Map<string, number>());
+  /** Those that did not go well, until the user looks at them. */
+  const failed = shallowReactive(new Map<string, number>());
 
   /** Runs a command in a new terminal of a folder, which can be behind another view. */
   async function run(project: string, command: string): Promise<void> {
@@ -121,8 +126,11 @@ export const useTerminalsStore = defineStore("terminals", () => {
     const id = await terminalApi.open(project, gridSize.value ?? UNSEEN, readTerminalTheme());
     add(id, "", project);
     if (!activeIds.get(project)) activeIds.set(project, id);
-    await terminalApi.input(id, { type: "text", text: `${command}\r` });
+    failed.delete(project);
     running.set(project, id);
+    // Only the shell knows how it went, so it rings the bell after a failure.
+    const text = isWindows ? command : `${command} || printf '\\a'`;
+    await terminalApi.input(id, { type: "text", text: `${text}\r` });
     const timer = window.setInterval(async () => {
       // An error means that the terminal has ended.
       if (await terminalApi.isBusy(id).catch(() => false)) return;
@@ -131,10 +139,18 @@ export const useTerminalsStore = defineStore("terminals", () => {
     }, LOOK_EVERY);
   }
 
+  /** How many terminals run a program. One that has ended runs none. */
+  async function countBusy(): Promise<number> {
+    await load(); // Nobody can have opened their view yet.
+    const busy = await Promise.all([...tabs.keys()].map((id) => terminalApi.isBusy(id).catch(() => false)));
+    return busy.filter(Boolean).length;
+  }
+
   /** Goes up when the app has to show the terminals. */
   const shows = shallowRef(0);
   function show(id: number): void {
     activate(id);
+    for (const [project, other] of failed) if (other === id) failed.delete(project);
     shows.value++;
   }
 
@@ -166,6 +182,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
     if (!tab) return;
     const ids = idsOf(tab.project);
     tabs.delete(id);
+    for (const [project, other] of failed) if (other === id) failed.delete(project);
     if (activeIds.get(tab.project) === id) {
       const index = ids.indexOf(id);
       activeIds.set(tab.project, ids[index + 1] ?? ids[index - 1] ?? null);
@@ -189,6 +206,8 @@ export const useTerminalsStore = defineStore("terminals", () => {
     request,
     openRequested,
     running,
+    failed,
+    countBusy,
     run,
     shows,
     show,

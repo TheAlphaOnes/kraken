@@ -97,10 +97,18 @@ const look = () =>
     isReady.value = true;
   });
 
+/** The one that is made again or removed now. */
+const busy = shallowRef<{ key: string; text: string } | null>(null);
+
 /** Goes on there in a new chat. */
-async function open({ worktree }: Row) {
-  if (!worktree) return;
-  if (worktree.isMissing && !(await attempt(() => restore(project, worktree.path)))) return;
+async function open({ key, worktree }: Row) {
+  if (!worktree || busy.value) return;
+  if (worktree.isMissing) {
+    busy.value = { key, text: "Making it again…" };
+    const isBack = await attempt(() => restore(project, worktree.path));
+    busy.value = null;
+    if (!isBack) return;
+  }
   chats.createIn(project, worktree.path);
   emit("close");
 }
@@ -109,8 +117,10 @@ async function open({ worktree }: Row) {
 const removing = shallowRef<Row | null>(null);
 async function remove(row: Row, force = false) {
   removing.value = null;
+  if (busy.value) return;
   const { worktree } = row;
   if (worktree && worktree.changes > 0 && !force) return void (removing.value = row);
+  busy.value = { key: row.key, text: worktree ? "Removing…" : "Deleting…" };
   await attempt(async () => {
     if (!worktree) return git.deleteBranch(row.name);
     await terminals.closeAll(worktree.path);
@@ -118,6 +128,7 @@ async function remove(row: Row, force = false) {
   });
   const failure = problem.value;
   await look();
+  busy.value = null;
   problem.value ||= failure;
   await nextTick();
   list.value?.focus();
@@ -248,8 +259,8 @@ onMounted(() => field.value?.focus({ preventScroll: true }));
         >
           <component :is="row.worktree ? FolderConnection : Hierarchy" class="icon" :size="16" aria-hidden="true" />
           <span class="title">{{ row.name }}</span>
-          <span class="age">{{ row.about }}</span>
-          <button type="button" class="action" tabindex="-1" @click.stop="remove(row)">
+          <span class="age" role="status">{{ busy?.key === row.key ? busy.text : row.about }}</span>
+          <button type="button" class="action" tabindex="-1" :disabled="busy !== null" @click.stop="remove(row)">
             {{ row.worktree ? "Remove" : "Delete" }}
           </button>
         </div>

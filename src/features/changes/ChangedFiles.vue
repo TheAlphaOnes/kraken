@@ -20,6 +20,7 @@ const emit = defineEmits<{ ask: [text: string] }>();
 
 const changes = useChangesStore();
 const publish = usePublishStore();
+const { work } = storeToRefs(publish);
 const { scope, files, active, chosen, comments, picked, pickedPaths, parts } = storeToRefs(changes);
 const { sync } = storeToRefs(useSyncStore());
 /** Nothing to choose: another comparison, or a merge that is only finished as a whole. */
@@ -49,8 +50,9 @@ async function discard() {
 function handleKey(event: KeyboardEvent, file: Change) {
   if (isFixed.value) return;
   if (event.key === " ") changes.pick(file.path);
-  else if (event.key === "Backspace" || event.key === "Delete") discarding.value = file;
-  else return;
+  else if (event.key === "Backspace" || event.key === "Delete") {
+    if (!work.value.doing) discarding.value = file;
+  } else return;
   event.preventDefault();
 }
 </script>
@@ -124,7 +126,8 @@ function handleKey(event: KeyboardEvent, file: Change) {
           class="discard"
           tabindex="-1"
           :aria-label="`Discard the changes of ${file.path}`"
-          title="Discard the changes (Delete)"
+          :title="work.doing ? `Wait until this is done: ${work.doing}` : 'Discard the changes (Delete)'"
+          :disabled="work.doing !== null"
           @click="discarding = file"
         >
           <Undo :size="14" aria-hidden="true" />

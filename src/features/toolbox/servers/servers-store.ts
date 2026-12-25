@@ -74,7 +74,7 @@ export const useServersStore = defineStore("servers", () => {
     try {
       await change(serversApi.switch(id, isOn));
     } catch (reason) {
-      problem.value = textOf(reason);
+      problem.value = `Could not turn it ${isOn ? "on" : "off"}. ${textOf(reason)}`;
     }
   }
 
