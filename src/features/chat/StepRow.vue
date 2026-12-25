@@ -24,6 +24,7 @@ const wasOpened = shallowRef(false);
       <component :is="icon" class="icon" :size="16" aria-hidden="true" />
       <span class="label" data-progress><slot name="label" /></span>
       <ChevronRight v-if="hasDetails" class="chevron" :size="14" aria-hidden="true" />
+      <span v-if="$slots.action" class="action"><slot name="action" /></span>
     </component>
     <div v-if="hasDetails && wasOpened" class="details"><slot /></div>
   </component>
@@ -74,6 +75,15 @@ details > .summary:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.action {
+  flex: none;
+  opacity: 0;
+}
+
+.summary:is(:hover, :focus-within) > .action {
+  opacity: 1;
 }
 
 .failed .icon {
