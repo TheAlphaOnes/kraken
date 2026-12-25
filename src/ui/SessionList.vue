@@ -72,8 +72,16 @@ function finishRename(save: boolean) {
     <!-- The top row of the sidebar, so it also moves the window. -->
     <header class="header" data-tauri-drag-region>
       <h2 class="title">{{ title }}</h2>
-      <IconButton v-if="createLabel" small :icon="Add" :label="createLabel" :shortcut="shortcut" @click="emit('create')" />
+      <IconButton
+        v-if="createLabel"
+        small
+        :icon="Add"
+        :label="createLabel"
+        :shortcut="shortcut"
+        @click="emit('create')"
+      />
     </header>
+    <slot name="filter" />
 
     <label v-if="items.length > 1" class="search">
       <Magnifier :size="14" aria-hidden="true" />
@@ -115,12 +123,20 @@ function finishRename(save: boolean) {
             </span>
             <slot name="icon" :item="item" />
             <span class="name">{{ item.title }}</span>
-            <slot name="detail" :item="item"><span v-if="item.detail" class="detail">{{ item.detail }}</span></slot>
+            <slot name="detail" :item="item"
+              ><span v-if="item.detail" class="detail">{{ item.detail }}</span></slot
+            >
           </button>
           <span class="actions">
             <IconButton small v-if="renames" :icon="Edit" :label="`Rename ${item.title}`" @click="startRename(item)" />
             <slot name="actions" :item="item" />
-            <IconButton v-if="removeLabel" small :icon="X" :label="`${removeLabel} ${item.title}`" @click="emit('remove', item.id)" />
+            <IconButton
+              v-if="removeLabel"
+              small
+              :icon="X"
+              :label="`${removeLabel} ${item.title}`"
+              @click="emit('remove', item.id)"
+            />
           </span>
         </template>
       </li>

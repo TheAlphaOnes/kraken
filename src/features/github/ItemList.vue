@@ -8,7 +8,7 @@ import type { ItemKind, Which } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
 import { baseName, useProjectStore } from "../project/project-store";
 import ItemMark from "./ItemMark.vue";
-import { useItemsStore, type ProjectItem } from "./items-store";
+import { WHICH, useItemsStore, type ProjectItem } from "./items-store";
 
 /** The pull requests or the issues of all projects. */
 const { kind, isOpening, problem } = defineProps<{
@@ -26,11 +26,6 @@ const id = useId();
 const field = useTemplateRef<HTMLInputElement>("field");
 const list = useTemplateRef<HTMLElement>("list");
 
-const WHICH = [
-  { value: "mine", label: "For you" },
-  { value: "open", label: "Open" },
-  { value: "closed", label: "Closed" },
-] as const;
 const which = shallowRef<Which>("mine");
 const WHYS = {
   review: { text: "Asks for your review", tone: "" },

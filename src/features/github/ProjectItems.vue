@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
+import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import SessionList from "../../ui/SessionList.vue";
-import type { ItemKind } from "../git/github-api";
+import type { ItemKind, Which } from "../git/github-api";
 import { useOpeningStore } from "../git/opening-store";
 import { beginChat, type Work } from "./begin-chat";
 import ItemMark from "./ItemMark.vue";
 import ItemPage from "./ItemPage.vue";
-import { useItemsStore, type ProjectItem } from "./items-store";
+import { WHICH, useItemsStore, type ProjectItem } from "./items-store";
 
-/** The open pull requests, or the open issues, of one project, in the right sidebar. */
+/** The pull requests, or the issues, of one project, in the right sidebar. */
 const { project, kind } = defineProps<{ project: string; kind: ItemKind }>();
 const emit = defineEmits<{ chat: [] }>();
 
 const store = useItemsStore();
 const shown = shallowRef<ProjectItem | null>(null);
-const found = computed(() => store.listOf(kind, "open", project));
+const which = shallowRef<Which>("open");
+const found = computed(() => store.listOf(kind, which.value, project));
 const byUrl = computed(() => new Map(found.value.items.map((item) => [item.url, item])));
 const items = computed(() =>
   found.value.items.map(({ url, title, number }) => ({ id: url, title: `${title} #${number}` })),
@@ -23,9 +25,11 @@ const title = computed(() => (kind === "issue" ? "Issues" : "Pull requests"));
 const emptyText = computed(() => {
   if (found.value.isLooking) return "Asking GitHub…";
   if (found.value.problems.length > 0) return "";
-  return `This project has no open ${title.value.toLowerCase()}.`;
+  const name = title.value.toLowerCase();
+  if (which.value === "mine") return `No open ${name} of this project have to do with you.`;
+  return `This project has no ${which.value} ${name}.`;
 });
-watch([() => kind, () => project], () => void store.look(kind, "open", project), { immediate: true });
+watch([() => kind, () => project, which], () => void store.look(kind, which.value, project), { immediate: true });
 
 const opening = useOpeningStore();
 const isOpening = ({ project, number }: ProjectItem) =>
@@ -63,6 +67,9 @@ function show(item: ProjectItem | null) {
       :empty-text="emptyText"
       @select="show(byUrl.get($event) ?? null)"
     >
+      <template #filter>
+        <ChoiceGroup v-model="which" class="which" :options="WHICH" label="Which ones" />
+      </template>
       <template #icon="{ item }"><ItemMark v-if="byUrl.get(item.id)" :item="byUrl.get(item.id)!" /></template>
     </SessionList>
     <p v-for="text in found.problems" :key="text" class="problem" role="alert">{{ text }}</p>
@@ -83,6 +90,16 @@ function show(item: ProjectItem | null) {
 .items {
   flex: 0 1 auto;
   min-height: 0;
+}
+
+.which {
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.which :deep(.option) {
+  flex: 1;
+  justify-content: center;
+  padding-inline: var(--space-1);
 }
 
 .problem {
