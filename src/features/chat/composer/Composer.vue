@@ -141,6 +141,7 @@ const editor = useEditor({
   },
 });
 
+const sendLabel = computed(() => (isWorking && !agents.agentOf(setup).canSteer ? "Send after this reply" : "Send"));
 const canSend = computed(() => !isEmpty.value || attachments.value.length > 0);
 
 // The focus stays in the editor, so it must name the highlighted option.
@@ -338,15 +339,22 @@ defineExpose({ focus, attachPaths, reply, take, restore, append });
         @close="focus"
         @open-usage="emit('openUsage')"
       />
-      <button v-if="isWorking && !canSend" type="button" class="send" aria-label="Stop" title="Stop" @click="emit('stop')">
+      <button
+        v-if="isWorking && !canSend"
+        type="button"
+        class="send"
+        aria-label="Stop"
+        title="Stop"
+        @click="emit('stop')"
+      >
         <span class="stop-mark" />
       </button>
       <button
         v-else
         type="button"
         class="send"
-        :aria-label="isWorking ? 'Send after this reply' : 'Send'"
-        :title="isWorking ? 'Send after this reply' : 'Send'"
+        :aria-label="sendLabel"
+        :title="sendLabel"
         :disabled="!canSend"
         @click="send"
       >

@@ -373,6 +373,8 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat) return;
     chat.setup = setup;
+    // The next message is for this choice, and not for the reply that runs with the last one.
+    if (chat.isWorking) closed.add(id);
     if (chat.isSaved) void save(id);
   }
 
@@ -478,6 +480,10 @@ export const useChatsStore = defineStore("chats", () => {
   const hurried = new Set<string>();
   /** Chats whose reply only waits for its subagents, which do not end with it. */
   const resting = new Set<string>();
+  /** Chats whose reply takes no more messages, so they wait for its end. */
+  const closed = new Set<string>();
+  /** Keeps the messages in order, because a large file takes a moment to read. */
+  let steering: Promise<unknown> = Promise.resolve();
   /** Who answers in each chat, the last used at the end. */
   const connections = new Map<string, { agent: string; connection: Connection }>();
 
@@ -690,14 +696,21 @@ export const useChatsStore = defineStore("chats", () => {
           continue;
         }
         if (event.type === "notSteered") {
-          chat.steering = [];
-          hurry(chat.id);
+          chat.steering = chat.steering.slice(1);
+          closed.add(chat.id);
           continue;
         }
         if (event.type === "steered") {
           const read = takeSteered(chat);
           if (!read) continue;
           const part = message;
+          if (part.parts.length === 0 && part.approvals.length === 0) {
+            // It read several at once, and said nothing between them.
+            chat.messages.splice(-1, 1, { ...read, sentAt: Date.now() });
+            message = beginReply(chat, agent);
+            message.files = part.files;
+            continue;
+          }
           part.status = "done";
           part.endedAt = Date.now();
           earlier.push(part);
@@ -709,7 +722,10 @@ export const useChatsStore = defineStore("chats", () => {
           continue;
         }
         if (!isOfSubagent(event)) resting.delete(chat.id);
+        const { length } = message.parts;
         note(chat, agentInCharge, event);
+        // It may take now what it did not when it began, or while it asked something.
+        if (message.parts.length !== length) void steerWaiting(chat);
       }
       message.status = "done";
     } catch (reason) {
@@ -721,6 +737,7 @@ export const useChatsStore = defineStore("chats", () => {
       message.endedAt = Date.now();
       for (const part of [...earlier, message]) endReply(part, message.endedAt);
       chat.steering = [];
+      closed.delete(chat.id);
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
@@ -754,6 +771,7 @@ export const useChatsStore = defineStore("chats", () => {
       chat.queue.push(message);
       void save(id);
       if (resting.has(id)) hurry(id);
+      else void steerWaiting(chat);
       return;
     }
     chat.messages.push(message);
@@ -781,30 +799,35 @@ export const useChatsStore = defineStore("chats", () => {
     send(id, draft);
   }
 
-  /** Sends a waiting message at once. A reply stops there, when its agent cannot read it on the way or did not yet. */
-  async function sendNow(id: string, waiting: string): Promise<void> {
+  /** Sends a waiting message at once. A reply that is not done stops there. */
+  function sendNow(id: string, waiting: string): void {
     const chat = all.get(id);
     const message = chat?.queue.find((message) => message.id === waiting);
     if (!chat || !message) return;
-    const isSecondTry = chat.steering.includes(waiting);
-    const isGiven = ({ id }: UserMessage) => chat.steering.includes(id) && id !== waiting;
-    chat.queue = [
-      ...(isSecondTry ? [] : chat.queue.filter(isGiven)),
-      message,
-      ...chat.queue.filter((other) => other !== message && (isSecondTry || !isGiven(other))),
-    ];
+    chat.queue = [message, ...chat.queue.filter((other) => other !== message)];
     if (!chat.isWorking) return sendNext(chat);
-    if (isSecondTry || resting.has(id)) return hurry(id);
+    hurry(id);
+  }
+
+  /** Gives the waiting messages to the agent while it works, one after the other. Those that it does not take wait. */
+  async function steerWaiting(chat: Chat): Promise<void> {
+    const { id } = chat;
+    const next = chat.queue.find((message) => !chat.steering.includes(message.id));
+    if (!next || next.command || closed.has(id) || resting.has(id) || !agents.agentOf(chat.setup).canSteer) return;
     const reply = running.get(id);
-    chat.steering = [...chat.steering, waiting];
-    try {
-      if (await connections.get(id)?.connection.steer([...chat.messages, message])) return;
-    } catch (reason) {
+    const steer = async () => {
+      // The reply can have ended meanwhile, and the message went out after it.
+      if (running.get(id) !== reply || !chat.queue.includes(next)) return false;
+      return (await connections.get(id)?.connection.steer([...chat.messages, next])) ?? false;
+    };
+    chat.steering = [...chat.steering, next.id];
+    const attempt = steering.then(steer).catch((reason) => {
       console.error("Could not send the message into the reply.", reason);
-    }
-    chat.steering = chat.steering.filter((other) => other !== waiting);
-    // The reply can have ended meanwhile, and the message went out after it.
-    if (running.get(id) === reply && chat.queue.includes(message)) hurry(id);
+      return false;
+    });
+    steering = attempt;
+    if (await attempt) return steerWaiting(chat);
+    chat.steering = chat.steering.filter((other) => other !== next.id);
   }
 
   function hurry(id: string): void {
