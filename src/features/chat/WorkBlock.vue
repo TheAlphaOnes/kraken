@@ -2,7 +2,7 @@
 import { computed, shallowRef } from "vue";
 import { ChevronRight, Lamp } from "reicon-vue";
 import { useClock } from "../../lib/clock";
-import { formatDuration, secondsOf, type Step, type ToolPart } from "./conversation";
+import { formatDuration, secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
 import StepRow from "./StepRow.vue";
 import EditStep from "./EditStep.vue";
 import ToolStep from "./ToolStep.vue";
@@ -26,15 +26,21 @@ const edits = computed(() => {
   return byFile;
 });
 const others = computed(() => steps.filter((step) => step.type !== "tool" || step.kind !== "edit"));
-const hasFailure = computed(() => others.value.some((step) => step.type === "tool" && step.status === "failed"));
+const failures = computed(() => others.value.filter((step) => step.type === "tool" && step.status === "failed").length);
+
+/** The last line that has words, without the marks of Markdown. */
+const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*`#]/g, "").trim();
 </script>
 
 <template>
   <div class="work">
     <details v-if="others.length > 0" class="others">
       <summary class="summary" @click="wasOpened = true">
-        {{ isRunning ? "Working" : "Worked" }} for {{ duration }}
-        <span v-if="hasFailure && !isRunning" class="failure">A step failed</span>
+        <span class="label">{{ workLabel(steps, isRunning) }}</span>
+        <span class="duration">· {{ duration }}</span>
+        <span v-if="failures > 0" class="failure">
+          {{ failures === 1 ? "1 step failed" : `${failures} steps failed` }}
+        </span>
         <ChevronRight class="chevron" :size="14" aria-hidden="true" />
       </summary>
       <div v-if="wasOpened" class="steps">
@@ -42,7 +48,10 @@ const hasFailure = computed(() => others.value.some((step) => step.type === "too
           <ToolStep v-if="step.type === 'tool'" :tool="step" />
           <StepRow v-else :icon="Lamp" :is-running="!step.endedAt">
             <template #label>
-              {{ step.endedAt ? `Thought for ${formatDuration(secondsOf([step], now))}` : "Thinking" }}
+              <template v-if="step.endedAt">Thought for {{ formatDuration(secondsOf([step], now)) }}</template>
+              <template v-else>
+                Thinking <span class="thought">{{ lastLine(step.text) }}</span>
+              </template>
             </template>
             <p class="thinking">{{ step.text }}</p>
           </StepRow>
@@ -82,6 +91,22 @@ const hasFailure = computed(() => others.value.some((step) => step.type === "too
   color: var(--text-primary);
 }
 
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duration,
+.failure {
+  flex: none;
+}
+
+/* One phrase with the label. */
+.duration {
+  margin-left: calc(-1 * var(--space-1));
+}
+
 .failure {
   color: var(--text-danger);
   font-size: var(--text-small);
@@ -98,6 +123,10 @@ const hasFailure = computed(() => others.value.some((step) => step.type === "too
 
 .steps {
   padding-bottom: var(--space-2);
+}
+
+.thought {
+  color: var(--text-tertiary);
 }
 
 .thinking {
