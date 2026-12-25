@@ -48,7 +48,7 @@ const { chatId, setup, context, isWorking, isDropTarget, actions, findMentions }
   isWorking: boolean;
   isDropTarget: boolean;
   actions: ChatAction[];
-  findMentions: () => Promise<Mention[]>;
+  findMentions: (agent: string) => Promise<Mention[]>;
 }>();
 
 const emit = defineEmits<{
@@ -81,7 +81,7 @@ const { items, activeIndex, isOpen, query, trigger, choose, options, skillProble
     { ...PICKER_COMMANDS.permissions, run: () => modePicker.value?.show() },
     ...actions,
   ],
-  findMentions: () => findMentions(),
+  findMentions: () => findMentions(agents.agentOf(setup).id),
   findSkills: () => agents.findSkills(agents.agentOf(setup)),
   findCommands: () => agents.findCommands(agents.agentOf(setup)),
   agentName: () => agents.agentOf(setup).name,
