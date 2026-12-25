@@ -1,111 +1,125 @@
 <p align="center">
-  <img src="public/icon.png" alt="KrakenCode" width="140" />
+  <img src="public/icon.png" alt="KrakenCode" width="128" />
 </p>
 
 <h1 align="center">KrakenCode</h1>
 
 <p align="center">
-  <b>One harness for controlled software development.</b><br />
-  Build systems that you know and trust.
+  <b>Build software that you know and trust.</b><br />
+  One harness to design your system, let agents build it, and stay in control all the way.
 </p>
 
 <p align="center">
-  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" />
-  <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3.5-42B883?logo=vue.js&logoColor=white" />
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white" />
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white" />
-  <img alt="License" src="https://img.shields.io/badge/license-source--available-9d7cd8" />
+  <a href="#why">Why</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#run-it">Run it</a> ·
+  <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
 ## Why
 
-The key to good software is a system that you know and trust. That is what is missing today: people prompt blindly, get a lot of code, and assume that it works.
+You know how it goes. You start a project, pick a starter kit, open an agent, and pour in every idea you have: the clear ones, the unclear ones, the ones you have not thought about yet. It piles up. The app works. Everything seems fine.
 
-Writing code has become cheap, easy and fast. System design, architecture and security are now the expensive part, and they are where the trust comes from. So in KrakenCode the work begins there:
+But if you care about your craft, there is a quiet fear underneath: **you don't know the system you just built.**
 
-1. **Design.** Work out the system in the harness itself, together with the agents, until you know how it works and why.
-2. **Build.** Agents take over from there and bring that system to life.
-3. **Stay in control.** See each change, decide what an agent may do, and commit only what you chose.
+You can ask the agent. What if it misses something? You can read all 13,000 lines to understand your own app. You won't.
 
-All of it happens in one place: the agents, the drawings, the editor, the terminal, the changes and the pull requests.
+Writing code is now cheap, easy and fast. Design, architecture and security are the expensive part, and a better prompt does not pay for them. What is missing is the foundation: **a system that you know, and can trust because you know it.**
+
+KrakenCode is built for that.
 
 ## How it works
 
-KrakenCode runs the agent programs you already have installed, with your own login. It never sees or stores a password. Each chat keeps its own agent, model, effort and permission mode, and the agent asks before it edits a file or runs a command.
+**1. Design.** Work out the system first, in the same place where it will be built. Draw it, write it down, question it, and let agents help you think.
 
-## Features
+**2. Build.** Hand the design to the agents. They take over the implementation and bring to life the system that you decided on.
 
-- **Many agents, one window.** Claude, Codex, OpenCode and Antigravity, each with its own models, modes and `/` commands.
-- **Bring your own agent.** Add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) under Settings, Agents: from the public list, or with a command. An added agent decides by itself when it asks.
-- **Subagents.** The work of every subagent is listed under its chat and opens as its own conversation.
-- **Editor.** CodeMirror 6 with tabs, syntax highlighting, completion from the open files and quiet file icons.
-- **Terminal.** The Ghostty engine in Rust, drawn with WebGL2, with images, text search and the theme's colors.
-- **Graph.** OpenDraw diagrams kept in the project, following the changes an agent makes to them.
-- **Themes.** Kraken, Black, Rosé Pine, GitHub, One Dark Pro, Dracula, Tokyo Night, Catppuccin and OpenCode, plus your own.
-- **Projects are folders.** Chats, notes, drawings and skills live in `.kraken`, and Rust refuses paths outside the folder you chose.
-- **Archived sessions.** Put a chat away and its messages leave memory until you open it again.
+**3. Know.** See what changed, line by line. Comment on it, send it back, or commit it. What you ship is what you understood.
 
-## Stack
+## What you get
 
-| Part | What it uses |
-| --- | --- |
-| Desktop shell | Tauri 2, Rust 2024 |
-| Frontend | Vue 3.5, TypeScript, Vite, Pinia |
-| Editor | CodeMirror 6, Shiki |
-| Terminal | Ghostty's engine, WebGL2 |
-| Graph | OpenDraw |
-| Package manager | pnpm |
+### Design it
 
-## Getting started
+- **Graph.** Draw your architecture next to your code. Drawings are files in your project, so agents can read them and change them, and you can commit them.
+- **Scratchpad.** Notes for each project, always beside the chat.
+- **Context that you choose.** Bring files, drawings and issues into a message with `@`, and skills with `$`.
 
-You need Node.js, pnpm, Rust and the Tauri prerequisites for your system.
+### Build it
 
-The terminal engine is built once per machine, before the first Rust build:
+- **The agents you already use.** Claude, Codex, OpenCode, Antigravity, Cursor, Grok Build and Sarvam Code, in one window. Or add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com).
+- **Agents that work together.** One agent can give work to another. Every subagent has a conversation of its own that you can open, stop or continue.
+- **Worktrees.** Give a chat its own copy of the project, so that parallel work never collides.
+- **Steer while it runs.** Correct Claude, Codex or Antigravity in the middle of a reply. For the others, your message waits its turn.
+- **One toolbox.** Set up MCP servers once for all agents, and add skills to a project from a searchable catalog.
 
-- **Apple silicon Mac:** run `scripts/build-ghostty-vt.sh`. It brings its own Zig.
-- **Windows, Linux and Intel Macs:** install [Zig 0.15.2](https://ziglang.org/download/) and put it in your `PATH`. Cargo then builds the engine by itself. The script does not run there.
+### Know it
+
+- **Changes.** Review each diff, comment on a line, and commit or discard only the parts you choose.
+- **Git and GitHub.** Commits, conflicts, pull requests, checks and issues, without leaving the app. It never pushes by force.
+- **Permissions.** Each chat has its own mode, which decides what its agent may do without asking you.
+- **Trust.** No agent starts in a folder before you say that you trust it.
+- **Usage.** Tokens per day, agent and model, and how close you are to the limits of your plan.
+
+### And the rest of your desk
+
+An editor with tabs and search. A fast terminal on Ghostty's engine, where you can also watch what agents run in the background. A web view with separate profiles. A browser that agents can use to test what they build, while you watch. Themes, including your own.
+
+## Yours stays yours
+
+- KrakenCode runs the agent programs on your computer, with your own login. **It never sees or stores that login.**
+- The keys of your MCP servers are kept in the keychain of your system, never in a file.
+- Chats and notes are plain files in your project's `.kraken` folder, and Git ignores them by default.
+
+## Run it
+
+You need [Node.js](https://nodejs.org), [pnpm](https://pnpm.io), [Rust](https://rustup.rs), the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your system, and at least one agent installed.
+
+**1. Build the terminal engine**, once per machine.
+
+- Mac with Apple silicon: run `scripts/build-ghostty-vt.sh`. It brings its own Zig.
+- Windows, Linux and Intel Macs: put [Zig 0.15.2](https://ziglang.org/download/) in your `PATH`. Cargo then builds the engine by itself.
+
+**2. Start the app.**
 
 ```bash
 pnpm install
-pnpm tauri dev                # Vite on port 1420
+pnpm tauri dev
 ```
 
-Build the app:
+To build the app for your own use, run `pnpm tauri build`.
 
-```bash
-pnpm build
-pnpm tauri build
-```
+## Under the hood
 
-Check the code:
-
-```bash
-pnpm build
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
-```
-
-## Project layout
+Tauri 2 and Rust run the agents, the terminal, Git and the files. Vue 3.5 and TypeScript draw the app.
 
 ```
 src/
-  app/          the shell, the sidebars, the bottom bar and the views
-  features/     chat, editor, terminal, diagrams, themes, settings, project
-  lib/          settings, theme painting, platform helpers
-  styles/       tokens and the base styles
-  ui/           buttons, menus, dialogs, motion and file icons
-src-tauri/
-  src/agents/   the Claude, Codex, OpenCode and Antigravity drivers, and ACP for the others
-  src/project/  the project files and .kraken
-  src/terminal/ the Ghostty engine and the screen frames
+  app/            the window, the sidebars and the views
+  features/       chat, changes, diagrams, editor, terminal, toolbox and more
+  ui/  lib/       shared controls and helpers
+src-tauri/src/
+  agents/         one file for each agent, and the protocol they share
+  project/        files, Git, GitHub and worktrees
+  servers/        MCP servers
+  terminal/       Ghostty's engine
 ```
+
+Making a theme? See [docs/themes.md](docs/themes.md).
 
 ## Contributing
 
-Issues and pull requests are welcome. Keep a change small, follow the rules in `.claude/rules/`, and run `pnpm build` and the Rust tests before you open a pull request. If you add an agent, it is one file in `src-tauri/src/agents/`, one entry in `driver.rs` and one entry in `src/features/chat/agents/index.ts`.
+Issues and pull requests are welcome. Keep a change small, and follow the rules in [CLAUDE.md](CLAUDE.md). Before you open a pull request, run:
+
+```bash
+pnpm build
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+A new agent is one file in `src-tauri/src/agents/`, one entry in `driver.rs` there, and one entry in `src/features/chat/agents/index.ts`.
 
 ## License
 
-KrakenCode is source-available. You may read, fork and change the code, and contribute it back. You may not resell it, repackage it, publish builds of it, or use it commercially without written permission. See [LICENSE](LICENSE) for the full terms.
+KrakenCode is source-available. You may read, fork and change the code for your own use, and contribute back. You may not sell it, repackage it, publish builds of it or use it commercially without written permission. The full terms are in [LICENSE](LICENSE).
