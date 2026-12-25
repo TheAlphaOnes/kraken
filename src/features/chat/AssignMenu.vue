@@ -44,7 +44,7 @@ function newOne(agent: Agent): MenuItem {
 
 /** The last work of each one stands for it. One that works is not offered. */
 const earlier = computed(() => {
-  const last = new Map(chats.listedSubagents(chat).map((subagent) => [subagent.session, subagent]));
+  const last = new Map(chats.subagentsOf(chat).map((subagent) => [subagent.session, subagent]));
   return [...last.values()]
     .filter(
       ({ session, provider, status }) =>
