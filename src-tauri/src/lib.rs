@@ -188,6 +188,7 @@ pub fn run() {
             agents::agent_open,
             agents::agent_prompt,
             agents::agent_answer,
+            agents::agent_app_answer,
             agents::agent_stop,
             agents::agent_steer,
             agents::agent_take_back,

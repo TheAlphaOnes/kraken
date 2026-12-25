@@ -16,7 +16,7 @@ const STEERABLE = ["claude", "codex", "antigravity"];
 const GIVES_BACK = ["claude"];
 
 /** The others go to the listener at once. */
-type ReplyEvent = Exclude<LocalEvent, { type: "tasks" | "browser" }>;
+type ReplyEvent = Exclude<LocalEvent, { type: "tasks" | "browser" | "appCall" }>;
 
 /** The others end a reply, or begin one. */
 type StepEvent = Exclude<ReplyEvent, { type: "done" | "failed" | "exited" | "woke" }>;
@@ -75,6 +75,17 @@ function connect(
     /** Whatever comes from the session, also after it was closed. */
     const hear = (event: LocalEvent) => {
       if (event.type === "browser") return listener.browser(event.port);
+      if (event.type === "appCall") {
+        const answer = (text: string, failed: boolean) => agentApi.appAnswer(id, event.id, text, failed);
+        listener
+          .useApp(event.tool, event.arguments)
+          .then(
+            (text) => answer(text, false),
+            (reason) => answer(reason instanceof Error ? reason.message : String(reason), true),
+          )
+          .catch((reason) => console.error("Could not answer a tool of the app.", reason));
+        return;
+      }
       if (event.type !== "tasks") {
         const isBetween = !isReading && !events.has(isWoke);
         if (isBetween && isOfSubagent(event)) return tellLater(id, event as StepEvent);

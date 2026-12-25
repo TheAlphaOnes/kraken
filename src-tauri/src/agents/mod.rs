@@ -5,6 +5,7 @@ pub mod accounts;
 mod acp;
 pub mod added;
 mod antigravity;
+mod app_tools;
 mod bridge;
 mod child_files;
 mod claude;
@@ -286,7 +287,6 @@ pub async fn agent_open(
             }
         };
         let others: Vec<_> = others.into_iter().filter(Driver::is_installed).collect();
-        let has_others = !others.is_empty();
         let team = Team::new(root.clone(), credits, others, driver.tool_time, Box::new(report));
         team.remember(retired);
         let (server, folder) = (tools.clone(), root.clone());
@@ -295,7 +295,7 @@ pub async fn agent_open(
             bridges.filter_map(|bridge| bridge.inspect_err(|error| eprintln!("could not offer a tool server: {error}")).ok()).collect()
         }));
         let mut bridges = team.bridges(driver);
-        if has_others && !servers::is_managed(driver) {
+        if !servers::is_managed(driver) {
             bridges.push(tools.bridge(&team)?);
         }
         let listener = team.clone();
@@ -373,6 +373,13 @@ pub fn agent_answer(
         return Ok(());
     }
     running.session.answer(&approval, choice)
+}
+
+/// What the page did for a tool of the app. Later than the agent waits, it means nothing.
+#[tauri::command]
+pub fn agent_app_answer(agents: State<'_, Agents>, id: u32, call: String, text: String, failed: bool) -> Result<(), String> {
+    agents.get(id)?.team.answer_call(&call, if failed { Err(text) } else { Ok(text) });
+    Ok(())
 }
 
 #[tauri::command]

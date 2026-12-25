@@ -3,10 +3,11 @@ import { storeToRefs } from "pinia";
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
 import { OpenDraw } from "@opendrawjs/nuxt/vue";
 import { beforeLeaving } from "../../lib/leaving";
-import { leavesFocus } from "../../ui/beside";
+import { isBeside, leavesFocus } from "../../ui/beside";
 import OpenProject from "../project/OpenProject.vue";
 import { useProjectStore } from "../project/project-store";
 import { useThemesStore } from "../themes/themes-store";
+import { hasLooseArrows, tieLooseArrows } from "./agent-drawing";
 import { STOCK_BACKGROUND, drawingText, parseDrawing, type DrawingFile } from "./drawing-file";
 import { useDrawingsStore } from "./drawings-store";
 
@@ -14,8 +15,9 @@ const SAVE_DELAY = 500;
 
 /** The backgrounds that nobody chose: those of OpenDraw, and of the themes, which older files hold. */
 const themes = useThemesStore();
+let applied = "";
 const isStock = (color: string) =>
-  [STOCK_BACKGROUND, "#1c1c2a", "#0c0c0e", "#ffffff", "#fff"].includes(color) ||
+  [applied, STOCK_BACKGROUND, "#1c1c2a", "#0c0c0e", "#ffffff", "#fff"].includes(color) ||
   themes.themes.some(({ colors }) => colors["bg-panel"] === color);
 
 type OpenDrawEditor = InstanceType<typeof OpenDraw>["editor"];
@@ -55,8 +57,11 @@ watch(
     const { id, reloads } = active.value;
     try {
       const text = await drawings.read(id);
-      const file = text === null ? null : parseDrawing(text);
-      if (active.value && key === `${active.value.id} ${active.value.reloads}`) shown.value = { key, id, reloads, file };
+      let file = text === null ? null : parseDrawing(text);
+      // An agent that wrote the file itself does not tie its arrows. The next edit saves the ties.
+      if (file && (reloads > 0 || hasLooseArrows(text!))) file = { ...file, elements: tieLooseArrows(file.elements) };
+      if (active.value && key === `${active.value.id} ${active.value.reloads}`)
+        shown.value = { key, id, reloads, file };
     } catch (reason) {
       problem.value = `Could not open this drawing: ${String(reason)}`;
     }
@@ -86,8 +91,27 @@ function prepare(editor: OpenDrawEditor) {
     timer = window.setTimeout(flush, SAVE_DELAY);
   });
   addPinchZoom(editor);
+  if (isBeside(view.value)) showAll(editor);
   // OpenDraw hears its shortcuts only while focus is inside it.
-  if (!leavesFocus(view.value)) view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
+  if (!leavesFocus(view.value))
+    view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
+}
+
+/** The bars above and below the drawing. */
+const BARS = 72;
+/** The space beside it. */
+const EDGE = 16;
+
+/** The sidebar is narrow, and shows what an agent drew somewhere. */
+function showAll(editor: OpenDrawEditor) {
+  const canvas = view.value?.querySelector<HTMLElement>(".opendraw-canvas");
+  if (!canvas) return;
+  const { clientWidth: width, clientHeight: height } = canvas;
+  // The editor learns its size only later. Between the bars, nothing lies on the drawing.
+  editor.setViewportSize({ width: Math.max(BARS, width - 2 * EDGE), height: Math.max(BARS, height - 2 * BARS) });
+  editor.zoomToFitAll();
+  editor.setViewportSize({ width, height });
+  editor.panBy(EDGE, BARS);
 }
 
 const forget = beforeLeaving(flush);
@@ -124,9 +148,12 @@ function addPinchZoom(editor: OpenDrawEditor) {
 // A drawing with its own background keeps it. Only a stock one is replaced.
 function matchAppBackground(editor: OpenDrawEditor) {
   if (!view.value || !isStock(editor.appState.viewBackgroundColor)) return;
-  const background = getComputedStyle(view.value).getPropertyValue("--bg-panel").trim();
+  const background = getComputedStyle(view.value)
+    .getPropertyValue(isBeside(view.value) ? "--bg-root" : "--bg-panel")
+    .trim();
   // An empty value would paint the canvas white.
   if (!background) return;
+  applied = background;
   editor.doc.setAppState({ viewBackgroundColor: background });
 }
 </script>
@@ -177,6 +204,12 @@ function matchAppBackground(editor: OpenDrawEditor) {
   --od-hover: var(--bg-hover);
   --od-shadow: var(--shadow-panel);
   --od-radius: var(--radius-medium);
+}
+
+/* The canvas has the color of the sidebar there, so what lies on it needs the other one. */
+[data-beside] .diagram-view :deep([data-theme="dark"]) {
+  --od-surface: var(--bg-panel);
+  --od-surface-low: var(--bg-root);
 }
 
 /* The corner controls share the row of the bottom bar, and move above it when

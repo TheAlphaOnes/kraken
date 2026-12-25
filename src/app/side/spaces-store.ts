@@ -1,5 +1,5 @@
 import { defineStore, storeToRefs } from "pinia";
-import { computed, shallowReactive, shallowRef, watch } from "vue";
+import { computed, nextTick, shallowReactive, shallowRef, watch } from "vue";
 import { useChatsStore } from "../../features/chat/chats-store";
 import { useDrawingsStore } from "../../features/diagrams/drawings-store";
 import { useOpenFilesStore } from "../../features/editor/open-files-store";
@@ -81,8 +81,11 @@ export const useSpacesStore = defineStore("spaces", () => {
     if (place === placeOf(app)) bringToFront(space.id);
   }
 
+  /** An agent opens something. The user may be writing, so the focus stays. */
+  let isQuiet = false;
+
   function bringToFront(id: string): void {
-    fresh.value = id;
+    fresh.value = isQuiet ? null : id;
     front.value = id;
     opened.value++;
   }
@@ -173,6 +176,25 @@ export const useSpacesStore = defineStore("spaces", () => {
       if (known) bringToFront(known.id);
       else add(app, place);
     }
+  }
+
+  /** Shows something without the focus: `work` puts it aside, and `key` is what the space then holds. */
+  async function show(app: MovableApp, work: () => unknown, key: () => string): Promise<void> {
+    isQuiet = true;
+    try {
+      await work();
+      await nextTick(); // The spaces follow what stands aside.
+      const space = kept.value.find((space) => space.app === app && keyOf(space) === key());
+      if (space && front.value !== space.id) bringToFront(space.id);
+      else opened.value++;
+    } finally {
+      isQuiet = false;
+    }
+  }
+
+  async function showChanges(): Promise<void> {
+    isQuiet = true;
+    await open("changes").finally(() => (isQuiet = false));
   }
 
   /** Back to the list of a space. */
@@ -307,6 +329,8 @@ export const useSpacesStore = defineStore("spaces", () => {
     problem,
     inCenter,
     open,
+    show,
+    showChanges,
     goBack,
     close,
     moveToCenter,

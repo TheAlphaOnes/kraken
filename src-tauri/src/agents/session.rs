@@ -8,6 +8,7 @@ use std::{
 };
 
 use super::{
+    app_tools,
     bridge::Bridge,
     credit::Credit,
     driver::Driver,
@@ -26,6 +27,8 @@ pub struct Session {
     tasks: Arc<Tasks>,
     /// Until a message has told it to the agent.
     credit: Mutex<Option<Credit>>,
+    /// The same for the tools of the app. It has whether the agent gets a browser too.
+    app: Mutex<Option<bool>>,
     name: String,
 }
 
@@ -51,9 +54,10 @@ impl Session {
         let (process, received) = Process::spawn(&mut command)
             .map_err(|error| format!("Could not start {}: {error}", driver.name))?;
         let protocol = Mutex::new(protocol);
+        let app = bridges.iter().any(Bridge::is_own).then(|| bridges.iter().any(|bridge| bridge.name == crate::servers::BROWSER));
         let report: Arc<dyn Fn(Event) + Send + Sync> = report.into();
         let tasks = Tasks::new(process.id(), mark, driver.task_logs.and_then(|logs| logs(driver)), report.clone());
-        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), name: driver.name.clone() });
+        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), name: driver.name.clone() });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));
@@ -64,6 +68,10 @@ impl Session {
         let mut credit = self.credit.lock().map_err(|error| error.to_string())?;
         if credit.is_some_and(|credit| credit.add_to_prompt(&mut prompt)) {
             *credit = None;
+        }
+        let mut app = self.app.lock().map_err(|error| error.to_string())?;
+        if app.is_some_and(|has_browser| app_tools::add_note(&mut prompt, has_browser)) {
+            *app = None;
         }
         self.with(|protocol, out| protocol.prompt(prompt, out))
     }
@@ -195,6 +203,7 @@ mod tests {
     /// `KRAKEN_STEER=3` sends a second message so many seconds after the first tool, subagent or text.
     /// With `KRAKEN_BACK=1` it is asked back one second later, and must not be read.
     /// `KRAKEN_ASSIGN=codex` gives work of the user to that agent, and more to the same session when it is done.
+    /// `KRAKEN_APP=1` offers the tools of the app, with its note. Here they do nothing and only answer.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -204,7 +213,8 @@ mod tests {
         let driver = find(&wanted);
         let team = std::env::var("KRAKEN_TEAM").unwrap_or_default();
         let team: Vec<_> = team.split(',').filter(|id| !id.is_empty()).map(find).collect();
-        let has_team = !team.is_empty();
+        let has_app = std::env::var("KRAKEN_APP").is_ok();
+        let has_bridge = has_app || !team.is_empty();
         let root = std::env::temp_dir().join("kraken-real-turn");
         std::fs::create_dir_all(&root).unwrap();
         let (sender, events) = channel();
@@ -216,19 +226,21 @@ mod tests {
         bridge.program = folder.join("kraken-code").to_string_lossy().into_owned();
         let listener = team.clone();
         let report = Box::new(move |event| listener.pass_on(event));
-        let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_team { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
+        let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_bridge { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
         let stay = std::env::var("KRAKEN_STAY").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let mut tasks = Vec::new();
         team.begin_reply(&Prompt::default());
-        session
-            .prompt(Prompt {
-                text: std::env::var("KRAKEN_PROMPT").unwrap_or_else(|_| usual.to_owned()),
-                model: std::env::var("KRAKEN_MODEL").ok(),
-                effort: std::env::var("KRAKEN_EFFORT").ok(),
-                ..Prompt::default()
-            })
-            .unwrap();
+        let mut prompt = Prompt {
+            text: std::env::var("KRAKEN_PROMPT").unwrap_or_else(|_| usual.to_owned()),
+            model: std::env::var("KRAKEN_MODEL").ok(),
+            effort: std::env::var("KRAKEN_EFFORT").ok(),
+            ..Prompt::default()
+        };
+        if has_app {
+            app_tools::add_note(&mut prompt, false);
+        }
+        session.prompt(prompt).unwrap();
         let mut stop = std::env::var("KRAKEN_STOP").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let mut steer = std::env::var("KRAKEN_STEER").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let (began, mut stop_at) = (std::time::Instant::now(), None);
@@ -296,6 +308,7 @@ mod tests {
                         session.answer(&approval.id, choice).unwrap();
                     }
                 }
+                Event::AppCall { id, .. } => assert!(team.answer_call(&id, Ok("Done.".to_owned()))),
                 Event::SubagentSession { session, .. } => known = Some(session),
                 Event::Done => break,
                 Event::Failed { message } | Event::Exited { message } => panic!("{message}"),

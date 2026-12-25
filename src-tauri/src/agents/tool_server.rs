@@ -1,5 +1,5 @@
 //! The tools that the app gives to an agent, through the Model Context Protocol.
-//! With them it can hand work to the other agents of the user, see `team.rs`.
+//! With them it can use the app itself, see `app_tools.rs`, and hand work to the other agents of the user, see `team.rs`.
 
 use std::{
     collections::HashMap,
@@ -18,6 +18,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
+    app_tools,
     bridge::{Bridge, SERVER},
     protocol::{Listing, list, text},
     rpc::{self, Incoming},
@@ -120,9 +121,9 @@ fn serve(stream: TcpStream, doors: &Doors) {
     for message in messages {
         let Some(Incoming::Request { id, method, params }) = rpc::read(&message) else { continue };
         match method {
-            "initialize" => send(rpc::reply(id, hello(params))),
+            "initialize" => send(rpc::reply(id, hello(params, has_others(&team)))),
             "ping" => send(rpc::reply(id, json!({}))),
-            "tools/list" => send(rpc::reply(id, json!({ "tools": tools() }))),
+            "tools/list" => send(rpc::reply(id, json!({ "tools": tools(has_others(&team)) }))),
             "tools/call" => {
                 // Takes as long as the work, and other calls go on meanwhile.
                 let (id, params, team, send) = (id.clone(), params.clone(), team.clone(), send.clone());
@@ -139,23 +140,44 @@ fn serve(stream: TcpStream, doors: &Doors) {
     }
 }
 
-fn hello(params: &Value) -> Value {
+/// Without them, the tools for other agents would only take room.
+fn has_others(team: &Weak<Team>) -> bool {
+    team.upgrade().is_some_and(|team| !team.members().is_empty())
+}
+
+fn hello(params: &Value, has_others: bool) -> Value {
     let version = Some(text(params, "/protocolVersion")).filter(|version| !version.is_empty()).unwrap_or(VERSION);
     json!({
         "protocolVersion": version,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": SERVER, "title": "KrakenCode", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": format!(
-            "Runs other coding agents of the user, such as Codex or Claude, as your subagents. Use it when the user asks \
-             for another agent or for a model that is not yours. For all other subagents, use your own. \
-             Call {} first to see the agents and their models. An agent that is done uses no memory. When more work is about \
-             the same topic, continue it, because it still knows what it read and did. Start a new one for a new topic.",
-            team::LIST
-        ),
+        "instructions": if has_others { format!("{APP}\n\n{}", about_others()) } else { APP.to_owned() },
     })
 }
 
-fn tools() -> Value {
+const APP: &str = "Uses KrakenCode, the app that you work in: its drawings, the sidebar beside this chat, and its terminals. \
+    Use it to draw a diagram, to show something to the user, and to prepare a command that only the user can run.";
+
+fn about_others() -> String {
+        format!(
+            "Runs other coding agents of the user, such as Codex or Claude, as your subagents. Use {} when the user asks \
+             for another agent or for a model that is not yours. For all other subagents, use your own. \
+             Call {} first to see the agents and their models. An agent that is done uses no memory. When more work is about \
+             the same topic, continue it, because it still knows what it read and did. Start a new one for a new topic.",
+            team::RUN,
+            team::LIST
+        )
+}
+
+fn tools(has_others: bool) -> Vec<Value> {
+    let mut tools = app_tools::list();
+    if has_others {
+        tools.extend(team_tools());
+    }
+    tools
+}
+
+fn team_tools() -> [Value; 3] {
     let text = |description: &str| json!({ "type": "string", "description": description });
     let task = json!({
         "type": "object",
@@ -170,8 +192,8 @@ fn tools() -> Value {
         "required": ["title", "task"],
         "additionalProperties": false,
     });
-    json!([
-        {
+    [
+        json!({
             "name": team::LIST,
             "description": "Lists the other coding agents of the user, with the ids of their models.",
             "inputSchema": {
@@ -180,8 +202,8 @@ fn tools() -> Value {
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": true },
-        },
-        {
+        }),
+        json!({
             "name": team::RUN,
             "description": format!(
                 "Gives tasks to other coding agents and returns their results. The tasks of one call run at the same time, \
@@ -196,8 +218,8 @@ fn tools() -> Value {
                 "required": ["tasks"],
                 "additionalProperties": false,
             },
-        },
-        {
+        }),
+        json!({
             "name": team::WAIT,
             "description": "Waits for agents that still work, and returns their results.",
             "inputSchema": {
@@ -208,8 +230,8 @@ fn tools() -> Value {
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": true },
-        },
-    ])
+        }),
+    ]
 }
 
 fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<String, String> {
@@ -225,6 +247,7 @@ fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<String, Strin
             let ids: Vec<String> = list(arguments, "/ids").iter().filter_map(Value::as_str).map(str::to_owned).collect();
             Ok(report(&team.wait(&ids)?))
         }
+        tool if app_tools::ALL.contains(&tool) => app_tools::call(team, tool, arguments),
         _ => Err(format!("There is no tool “{tool}”.")),
     }
 }
@@ -319,7 +342,11 @@ mod tests {
         let question = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let answer = ask(bridge.port, &bridge.token, &question).unwrap();
         let names: Vec<_> = list(&answer, "/result/tools").iter().map(|tool| text(tool, "/name")).collect();
-        assert_eq!(names, [team::LIST, team::RUN, team::WAIT]);
+        assert_eq!(names, [&app_tools::ALL[..], &[team::LIST, team::RUN, team::WAIT]].concat());
+        let alone = Team::new(env::temp_dir(), false, Vec::new(), Duration::from_secs(1), Box::new(drop));
+        let bridge_alone = server.bridge(&alone).unwrap();
+        let answer = ask(bridge_alone.port, &bridge_alone.token, &question).unwrap();
+        assert_eq!(list(&answer, "/result/tools").len(), app_tools::ALL.len(), "nobody else can work for it");
         assert_eq!(ask(bridge.port, "wrong", &question), None);
         assert_eq!(ask(bridge.port, "", &question), None);
         drop(team);

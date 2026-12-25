@@ -198,6 +198,11 @@ export const useChatsStore = defineStore("chats", () => {
   /** Words that a chat shows as soon as it is open. */
   const wanted = shallowRef<{ chat: string; text: string } | null>(null);
 
+  /** What the agents can do in the app. The app sets it, because it knows the other features. */
+  const appTools = shallowRef<(chat: Chat, tool: string, input: Record<string, unknown>) => Promise<string>>(() =>
+    Promise.reject(new Error("The app is not ready.")),
+  );
+
   /** The open chat shows its browser. */
   const isBrowserShown = shallowRef(false);
 
@@ -401,9 +406,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Opens an empty chat. One that was never used is taken again. `isHere` keeps it in the folder of the project. */
   function create(project: string, isHere = false): void {
-    const unused = [...all.values()].find(
-      (chat) => chat.project === project && isUnused(chat) && !aside.has(chat.id),
-    );
+    const unused = [...all.values()].find((chat) => chat.project === project && isUnused(chat) && !aside.has(chat.id));
     // An empty chat takes the last choices, also one that waited.
     if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
     const unsent = unused ? undefined : drafts.takeUnsent(project);
@@ -688,6 +691,7 @@ export const useChatsStore = defineStore("chats", () => {
         if (chat.isLoaded) chat.tasks = [...chat.tasks.filter((task) => task.source !== source), ...tasks];
       },
       browser: (port) => (chat.browser = port),
+      useApp: (tool, input) => appTools.value(chat, tool, input),
       // A reply that still ends looks for it by itself.
       woke: () => {
         if (!running.has(chat.id)) void goOn(chat, agent);
@@ -1296,6 +1300,7 @@ export const useChatsStore = defineStore("chats", () => {
     shownSubagent,
     wanted,
     isBrowserShown,
+    appTools,
     seenIds,
     showSubagent,
     isResuming,
