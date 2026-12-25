@@ -315,16 +315,43 @@ export const useChatsStore = defineStore("chats", () => {
     });
   }
 
-  /** Opens an empty chat. One that was never used is taken again. */
-  function create(project: string): void {
-    const unused = [...all.values()].find(
-      (chat) =>
-        chat.project === project && chat.isLoaded && !chat.isSaved && !chat.worktree && chat.messages.length === 0,
-    );
+  /** Lets an empty chat begin where the user wants new ones to work. */
+  async function placeNew(chat: Chat): Promise<void> {
+    chat.worktreeFrom = undefined;
+    placing.delete(chat.id);
+    if ((projectPlaces.value[chat.project] ?? chatPlace.value) === "project") return;
+    const looking = gitOf(chat.project).head();
+    placing.set(chat.id, looking);
+    // Outside of Git, or before the first commit, there is only the folder of the project.
+    const head = await looking.catch((reason) => console.error("Could not read where a worktree begins.", reason));
+    if (placing.get(chat.id) !== looking) return;
+    placing.delete(chat.id);
+    if (head?.commit) chat.worktreeFrom = head.branch ?? head.commit;
+  }
+  /** What is asked for those that will begin in a worktree. A first message waits for it. */
+  const placing = new Map<string, Promise<unknown>>();
+  /** Empty chats whose place the user chose. */
+  const placed = new Set<string>();
+
+  const { chatPlace, projectPlaces } = storeToRefs(useSettingsStore());
+  watch([chatPlace, projectPlaces], () => {
+    for (const chat of all.values()) if (isUnused(chat) && !placed.has(chat.id)) void placeNew(chat);
+  });
+
+  const isUnused = (chat: Chat): boolean =>
+    chat.isLoaded && !chat.isSaved && !chat.worktree && chat.messages.length === 0;
+
+  /** Opens an empty chat. One that was never used is taken again. `isHere` keeps it in the folder of the project. */
+  function create(project: string, isHere = false): void {
+    const unused = [...all.values()].find((chat) => chat.project === project && isUnused(chat));
     // An empty chat takes the last choices, also one that waited.
     if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
     const unsent = unused ? undefined : drafts.takeUnsent(project);
-    open((unused ?? add(project, unsent ? { id: unsent } : {})).id);
+    const chat = unused ?? add(project, unsent ? { id: unsent } : {});
+    placed.delete(chat.id);
+    if (isHere) placing.delete(chat.id);
+    else void placeNew(chat);
+    open(chat.id);
   }
 
   /** Opens an empty chat that works in a worktree which is already there. */
@@ -410,6 +437,8 @@ export const useChatsStore = defineStore("chats", () => {
   async function setArchived(id: string, archived: boolean): Promise<void> {
     const chat = all.get(id);
     if (!chat || chat.isArchived === archived) return;
+    // Its file has to name the new folder.
+    await making.get(id)?.catch(() => undefined);
     chat.isArchived = archived;
     try {
       if (chat.isLoaded && chat.messages.length > 0) {
@@ -452,22 +481,53 @@ export const useChatsStore = defineStore("chats", () => {
     return [...all.values()].some((other) => other.id !== id && other.worktree === worktree) ? undefined : worktree;
   }
 
-  /** Goes on in the folder of the project, when the worktree is gone. */
-  function leaveWorktree(id: string): void {
+  /** While an agent works, its files must stay. The snapshots of an edited message are those of its folder. */
+  const canMove = (chat: Chat): boolean => !isActive(chat) && !making.has(chat.id) && !chat.editing;
+
+  /** Goes on in another folder. Without a worktree, that is the one of the project. */
+  function moveTo(id: string, worktree?: string): void {
     const chat = all.get(id);
-    if (!chat || chat.isWorking) return;
-    disconnect(id);
-    // The agent keeps its session with the old folder. A new one gets the messages.
-    Object.assign(chat, { worktree: undefined, session: undefined });
-    if (chat.isSaved) void save(id);
+    if (!chat || !canMove(chat)) return;
+    placed.add(id);
+    placing.delete(id);
+    chat.worktreeFrom = undefined;
+    if (chat.worktree !== worktree) settleIn(chat, worktree);
   }
+
+  function settleIn(chat: Chat, worktree: string | undefined): void {
+    disconnect(chat.id);
+    // The agent keeps its session with the old folder. A new one gets the messages.
+    Object.assign(chat, { worktree, session: undefined, context: undefined });
+    if (chat.isSaved) void save(chat.id);
+  }
+
+  /** Goes on in a new worktree. It begins at the commit that is open here, so that the changes fit when they come along. */
+  async function moveToNew(id: string, commit: string, withChanges: boolean): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || !canMove(chat)) return;
+    error.value = null;
+    // Nothing may begin in the old folder meanwhile. When it fails, the session goes on there.
+    disconnect(id);
+    try {
+      await makeWorktree(chat, commit, withChanges);
+    } catch (reason) {
+      error.value = `The chat stays where it is, because the worktree was not made. ${String(reason)}`;
+    }
+  }
+
+  /** Other chats whose agent works in the folder of this one now. */
+  const neighborsOf = (chat: Chat): Chat[] =>
+    chatsAt(chat.worktree ?? chat.project).filter((other) => other.id !== chat.id && isActive(other));
+
+  /** One that still waits for its worktree works nowhere yet. */
+  const chatsAt = (folder: string): Chat[] =>
+    [...all.values()].filter((chat) => (chat.worktree ?? chat.project) === folder && !making.has(chat.id));
 
   /** The chats that work in a folder, also those that were put away. */
   const chatsIn = (worktree: string): Chat[] => [...all.values()].filter((chat) => chat.worktree === worktree);
 
   /** Whether an agent works in a folder now. */
-  const isBusy = (folder: string): boolean =>
-    [...all.values()].some((chat) => isActive(chat) && (chat.worktree ?? chat.project) === folder);
+  const isBusy = (folder: string): boolean => chatsAt(folder).some(isActive);
 
   function remove(id: string): void {
     const chat = all.get(id);
@@ -645,17 +705,23 @@ export const useChatsStore = defineStore("chats", () => {
     return agents.kept.map(({ id }) => id).filter((id) => id !== own);
   }
 
-  const making = new Map<string, Promise<void>>();
-  /** Goes on after a stop. The next message waits for the same one, so that no second one is made. */
-  function makeWorktree(chat: Chat, from: string): Promise<void> {
+  const making = shallowReactive(new Map<string, Promise<void>>());
+  /**
+   * Goes on after a stop. The next message waits for the same one, so that no second one is made. `withChanges` takes
+   * along what is not committed.
+   */
+  function makeWorktree(chat: Chat, from: string, withChanges = false): Promise<void> {
     const known = making.get(chat.id);
     if (known) return known;
     const made = worktrees
-      .make(chat.project, chat.title, from)
+      .make(chat.project, chat.title, from, chat.worktree ?? chat.project, withChanges)
       .then((path) => {
-        chat.worktree = path;
         chat.worktreeFrom = undefined;
-        if (all.has(chat.id)) void save(chat.id);
+        // Deleted meanwhile.
+        if (!all.has(chat.id)) return worktrees.discard(chat.project, path);
+        settleIn(chat, path);
+        // The first save can still go on.
+        void save(chat.id);
       })
       .finally(() => making.delete(chat.id));
     making.set(chat.id, made);
@@ -669,12 +735,15 @@ export const useChatsStore = defineStore("chats", () => {
     const { mode } = chat.setup;
     const history = [...chat.messages];
     await follow(chat, agent, async (signal) => {
-      if (chat.worktreeFrom && !chat.worktree) {
+      await placing.get(chat.id)?.catch(() => undefined);
+      const from = chat.worktree ? undefined : chat.worktreeFrom;
+      // The chat can also be on its way to another folder.
+      if (from || making.has(chat.id)) {
         const message = lastReply(chat);
         if (message) message.preparing = "Making the worktree";
         const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
         try {
-          await Promise.race([makeWorktree(chat, chat.worktreeFrom), stopped]);
+          await Promise.race([making.get(chat.id) ?? makeWorktree(chat, from ?? ""), stopped]);
         } finally {
           if (message) message.preparing = undefined;
         }
@@ -987,6 +1056,8 @@ export const useChatsStore = defineStore("chats", () => {
 
   async function hand(chat: Chat, message: UserMessage, to: Assignee): Promise<void> {
     if (message.command) throw new Error("A command only works for the agent of the chat.");
+    // It works where the chat does.
+    await making.get(chat.id)?.catch(() => undefined);
     // Not the one of a setup that changed meanwhile, which would end the reply.
     const connection = connections.get(chat.id)?.connection ?? connect(chat);
     await connection.assign([...chat.messages, message], {
@@ -1154,7 +1225,11 @@ export const useChatsStore = defineStore("chats", () => {
     replaceWaiting,
     moveWaitingUp,
     ownWorktree,
-    leaveWorktree,
+    canMove,
+    moveTo,
+    moveToNew,
+    isMoving: (id: string) => making.has(id),
+    neighborsOf,
     chatsIn,
     isBusy,
     retry,
