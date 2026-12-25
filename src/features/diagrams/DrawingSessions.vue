@@ -11,7 +11,9 @@ import { useDrawingsStore } from "./drawings-store";
 const { isAside = false } = defineProps<{ isAside?: boolean }>();
 
 const store = useDrawingsStore();
-const { inCenter: drawings, active } = storeToRefs(store);
+const { drawings: all, inCenter, active } = storeToRefs(store);
+/** The center lists those beside it too, and a click brings them there. */
+const drawings = computed(() => (isAside ? inCenter.value : all.value));
 const { create, open, setAside, rename, remove } = store;
 
 const pendingRemoval = shallowRef<string | null>(null);
@@ -46,7 +48,13 @@ function confirmRemoval() {
     @remove="requestRemoval"
   >
     <template v-if="!isAside" #actions="{ item }">
-      <IconButton small :icon="SidebarRight" label="Move to the sidebar" @click="setAside(item.id)" />
+      <IconButton
+        v-if="!store.aside.has(item.id)"
+        small
+        :icon="SidebarRight"
+        label="Move to the sidebar"
+        @click="setAside(item.id)"
+      />
     </template>
   </SessionList>
   <ConfirmDialog
