@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { isMac } from "../../lib/platform";
+import { isBeside } from "../../ui/beside";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
 import type { GridSize } from "./api";
@@ -102,9 +103,12 @@ function takeFocus() {
   else pane.value?.focus();
 }
 
-onMounted(takeFocus);
+// Beside a chat, the user may be writing there.
+const takeFocusAtFirst = () => void (isBeside(root.value) || takeFocus());
+onMounted(takeFocusAtFirst);
 // Ready to type after a choice in the sidebar, and after any answer to a question.
-watch([shownId, pendingClose, pendingPaste], takeFocus, { flush: "post" });
+watch(shownId, takeFocusAtFirst, { flush: "post" });
+watch([pendingClose, pendingPaste], takeFocus, { flush: "post" });
 </script>
 
 <template>
@@ -167,6 +171,10 @@ watch([shownId, pendingClose, pendingPaste], takeFocus, { flush: "post" });
   height: 100%;
   padding-block: var(--space-4) var(--bottom-bar-clearance);
   outline: none;
+}
+
+[data-beside] .terminal {
+  padding-top: 0;
 }
 
 .notice {

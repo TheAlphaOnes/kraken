@@ -17,15 +17,19 @@ const {
   title,
   createLabel,
   removeLabel,
+  emptyText,
   shortcut,
   renames = false,
 } = defineProps<{
   items: SessionItem[];
   activeId: string | null;
   title: string;
-  createLabel: string;
+  /** Without it, the user can add nothing here. */
+  createLabel?: string;
   /** The verb for one item, such as "Close" or "Delete". */
-  removeLabel: string;
+  removeLabel?: string;
+  /** Why there is nothing in the list. */
+  emptyText?: string;
   shortcut?: string;
   renames?: boolean;
 }>();
@@ -67,8 +71,8 @@ function finishRename(save: boolean) {
   <section ref="root" class="sessions" :aria-label="title">
     <!-- The top row of the sidebar, so it also moves the window. -->
     <header class="header" data-tauri-drag-region>
-      <h2 class="title">{{ title }}</h2>
-      <IconButton small :icon="Add" :label="createLabel" :shortcut="shortcut" @click="emit('create')" />
+      <slot name="heading"><h2 class="title">{{ title }}</h2></slot>
+      <IconButton v-if="createLabel" small :icon="Add" :label="createLabel" :shortcut="shortcut" @click="emit('create')" />
     </header>
 
     <label v-if="items.length > 1" class="search">
@@ -109,18 +113,20 @@ function finishRename(save: boolean) {
             <span v-if="item.preview !== undefined" class="preview">
               <img v-if="item.preview" :src="item.preview" alt="" draggable="false" />
             </span>
+            <slot name="icon" :item="item" />
             <span class="name">{{ item.title }}</span>
-            <span v-if="item.detail" class="detail">{{ item.detail }}</span>
+            <slot name="detail" :item="item"><span v-if="item.detail" class="detail">{{ item.detail }}</span></slot>
           </button>
           <span class="actions">
             <IconButton small v-if="renames" :icon="Edit" :label="`Rename ${item.title}`" @click="startRename(item)" />
-            <IconButton small :icon="X" :label="`${removeLabel} ${item.title}`" @click="emit('remove', item.id)" />
+            <slot name="actions" :item="item" />
+            <IconButton v-if="removeLabel" small :icon="X" :label="`${removeLabel} ${item.title}`" @click="emit('remove', item.id)" />
           </span>
         </template>
       </li>
     </ul>
     <p v-else class="empty">
-      {{ items.length === 0 ? `${title} you open are listed here.` : "Nothing matches your search." }}
+      {{ items.length === 0 ? (emptyText ?? `${title} you open are listed here.`) : "Nothing matches your search." }}
     </p>
   </section>
 </template>

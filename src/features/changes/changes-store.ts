@@ -33,7 +33,7 @@ export const useChangesStore = defineStore("changes", () => {
 
   const active = computed(() => files.value?.find(({ path }) => path === chosen.value) ?? files.value?.[0] ?? null);
 
-  /** Only while somebody looks at them. */
+  /** Only while somebody looks at them. The app tells. */
   const isShown = shallowRef(false);
   async function look(): Promise<void> {
     const project = folder.value;
