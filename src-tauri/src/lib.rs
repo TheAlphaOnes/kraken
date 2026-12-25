@@ -215,7 +215,8 @@ pub fn run() {
             web_pages::web_look,
             web_pages::web_close,
             web_pages::web_probe,
-            web_pages::web_clear
+            web_pages::web_clear,
+            web_pages::web_remove_profile
         ])
         .setup(|app| {
             if let Err(error) = app.state::<project::Projects>().restore(app.handle()) {

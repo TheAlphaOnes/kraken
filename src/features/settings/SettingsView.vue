@@ -93,7 +93,7 @@ const shown = computed(() => ({
   blink: showsRow("blink", "Terminal"),
   copy: showsRow("copy", "Terminal"),
   ctrl: !isMac && showsRow("ctrl", "Terminal"),
-  web: matches("Web", "Browser", "Search engine", "New page", "Clear cookies, logins and cache", "Home"),
+  web: matches("Web", "Browser", "Search engine", "New page", "Clear cookies, logins and cache", "Home", "Profiles"),
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
 }));

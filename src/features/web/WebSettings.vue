@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { shallowRef } from "vue";
+import { storeToRefs } from "pinia";
+import { nextTick, onMounted, shallowRef, useTemplateRef } from "vue";
 import { useSettingsStore, type SearchEngine } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
@@ -7,6 +8,7 @@ import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import { toAddress } from "./address";
 import { webApi } from "./api";
+import { useWebStore, type WebProfile } from "./web-store";
 
 const ENGINES: { value: SearchEngine; label: string }[] = [
   { value: "duckduckgo", label: "DuckDuckGo" },
@@ -14,12 +16,27 @@ const ENGINES: { value: SearchEngine; label: string }[] = [
   { value: "bing", label: "Bing" },
   { value: "brave", label: "Brave" },
 ];
-const CLEAR = "Signs you out of the sites in the Web view.";
-
 const settings = useSettingsStore();
-const isAsking = shallowRef(false);
-const isClearing = shallowRef(false);
-const outcome = shallowRef(CLEAR);
+const web = useWebStore();
+const { profiles, isManaging } = storeToRefs(web);
+const list = useTemplateRef<InstanceType<typeof SettingRow>>("list");
+onMounted(async () => {
+  if (!isManaging.value) return;
+  isManaging.value = false;
+  await nextTick();
+  (list.value?.$el as HTMLElement | undefined)?.scrollIntoView({ block: "center" });
+});
+/** What the user has to confirm. */
+const asked = shallowRef<{ profile: WebProfile; isRemoval: boolean } | null>(null);
+const busyId = shallowRef<string | null>();
+/** What came of it, next to the profile. */
+const outcome = shallowRef<{ id: string | null; text: string } | null>(null);
+
+function describe({ id }: WebProfile) {
+  if (busyId.value === id) return "Working…";
+  if (outcome.value?.id === id) return outcome.value.text;
+  return id === null ? "Always there." : undefined;
+}
 
 function setHome(event: Event) {
   const field = event.target as HTMLInputElement;
@@ -28,16 +45,30 @@ function setHome(event: Event) {
   field.value = settings.webHome;
 }
 
-async function clear() {
-  isAsking.value = false;
-  isClearing.value = true;
+function rename({ id, name }: WebProfile, event: Event) {
+  const field = event.target as HTMLInputElement;
+  const next = field.value.trim();
+  if (id && next) web.renameProfile(id, next);
+  else field.value = name;
+}
+
+async function confirm() {
+  if (!asked.value) return;
+  const { profile, isRemoval } = asked.value;
+  const { id } = profile;
+  asked.value = null;
+  outcome.value = null;
+  busyId.value = id;
   try {
-    await webApi.clear();
-    outcome.value = "Cleared. Reload the pages that are open.";
+    if (isRemoval && id) await web.removeProfile(id);
+    else {
+      await webApi.clear(id);
+      outcome.value = { id, text: "Cleared. Reload the pages that are open." };
+    }
   } catch (reason) {
-    outcome.value = `Could not clear it: ${String(reason)}`;
+    outcome.value = { id, text: `Could not ${isRemoval ? "remove" : "clear"} it: ${String(reason)}` };
   } finally {
-    isClearing.value = false;
+    busyId.value = undefined;
   }
 }
 </script>
@@ -60,18 +91,59 @@ async function clear() {
         @change="setHome"
       />
     </SettingRow>
-    <SettingRow title="Cookies, logins and cache" :description="outcome">
-      <Button :disabled="isClearing" @click="isAsking = true">Clear</Button>
+    <SettingRow ref="list" title="Profiles" description="Each has its own logins, cookies and cache.">
+      <Button @click="web.addProfile()">New profile</Button>
+    </SettingRow>
+    <SettingRow
+      v-for="profile in profiles"
+      :key="profile.id ?? ''"
+      :title="profile.name"
+      :description="describe(profile)"
+      class="profile"
+    >
+      <template v-if="profile.id" #title>
+        <input
+          class="name"
+          type="text"
+          :value="profile.name"
+          maxlength="40"
+          :aria-label="`Name of ${profile.name}`"
+          autocomplete="off"
+          spellcheck="false"
+          @change="rename(profile, $event)"
+          @keydown.enter="($event.target as HTMLInputElement).blur()"
+        />
+      </template>
+      <span class="actions">
+        <Button
+          :disabled="busyId !== undefined"
+          :aria-label="`Clear the data of ${profile.name}`"
+          @click="asked = { profile, isRemoval: false }"
+          >Clear data</Button
+        >
+        <Button
+          v-if="profile.id"
+          :disabled="busyId !== undefined"
+          :aria-label="`Remove ${profile.name}`"
+          @click="asked = { profile, isRemoval: true }"
+          >Remove</Button
+        >
+      </span>
     </SettingRow>
     <ConfirmDialog
-      v-if="isAsking"
-      title="Clear cookies, logins and cache?"
-      confirm-label="Clear"
+      v-if="asked"
+      :title="asked.isRemoval ? `Remove “${asked.profile.name}”?` : `Clear the data of “${asked.profile.name}”?`"
+      :confirm-label="asked.isRemoval ? 'Remove' : 'Clear'"
       is-danger
-      @confirm="clear"
-      @cancel="isAsking = false"
+      @confirm="confirm"
+      @cancel="asked = null"
     >
-      You will be signed out of every site in the Web view, in all projects. Your list of pages stays.
+      <template v-if="asked.isRemoval">
+        Its logins, cookies and cache are deleted, and its pages close, in all projects.
+      </template>
+      <template v-else>
+        You will be signed out of every site in this profile, in all projects. Your list of pages stays.
+      </template>
     </ConfirmDialog>
   </div>
 </template>
@@ -89,6 +161,36 @@ async function clear() {
   color: var(--text-primary);
   font: inherit;
   text-overflow: ellipsis;
+}
+
+.profile {
+  padding-left: var(--space-4);
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.name {
+  width: min(220px, 100%);
+  height: 24px;
+  margin-left: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-small);
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.name:hover {
+  background: var(--bg-hover);
+}
+
+.name:focus {
+  background: var(--bg-selected);
 }
 
 .home:focus {
