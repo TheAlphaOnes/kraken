@@ -185,6 +185,12 @@ function handleKey(event: KeyboardEvent) {
       <span class="words">The server did not answer, so new commits there may be missing.</span>
       <button type="button" class="link" @click="publish.pull()">Pull</button>
     </p>
+    <p v-else-if="github.problem && !work.doing && !work.problem" class="text done" role="status">
+      <span class="words">Could not look for the pull request: {{ publish.textOf(github.problem) }}</span>
+      <button type="button" class="link" :disabled="github.isLooking" @click="github.look()">
+        {{ github.isLooking ? "Asking GitHub…" : "Try again" }}
+      </button>
+    </p>
     <UnfinishedStep
       v-if="sync?.unfinished"
       :what="sync.unfinished"
