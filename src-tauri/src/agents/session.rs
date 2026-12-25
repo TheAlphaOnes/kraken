@@ -68,6 +68,13 @@ impl Session {
         self.with(|protocol, out| protocol.prompt(prompt, out))
     }
 
+    /// Whether the agent takes a message in the middle of its reply.
+    pub fn steer(&self, prompt: &Prompt) -> Result<bool, String> {
+        let mut is_taken = false;
+        self.with(|protocol, out| is_taken = protocol.steer(prompt, out))?;
+        Ok(is_taken)
+    }
+
     pub fn answer(&self, approval: &str, choice: Choice) -> Result<(), String> {
         self.with(|protocol, out| protocol.answer(approval, choice, out))
     }
@@ -178,6 +185,7 @@ mod tests {
     /// `KRAKEN_STAY=20` waits so many seconds for the background tasks after the reply, then stops them.
     /// `KRAKEN_STOP=5` stops the reply so many seconds after a subagent began, which has to go on. With `KRAKEN_STAY`,
     /// what still works after that time is stopped alone.
+    /// `KRAKEN_STEER=3` sends a second message so many seconds after the first tool, subagent or text.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -213,7 +221,10 @@ mod tests {
             })
             .unwrap();
         let mut stop = std::env::var("KRAKEN_STOP").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
+        let mut steer = std::env::var("KRAKEN_STEER").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let (began, mut stop_at) = (std::time::Instant::now(), None);
+        let is_steered = steer.is_some();
+        let mut has_read = false;
         let mut subagents = std::collections::HashSet::new();
         let follow = |subagents: &mut std::collections::HashSet<String>, event: &Event| match event {
             Event::SubagentStart { id, .. } => drop(subagents.insert(id.clone())),
@@ -233,6 +244,19 @@ mod tests {
                 Err(_) => panic!("the agent went silent"),
             };
             println!("{:.1} {event:?}", began.elapsed().as_secs_f32());
+            has_read |= event == Event::Steered;
+            if matches!(event, Event::ToolStart { .. } | Event::SubagentStart { .. } | Event::Text { .. })
+                && let Some(wait) = steer.take()
+            {
+                let (session, team) = (session.clone(), team.clone());
+                thread::spawn(move || {
+                    thread::sleep(wait);
+                    let text = "Also end your answer with the word PEAR.".to_owned();
+                    let is_taken = session.steer(&Prompt { text, ..Prompt::default() });
+                    println!("{:.1} --- steer {is_taken:?}", began.elapsed().as_secs_f32());
+                    team.nudge();
+                });
+            }
             follow(&mut subagents, &event);
             match event {
                 Event::SubagentStart { .. } if stop.is_some() => stop_at = stop.take().map(|stop| std::time::Instant::now() + stop),
@@ -251,6 +275,7 @@ mod tests {
                 _ => {}
             }
         }
+        assert_eq!(is_steered, has_read, "the second message");
         let Some(stay) = stay else { return };
         for (time, has_to_stop) in [(stay, true), (Duration::from_secs(10), false)] {
             let end = std::time::Instant::now() + time;

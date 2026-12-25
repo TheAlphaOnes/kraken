@@ -189,6 +189,10 @@ export type AgentEvent =
   | { type: "approvalEnd"; id: string }
   /** Only subagents still work, so a next message need not wait. */
   | { type: "resting" }
+  /** The agent has read the oldest message that was sent into its reply. */
+  | { type: "steered" }
+  /** It did not take that message after all. */
+  | { type: "notSteered" }
   /** Where the agent keeps what was said. With it, the chat can go on later. */
   | { type: "session"; id: string }
   /** How full the memory of the model is, in tokens. */
@@ -312,6 +316,14 @@ export function chatSubagents(messages: readonly Message[]): Subagent[] {
 
 function subagentsOf(message: AgentMessage): Subagent[] {
   return message.parts.flatMap((part) => (part.type === "subagents" ? part.agents : []));
+}
+
+/** Whether such a tool runs. Without an id, whether any does. */
+export function hasRunningTool(message: Message, id?: string): boolean {
+  if (message.role !== "agent") return false;
+  return message.parts.some(
+    (part) => part.type === "tool" && part.status === "running" && (id === undefined || part.id === id),
+  );
 }
 
 /** Whether such a subagent works. Without an id, whether any does. */

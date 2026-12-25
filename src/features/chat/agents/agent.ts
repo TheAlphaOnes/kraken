@@ -131,6 +131,8 @@ export interface Listener {
 /** One chat with an agent. It may remember what was said before. */
 export interface Connection {
   answer: Answer;
+  /** Sends the last message into the reply that is being written. False when the agent has to stop for that. */
+  steer: (messages: readonly Message[]) => Promise<boolean>;
   /** The reply that the agent began by itself. */
   goOn: (signal: AbortSignal) => AsyncIterable<AgentEvent>;
   /** Such a reply waits to be read. */
@@ -146,6 +148,8 @@ export interface Agent {
   name: string;
   /** The id of the agent, when this is another account of the user for it. */
   accountOf?: string;
+  /** It can read a message in the middle of its reply. */
+  canSteer: boolean;
   /** What an agent runs that the user added. Missing for those of the app. */
   command?: string;
   /** An SVG in one color. Missing for those of the app, which have their own logos. */

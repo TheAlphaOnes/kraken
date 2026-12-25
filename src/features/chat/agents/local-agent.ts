@@ -9,6 +9,9 @@ import { toPrompt } from "./prompt";
 /** An agent that does not stop by itself is ended after this time. */
 const STOP_TIME = 5000;
 
+/** Those with a `steer` in `protocol.rs`. The others stop before they read another message. */
+const STEERABLE = ["claude", "codex", "antigravity"];
+
 /** The others go to the listener at once. */
 type ReplyEvent = Exclude<LocalEvent, { type: "tasks" | "browser" }>;
 
@@ -27,6 +30,7 @@ export function localAgent(id: string, name: string, command?: string, icon?: st
   return {
     id,
     name,
+    canSteer: STEERABLE.includes(id.split("@")[0]),
     command,
     icon,
     listing: (project) => agentApi.listing(project, id),
@@ -48,6 +52,7 @@ function connect(
   let session: Session | null = null;
   let isClosed = false;
   let isReading = false;
+  const home = worktree ? `${project}/` : "";
 
   async function open(others: string[], earlier: string | null): Promise<Session> {
     const events: Session["events"] = new EventQueue();
@@ -134,7 +139,7 @@ function connect(
     // A new session knows nothing, also after a switch from another agent.
     const isNew = session === null && resumed === null;
     const prompt = {
-      ...(await toPrompt(messages, isNew, worktree ? `${project}/` : "")),
+      ...(await toPrompt(messages, isNew, home)),
       model,
       effort,
       mode,
@@ -148,6 +153,14 @@ function connect(
   }
 
   const isAwake = () => session?.events.has(isWoke) ?? false;
+
+  async function steer(messages: Parameters<Connection["steer"]>[0]): Promise<boolean> {
+    if (!session || !isReading) return false;
+    const { id } = session;
+    const prompt = await toPrompt(messages, false, home);
+    // The model and the mode of the reply stay.
+    return agentApi.steer(id, { ...prompt, model: null, effort: null, mode: null, isRisky: false });
+  }
 
   async function stopSubagent(subagent: string) {
     if (session) await agentApi.stopSubagent(session.id, subagent);
@@ -205,5 +218,5 @@ function connect(
     }
   }
 
-  return { answer, goOn, isAwake, stopSubagent, close };
+  return { answer, steer, goOn, isAwake, stopSubagent, close };
 }

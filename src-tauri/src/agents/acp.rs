@@ -113,6 +113,12 @@ pub trait Dialect: Send {
         false
     }
 
+    /// It takes a prompt while another one runs. That one is then answered at once, and the work
+    /// goes on for the new one.
+    fn takes_more(&self) -> bool {
+        false
+    }
+
     /// Its commands can go on after the answer to the prompt. It then replies
     /// again, and ends that reply with a `usage_update`.
     fn commands_outlive_prompt(&self) -> bool {
@@ -406,6 +412,8 @@ pub struct Acp {
     is_stopping: bool,
     /// The turn was cancelled, and did not end by itself.
     is_cancelled: bool,
+    /// Prompts that a newer one took the place of, and that are not answered yet.
+    steers: u32,
     /// How the prompt ended, while the work that it started goes on. The agent
     /// then answers again without a prompt, and may not say when that ends.
     outcome: Option<Event>,
@@ -459,6 +467,7 @@ impl Acp {
             is_running: false,
             is_stopping: false,
             is_cancelled: false,
+            steers: 0,
             outcome: None,
             looks: 0,
             launches: Vec::new(),
@@ -788,12 +797,19 @@ impl Acp {
             return;
         }
         // Agents tell nothing when they drop an image that they cannot use.
-        let sees_images = self.agent.pointer("/agentCapabilities/promptCapabilities/image") == Some(&Value::Bool(true));
-        if !prompt.images.is_empty() && !sees_images {
+        if !prompt.images.is_empty() && !self.sees_images() {
             let message = format!("{} cannot look at images. Remove them and send the message again.", self.name);
             self.finish(Event::Failed { message }, out);
             return;
         }
+        self.send_prompt(&session, &prompt, out);
+    }
+
+    fn sees_images(&self) -> bool {
+        self.agent.pointer("/agentCapabilities/promptCapabilities/image") == Some(&Value::Bool(true))
+    }
+
+    fn send_prompt(&mut self, session: &str, prompt: &Prompt, out: &mut Output) {
         let images = prompt.images.iter().map(|image| {
             json!({ "type": "image", "mimeType": image.media_type, "data": image.data })
         });
@@ -835,6 +851,14 @@ impl Acp {
     }
 
     fn reply(&mut self, call: Call, result: Result<&Value, String>, needs_sign_in: bool, out: &mut Output) {
+        if matches!(call, Call::Prompt) && self.steers > 0 {
+            self.steers -= 1;
+            if self.is_running {
+                self.messages.retain(|session, _| self.session.as_ref() != Some(session));
+                out.emit(Event::Steered);
+            }
+            return;
+        }
         let result = match result {
             Ok(result) => result,
             Err(mut message) => {
@@ -1274,6 +1298,19 @@ impl Protocol for Acp {
             return;
         }
         self.proceed(out);
+    }
+
+    fn steer(&mut self, prompt: &Prompt, out: &mut Output) -> bool {
+        let is_busy = self.is_running && !self.is_stopping && self.outcome.is_none() && self.waiting.is_none();
+        let is_asking = self.questions.values().any(|question| self.session.as_ref() == Some(&question.session));
+        let can_see = prompt.images.is_empty() || self.sees_images();
+        let Some(session) = self.session.clone().filter(|_| is_busy && !is_asking && can_see) else { return false };
+        if !self.dialect.takes_more() || prompt.command.is_some() {
+            return false;
+        }
+        self.steers += 1;
+        self.send_prompt(&session, prompt, out);
+        true
     }
 
     fn receive(&mut self, message: &Value, out: &mut Output) {

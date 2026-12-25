@@ -20,6 +20,7 @@ import type { Approval, Choice, Mention, UserMessage as Question } from "./conve
 import BrowserPage from "./BrowserPage.vue";
 import EditingNote from "./EditingNote.vue";
 import FindInChat from "./FindInChat.vue";
+import MessageMarks from "./MessageMarks.vue";
 import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
 import { useShownMessages } from "./use-shown-messages";
@@ -57,7 +58,7 @@ const scroller = useTemplateRef<HTMLElement>("scroller");
 const content = useTemplateRef<HTMLElement>("content");
 const composer = useTemplateRef<InstanceType<typeof Composer>>("composer");
 
-const { shown, start, startTop, showEarlier, showAll, keepPlace } = useShownMessages(() => chat, scroller);
+const { shown, start, startTop, showEarlier, showFrom, showAll, keepPlace } = useShownMessages(() => chat, scroller);
 const { isFollowing, onScroll, follow, leave } = useStickToBottom(scroller, content, startTop);
 onBeforeUnmount(() => keepPlace(isFollowing.value));
 
@@ -69,6 +70,13 @@ async function openFind(text?: string) {
   isFinding.value = true;
   await nextTick();
   finder.value?.focus(text);
+}
+
+/** Goes to a message, which can be too far up to be in the page. */
+async function goTo(index: number) {
+  await showFrom(index);
+  const message = content.value?.children[index - start.value];
+  leave(() => message?.scrollIntoView({ block: "start" }));
 }
 
 function handleKey(event: KeyboardEvent) {
@@ -210,6 +218,7 @@ function startNew() {
       </span>
     </header>
     <FindInChat v-if="isFinding" ref="finder" class="finder" :content="content" @go="leave" @close="closeFind" />
+    <MessageMarks :messages="chat.messages" :start="start" :scroller="scroller" :content="content" @go="goTo" />
     <div ref="scroller" class="scroller" @scroll.passive="(onScroll(), showEarlier())">
       <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
         <slot name="empty" />
@@ -297,8 +306,11 @@ function startNew() {
         <WaitingMessages
           v-if="chat.queue.length > 0"
           :messages="chat.queue"
+          :steering="chat.steering"
           :is-working="chat.isWorking"
+          :can-steer="agent.canSteer"
           @send="chats.sendNow(chat.id, $event)"
+          @move-up="chats.moveWaitingUp(chat.id, $event)"
           @edit="editWaiting"
           @remove="chats.replaceWaiting(chat.id, $event, null)"
         />
@@ -392,6 +404,7 @@ function startNew() {
 
 .messages > * {
   min-width: 0;
+  scroll-margin-top: var(--space-6);
 }
 
 /* As wide as the bottom bar, and as far above it as the bar is from the edge. */

@@ -22,6 +22,7 @@ import {
   closeReply,
   endReply,
   hasRunning,
+  hasRunningTool,
   isOfSubagent,
   type AgentEvent,
   type AgentMessage,
@@ -46,6 +47,8 @@ export interface Chat {
   messages: Message[];
   /** Sent while the agent worked. Each one goes out when the reply before it is done. */
   queue: UserMessage[];
+  /** The ids of those that the agent has, and reads as soon as it can. */
+  steering: string[];
   /** Who answers, with which model, effort and mode. */
   setup: Setup;
   /** Those of the file, until its messages are read. */
@@ -260,6 +263,7 @@ export const useChatsStore = defineStore("chats", () => {
       updatedAt: now,
       messages: [],
       queue: [],
+      steering: [],
       setup: agents.newSetup(),
       savedSubagents: [],
       isLoaded: true,
@@ -533,8 +537,13 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Adds an event to the last reply, or to the earlier one whose subagent it is about. */
   function note(chat: Chat, { name }: Agent, event: AgentEvent): void {
-    const id = event.type.startsWith("subagent") && "id" in event ? event.id : null;
-    const owner = (id && lastReply(chat, (message) => hasRunning(message, id))) || lastReply(chat);
+    const id = "id" in event ? event.id : null;
+    const isOwner = event.type.startsWith("subagent")
+      ? hasRunning
+      : event.type.startsWith("tool")
+        ? hasRunningTool
+        : null;
+    const owner = (id && isOwner && lastReply(chat, (message) => isOwner(message, id))) || lastReply(chat);
     if (!owner) return;
     applyEvent(owner, event, Date.now());
     saveSoon(chat.id);
@@ -578,9 +587,9 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /** Nothing for a reply that changed no files. */
-  async function compare({ place, before }: ChangedFiles): Promise<ChangedFiles | undefined> {
+  async function compare({ place, before }: ChangedFiles, until?: string): Promise<ChangedFiles | undefined> {
     try {
-      const after = (await gitOf(place).snapshot()) ?? undefined;
+      const after = until ?? (await gitOf(place).snapshot()) ?? undefined;
       const touched = await gitOf(place).touched([{ before, after }]);
       return touched.length > 0 ? { place, before, after, paths: touched.map(({ path }) => path) } : undefined;
     } catch (reason) {
@@ -617,13 +626,7 @@ export const useChatsStore = defineStore("chats", () => {
     await follow(chat, agent, async (signal) => connections.get(chat.id)?.connection.goOn(signal) ?? []);
   }
 
-  /** Writes a reply into the chat until it ends. */
-  async function follow(
-    chat: Chat,
-    agentInCharge: Agent,
-    begin: (signal: AbortSignal) => Promise<AsyncIterable<AgentEvent> | AgentEvent[]>,
-  ): Promise<void> {
-    const { id: agentId, name: agent } = agentInCharge;
+  function beginReply(chat: Chat, agent: string): AgentMessage {
     const before = lastReply(chat);
     chat.messages.push({
       id: crypto.randomUUID(),
@@ -636,7 +639,28 @@ export const useChatsStore = defineStore("chats", () => {
       startedAt: Date.now(),
     });
     // Read back, because only the reactive copy updates the view.
-    const message = chat.messages[chat.messages.length - 1] as AgentMessage;
+    return chat.messages[chat.messages.length - 1] as AgentMessage;
+  }
+
+  /** The agent reads them in the order in which it got them. */
+  function takeSteered(chat: Chat): UserMessage | undefined {
+    const [id, ...others] = chat.steering;
+    chat.steering = others;
+    const read = chat.queue.find((message) => message.id === id);
+    chat.queue = chat.queue.filter((message) => message !== read);
+    return read;
+  }
+
+  /** Writes a reply into the chat until it ends. */
+  async function follow(
+    chat: Chat,
+    agentInCharge: Agent,
+    begin: (signal: AbortSignal) => Promise<AsyncIterable<AgentEvent> | AgentEvent[]>,
+  ): Promise<void> {
+    const { id: agentId, name: agent } = agentInCharge;
+    let message = beginReply(chat, agent);
+    /** The part before each message that the agent read on the way. Its tools can still run. */
+    const earlier: AgentMessage[] = [];
 
     const abort = new AbortController();
     running.set(chat.id, abort);
@@ -665,6 +689,25 @@ export const useChatsStore = defineStore("chats", () => {
           if (chat.queue.length > 0) hurry(chat.id);
           continue;
         }
+        if (event.type === "notSteered") {
+          chat.steering = [];
+          hurry(chat.id);
+          continue;
+        }
+        if (event.type === "steered") {
+          const read = takeSteered(chat);
+          if (!read) continue;
+          const part = message;
+          part.status = "done";
+          part.endedAt = Date.now();
+          earlier.push(part);
+          chat.messages.push({ ...read, sentAt: Date.now() });
+          message = beginReply(chat, agent);
+          message.files = await remember(chat.worktree ?? chat.project);
+          if (part.files) part.files = await compare(part.files, message.files?.before);
+          void save(chat.id);
+          continue;
+        }
         if (!isOfSubagent(event)) resting.delete(chat.id);
         note(chat, agentInCharge, event);
       }
@@ -676,7 +719,8 @@ export const useChatsStore = defineStore("chats", () => {
       const wasResting = resting.delete(chat.id);
       if (abort.signal.aborted) message.status = wasResting ? "done" : "stopped";
       message.endedAt = Date.now();
-      endReply(message, message.endedAt);
+      for (const part of [...earlier, message]) endReply(part, message.endedAt);
+      chat.steering = [];
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
@@ -737,14 +781,30 @@ export const useChatsStore = defineStore("chats", () => {
     send(id, draft);
   }
 
-  /** Sends a waiting message at once. A reply that is not done stops there. */
-  function sendNow(id: string, waiting: string): void {
+  /** Sends a waiting message at once. A reply stops there, when its agent cannot read it on the way or did not yet. */
+  async function sendNow(id: string, waiting: string): Promise<void> {
     const chat = all.get(id);
     const message = chat?.queue.find((message) => message.id === waiting);
     if (!chat || !message) return;
-    chat.queue = [message, ...chat.queue.filter((other) => other !== message)];
+    const isSecondTry = chat.steering.includes(waiting);
+    const isGiven = ({ id }: UserMessage) => chat.steering.includes(id) && id !== waiting;
+    chat.queue = [
+      ...(isSecondTry ? [] : chat.queue.filter(isGiven)),
+      message,
+      ...chat.queue.filter((other) => other !== message && (isSecondTry || !isGiven(other))),
+    ];
     if (!chat.isWorking) return sendNext(chat);
-    hurry(id);
+    if (isSecondTry || resting.has(id)) return hurry(id);
+    const reply = running.get(id);
+    chat.steering = [...chat.steering, waiting];
+    try {
+      if (await connections.get(id)?.connection.steer([...chat.messages, message])) return;
+    } catch (reason) {
+      console.error("Could not send the message into the reply.", reason);
+    }
+    chat.steering = chat.steering.filter((other) => other !== waiting);
+    // The reply can have ended meanwhile, and the message went out after it.
+    if (running.get(id) === reply && chat.queue.includes(message)) hurry(id);
   }
 
   function hurry(id: string): void {
@@ -759,6 +819,17 @@ export const useChatsStore = defineStore("chats", () => {
     chat.queue = chat.queue.flatMap((message) =>
       message.id !== waiting ? [message] : draft ? [{ id: crypto.randomUUID(), role: "user" as const, ...draft }] : [],
     );
+    void save(id);
+  }
+
+  /** Puts a waiting message before the one above it. */
+  function moveWaitingUp(id: string, waiting: string): void {
+    const chat = all.get(id);
+    const index = chat?.queue.findIndex((message) => message.id === waiting) ?? -1;
+    if (!chat || index < 1) return;
+    const queue = [...chat.queue];
+    [queue[index - 1], queue[index]] = [queue[index], queue[index - 1]];
+    chat.queue = queue;
     void save(id);
   }
 
@@ -855,6 +926,7 @@ export const useChatsStore = defineStore("chats", () => {
     sendInstead,
     sendNow,
     replaceWaiting,
+    moveWaitingUp,
     ownWorktree,
     leaveWorktree,
     chatsIn,
