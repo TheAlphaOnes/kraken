@@ -5,6 +5,7 @@ import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import type { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useSettingsStore } from "../../lib/settings";
+import { leavesFocus } from "../../ui/beside";
 import { baseName } from "../project/project-store";
 import { createState, loadLanguage, wrapLines } from "./editor-setup";
 import FindPanel from "./FindPanel.vue";
@@ -60,7 +61,7 @@ function show(next: OpenFile) {
   view.dispatch({ effects: wrapLines(settings.editorWrapsLines) });
   if (next.scroll) view.dispatch({ effects: next.scroll });
   isGoing.value = false;
-  view.focus();
+  if (!leavesFocus(host.value)) view.focus();
   goToTarget();
 }
 

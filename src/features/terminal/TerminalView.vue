@@ -2,7 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { isMac } from "../../lib/platform";
-import { isBeside } from "../../ui/beside";
+import { leavesFocus } from "../../ui/beside";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
 import type { GridSize } from "./api";
@@ -11,9 +11,12 @@ import TerminalFind from "./TerminalFind.vue";
 import TerminalPane from "./TerminalPane.vue";
 import { useTerminalsStore } from "./terminals-store";
 
+/** With an id, it shows only that terminal, in the right sidebar. */
+const { only } = defineProps<{ only?: number }>();
+
 const terminals = useTerminalsStore();
-const { tabs, activeId, error, gridSize, pendingClose, requested, shownTask } = storeToRefs(terminals);
-const { load, open, openRequested, activate, close, requestClose } = terminals;
+const { inCenter, activeId, error, gridSize, pendingClose, requested, shownTask } = storeToRefs(terminals);
+const { load, open, openAside, openRequested, activate, requestClose } = terminals;
 const tasks = useTaskTerminalsStore();
 
 const root = useTemplateRef<HTMLElement>("root");
@@ -27,27 +30,31 @@ let started = false;
 const pendingPaste = shallowRef<string | null>(null);
 
 const message = computed(() => problem.value ?? error.value ?? tasks.error);
-const activeTab = computed(() => tabs.value.find(({ id }) => id === activeId.value));
+
 const pastedLines = computed(() => pendingPaste.value?.trimEnd().split(/\r\n|\r|\n/).length ?? 0);
 
 /** A background task of the open chat stands in front of the terminals. */
-const shownId = computed(() => tasks.shownId ?? activeId.value);
+const taskId = computed(() => (only === undefined ? tasks.shownId : null));
+const shownId = computed(() => only ?? taskId.value ?? activeId.value);
+const shownTab = computed(() => (shownId.value === null ? undefined : terminals.tabOf(shownId.value)));
 
 async function openTerminal() {
   problem.value = null;
+  if (only !== undefined) return void openAside().catch((reason) => (problem.value = String(reason)));
   await open();
   pane.value?.focus();
 }
 
 // The first terminal opens by itself, once the grid size is known.
 async function start(measured: GridSize) {
+  if (only !== undefined) return;
   gridSize.value = measured;
   if (started) return;
   started = true;
   try {
     await load();
     if (requested.value !== null) await openRequested();
-    else if (tabs.value.length === 0 && !shownTask.value) await open();
+    else if (activeId.value === null && !shownTask.value) await open();
   } catch (reason) {
     problem.value = String(reason);
   }
@@ -72,7 +79,7 @@ function hideFind() {
 }
 
 function selectAt(index: number) {
-  const tab = tabs.value[index];
+  const tab = inCenter.value[index];
   if (tab) activate(tab.id);
 }
 
@@ -90,8 +97,8 @@ function handleShortcut(event: KeyboardEvent) {
   if (!modifier) return;
   if (event.code === "KeyT") void openTerminal();
   else if (event.code === "KeyW") {
-    if (tasks.shownId !== null && shownTask.value) tasks.close(shownTask.value);
-    else if (activeId.value !== null) void requestClose(activeId.value);
+    if (taskId.value !== null && shownTask.value) tasks.close(shownTask.value);
+    else if (shownId.value !== null) void requestClose(shownId.value);
   } else if (event.code === "KeyF") showFind();
   else return;
   event.preventDefault();
@@ -103,18 +110,26 @@ function takeFocus() {
   else pane.value?.focus();
 }
 
-// Beside a chat, the user may be writing there.
-const takeFocusAtFirst = () => void (isBeside(root.value) || takeFocus());
+const takeFocusAtFirst = () => void (leavesFocus(root.value) || takeFocus());
 onMounted(takeFocusAtFirst);
 // Ready to type after a choice in the sidebar, and after any answer to a question.
 watch(shownId, takeFocusAtFirst, { flush: "post" });
-watch([pendingClose, pendingPaste], takeFocus, { flush: "post" });
+watch(pendingPaste, takeFocus, { flush: "post" });
+// It asked about this one, or about one of the list in the sidebar.
+watch(
+  pendingClose,
+  (now, before) => {
+    const isAside = terminals.aside.has((now ?? before) as number);
+    if (isAside ? (now ?? before) === only : only === undefined) takeFocus();
+  },
+  { flush: "post" },
+);
 </script>
 
 <template>
   <section ref="root" class="terminal" tabindex="-1" aria-label="Terminal" @keydown="handleShortcut">
     <p v-if="message" class="notice" role="alert">{{ message }}</p>
-    <p v-else-if="!tasks.shownId && activeTab?.failed" class="notice" role="alert">
+    <p v-else-if="taskId === null && shownTab?.failed" class="notice" role="alert">
       The shell stopped right after it started. Check your shell profile, then open a new terminal.
     </p>
 
@@ -149,16 +164,6 @@ watch([pendingClose, pendingPaste], takeFocus, { flush: "post" });
     >
       The shell runs each line as soon as it is pasted.
       <pre class="preview">{{ pendingPaste }}</pre>
-    </ConfirmDialog>
-    <ConfirmDialog
-      v-if="pendingClose !== null"
-      title="Close this terminal?"
-      confirm-label="Close terminal"
-      is-danger
-      @confirm="close(pendingClose)"
-      @cancel="pendingClose = null"
-    >
-      A program is still running in it. Closing the terminal stops the program.
     </ConfirmDialog>
   </section>
 </template>

@@ -16,8 +16,12 @@ import { isDrawnText, mediaKind } from "./media-kind";
 import MediaPage from "./MediaPage.vue";
 import { useOpenFilesStore } from "./open-files-store";
 
+/** With a path, it shows only that file, in the right sidebar. */
+const { only } = defineProps<{ only?: string }>();
+
 const openFiles = useOpenFilesStore();
-const { active, error, pendingClose, target } = storeToRefs(openFiles);
+const active = computed(() => (only ? openFiles.fileOf(only) : openFiles.active));
+const { error, pendingClose, target } = storeToRefs(openFiles);
 const { save, reload, requestClose, close, storeSoon } = openFiles;
 
 const settings = useSettingsStore();
@@ -33,7 +37,7 @@ const isPage = computed(() => hasPage.value && settings.editorRendersMarkdown);
 watch(
   target,
   (place) => {
-    if (place && (isMarkdown(place.path) || isDrawnText(place.path))) settings.editorRendersMarkdown = false;
+    if (place?.path === active.value?.path && place && (isMarkdown(place.path) || isDrawnText(place.path))) settings.editorRendersMarkdown = false;
   },
   { immediate: true },
 );
@@ -50,11 +54,11 @@ function handleShortcut(event: KeyboardEvent) {
   const { path } = active.value;
   const { code, altKey, shiftKey } = event;
   const main = hasMainModifier(event);
-  const only = main && !altKey && !shiftKey;
-  if (only && code === "KeyS") void save(path);
-  else if (only && code === "KeyW") requestClose(path);
-  else if (only && code === "KeyF") void inText((pane) => pane.openFind());
-  else if (isMac ? main && altKey && !shiftKey && code === "KeyF" : only && code === "KeyH")
+  const isPlain = main && !altKey && !shiftKey;
+  if (isPlain && code === "KeyS") void save(path);
+  else if (isPlain && code === "KeyW") only ? openFiles.closeAside(path) : requestClose(path);
+  else if (isPlain && code === "KeyF") void inText((pane) => pane.openFind());
+  else if (isMac ? main && altKey && !shiftKey && code === "KeyF" : isPlain && code === "KeyH")
     void inText((pane) => pane.openFind(true));
   else if (event.ctrlKey && !event.metaKey && !altKey && !shiftKey && code === "KeyG")
     void inText((pane) => pane.goToLine());
@@ -98,10 +102,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <WelcomeBanner />
     </div>
 
-    <div v-if="active" class="tabs-place"><EditorTabs :has-page="hasPage" /></div>
+    <div v-if="active && !only" class="tabs-place"><EditorTabs :has-page="hasPage" /></div>
 
     <ConfirmDialog
-      v-if="pendingClose"
+      v-if="pendingClose && !only"
       title="Close without saving?"
       is-danger
       confirm-label="Close without saving"
@@ -134,11 +138,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   align-items: center;
   padding-inline: var(--space-3);
   pointer-events: none;
-}
-
-/* The sidebar has the name of the file above it, and its list one step back. */
-[data-beside] .tabs-place {
-  display: none;
 }
 
 .tabs-place > * {

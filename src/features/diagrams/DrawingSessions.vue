@@ -2,15 +2,17 @@
 import { storeToRefs } from "pinia";
 import { computed, shallowRef } from "vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import { SidebarRight } from "reicon-vue";
+import IconButton from "../../ui/IconButton.vue";
 import SessionList from "../../ui/SessionList.vue";
 import { useDrawingsStore } from "./drawings-store";
 
-/** The user wants to see a drawing, and not only the list. */
-const emit = defineEmits<{ open: [] }>();
+/** `isAside`: the list is an app of the right sidebar, and opens them there. */
+const { isAside = false } = defineProps<{ isAside?: boolean }>();
 
 const store = useDrawingsStore();
-const { drawings, active } = storeToRefs(store);
-const { create, open, rename, remove } = store;
+const { inCenter: drawings, active } = storeToRefs(store);
+const { create, open, setAside, rename, remove } = store;
 
 const pendingRemoval = shallowRef<string | null>(null);
 
@@ -37,12 +39,16 @@ function confirmRemoval() {
     remove-label="Delete"
     renames
     :items="items"
-    :active-id="active?.id ?? null"
-    @create="(create(), emit('open'))"
-    @select="(open($event), emit('open'))"
+    :active-id="isAside ? null : (active?.id ?? null)"
+    @create="create(isAside)"
+    @select="isAside ? setAside($event) : open($event)"
     @rename="rename"
     @remove="requestRemoval"
-  />
+  >
+    <template v-if="!isAside" #actions="{ item }">
+      <IconButton small :icon="SidebarRight" label="Move to the sidebar" @click="setAside(item.id)" />
+    </template>
+  </SessionList>
   <ConfirmDialog
     v-if="pendingRemoval"
     title="Delete this drawing?"

@@ -37,4 +37,15 @@ const { label, isOpen } = defineProps<{ label: string; isOpen: boolean }>();
   flex: none;
   color: var(--text-tertiary);
 }
+
+/* In the sidebar, the names need the room. */
+@container center (max-width: 420px) {
+  .picker-button {
+    padding-inline: var(--space-1);
+  }
+
+  .arrow {
+    display: none;
+  }
+}
 </style>

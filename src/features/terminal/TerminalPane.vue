@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { isBeside } from "../../ui/beside";
+import { isBeside, leavesFocus } from "../../ui/beside";
 import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier, isMac } from "../../lib/platform";
 import { clampFontSize, useSettingsStore } from "../../lib/settings";
@@ -122,12 +122,12 @@ function detach(): void {
 function createRenderer(): void {
   if (!canvas.value) return;
   const color = readColor("--terminal-selection");
-  renderer = new TerminalRenderer(canvas.value, [
-    ((color >> 16) & 255) / 255,
-    ((color >> 8) & 255) / 255,
-    (color & 255) / 255,
-    1,
-  ]);
+  renderer = new TerminalRenderer(
+    canvas.value,
+    [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, 1],
+    // The sidebar has another color than the center, and a picture at its end.
+    isBeside(canvas.value),
+  );
   applyFont();
 }
 
@@ -414,8 +414,7 @@ onMounted(async () => {
   window.addEventListener("keyup", releaseShortcutKey);
   resizes.observe(host.value);
   attach();
-  // Beside a chat, the user may be writing there.
-  if (!isBeside(host.value)) focus();
+  if (!leavesFocus(host.value)) focus();
 });
 
 watch(
@@ -423,7 +422,7 @@ watch(
   () => {
     header.value = null;
     attach();
-    if (!isBeside(host.value)) focus();
+    if (!leavesFocus(host.value)) focus();
   },
   // The pane is hidden, and cannot take the focus, until the first terminal is there.
   { flush: "post" },

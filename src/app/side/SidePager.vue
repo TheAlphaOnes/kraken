@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { motionValue } from "motion-v";
-import { nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { GLIDE, glide, isMotionOff } from "../../ui/motion";
-import type { SideApp, SideAppId } from "./side-apps";
+import type { IconComponent } from "reicon-vue";
+
+export interface SidePage {
+  id: string;
+  label: string;
+  icon: IconComponent;
+  /** It was closed, and goes as soon as it is out of sight. */
+  isLeaving?: boolean;
+}
 
 /** Pages side by side, as the spaces of a browser. A swipe or a dot goes to another one. */
-const { apps } = defineProps<{ apps: readonly SideApp[] }>();
-const current = defineModel<SideAppId>({ required: true });
-const emit = defineEmits<{ move: []; settle: [id: SideAppId] }>();
+const { pages } = defineProps<{ pages: readonly SidePage[] }>();
+const current = defineModel<string>({ required: true });
+const emit = defineEmits<{ move: []; settle: [id: string]; menu: [id: string, dot: HTMLElement] }>();
+
+const staying = computed(() => pages.filter(({ isLeaving }) => !isLeaving));
 
 /** Without a new place for this long, a swipe has ended. */
 const REST = 90;
@@ -18,7 +28,7 @@ const dots = useTemplateRef<HTMLElement>("dots");
 /** Those that can be seen now. The others need no content. */
 const visible = shallowRef(new Set([current.value]));
 
-const indexOf = (wanted: SideAppId) => apps.findIndex(({ id }) => id === wanted);
+const indexOf = (wanted: string) => pages.findIndex(({ id }) => id === wanted);
 const place = motionValue(0);
 place.on("change", (left) => {
   if (!isGliding || !track.value) return;
@@ -30,7 +40,7 @@ place.on("change", (left) => {
 let isGliding = false;
 let goal = 0;
 /** The page that a swipe chose. It is already on its way. */
-let swiped: SideAppId | null = null;
+let swiped: string | null = null;
 let timer: number | undefined;
 
 const pageAt = (index: number) => track.value?.children[index] as HTMLElement | undefined;
@@ -40,7 +50,7 @@ function finish() {
   if (!track.value) return;
   isGliding = false;
   place.stop();
-  apps.forEach((_, i) => (pageAt(i)!.hidden = false));
+  pages.forEach((_, i) => (pageAt(i)!.hidden = false));
   track.value.scrollLeft = indexOf(current.value) * track.value.clientWidth;
   track.value.style.scrollSnapType = "";
   settle();
@@ -51,7 +61,7 @@ function settle() {
   emit("settle", current.value);
 }
 
-function goTo(next: SideAppId, from: SideAppId) {
+function goTo(next: string, from: string) {
   const element = track.value;
   if (!element) return;
   window.clearTimeout(timer);
@@ -61,11 +71,11 @@ function goTo(next: SideAppId, from: SideAppId) {
   if (isMotionOff() || width === 0) return finish();
   let start = element.scrollLeft;
   let end = to * width;
-  const wasSkipping = apps.some((_, i) => pageAt(i)!.hidden);
+  const wasSkipping = pages.some((_, i) => pageAt(i)!.hidden);
   if (wasSkipping || Math.abs(end - start) >= 2 * width) {
     // Those between would only flash by, so they leave the row until the end.
     const before = indexOf(from);
-    apps.forEach((_, i) => (pageAt(i)!.hidden = i !== to && i !== before));
+    pages.forEach((_, i) => (pageAt(i)!.hidden = i !== to && i !== before));
     start = to > before ? 0 : width;
     end = width - start;
   }
@@ -79,23 +89,37 @@ function goTo(next: SideAppId, from: SideAppId) {
   glide(place, end, GLIDE.slow);
 }
 
-watch(current, (next, before) => {
-  if (next === swiped) swiped = null;
-  else goTo(next, before);
-});
+// After the pages are there, because one can come and be chosen at once.
+watch(
+  [current, () => pages.map(({ id }) => id).join()],
+  ([next, ids], [before, idsBefore]) => {
+    if (next === before) {
+      // Another one came or went, so this one has a new place.
+      if (isGliding) finish();
+      else if (track.value) track.value.scrollLeft = indexOf(next) * track.value.clientWidth;
+    } else if (next === swiped) swiped = null;
+    // With the pages of another project, there is no way between the two.
+    else if (indexOf(before) >= 0) goTo(next, before);
+    else if (ids !== idsBefore) {
+      emit("move");
+      finish();
+    }
+  },
+  { flush: "post" },
+);
 
 /** The fingers move the pages, and the engine brings them to rest. */
 function follow() {
   const element = track.value;
   if (isGliding || !element?.clientWidth) return;
-  const at = Math.max(0, Math.min(apps.length - 1, element.scrollLeft / element.clientWidth));
-  const nearest = apps[Math.round(at)].id;
+  const at = Math.max(0, Math.min(pages.length - 1, element.scrollLeft / element.clientWidth));
+  const nearest = pages[Math.round(at)].id;
   const isAligned = Math.abs(at - Math.round(at)) < 0.01;
   window.clearTimeout(timer);
   // The engine also tells about a place that it kept, such as after a new width.
   if (isAligned && nearest === current.value && visible.value.size === 1) return;
   emit("move");
-  visible.value = new Set([apps[Math.floor(at)].id, apps[Math.min(apps.length - 1, Math.ceil(at))].id]);
+  visible.value = new Set([pages[Math.floor(at)].id, pages[Math.min(pages.length - 1, Math.ceil(at))].id]);
   if (nearest !== current.value) {
     swiped = nearest;
     current.value = nearest;
@@ -118,12 +142,12 @@ onBeforeUnmount(() => {
 });
 
 async function handleKey(event: KeyboardEvent) {
-  const last = apps.length - 1;
-  const index = indexOf(current.value);
+  const last = staying.value.length - 1;
+  const index = staying.value.findIndex(({ id }) => id === current.value);
   const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: last }[event.key];
   if (next === undefined) return;
   event.preventDefault();
-  current.value = apps[Math.max(0, Math.min(last, next))].id;
+  current.value = staying.value[Math.max(0, Math.min(last, next))].id;
   await nextTick();
   dots.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
 }
@@ -133,34 +157,47 @@ async function handleKey(event: KeyboardEvent) {
   <div class="pager">
     <div ref="track" class="track" @scroll.passive="follow">
       <div
-        v-for="app in apps"
-        :id="`${id}-${app.id}`"
-        :key="app.id"
+        v-for="page in pages"
+        :id="`${id}-${page.id}`"
+        :key="page.id"
         class="page"
-        :class="{ away: !visible.has(app.id) }"
+        :class="{ away: !visible.has(page.id) }"
         role="tabpanel"
-        :aria-label="app.label"
-        :inert="app.id !== current"
+        :aria-label="page.label"
+        :inert="page.id !== current"
       >
-        <slot :id="app.id" :is-visible="visible.has(app.id)" />
+        <slot :id="page.id" :is-visible="visible.has(page.id)" />
       </div>
     </div>
-    <div ref="dots" class="dots" role="tablist" aria-label="Apps of the sidebar" @keydown="handleKey">
-      <button
-        v-for="app in apps"
-        :key="app.id"
-        type="button"
-        class="dot"
-        role="tab"
-        :title="app.label"
-        :aria-label="app.label"
-        :aria-selected="app.id === current"
-        :aria-controls="`${id}-${app.id}`"
-        :tabindex="app.id === current ? 0 : -1"
-        @click="current = app.id"
+    <div class="row">
+      <span class="side"><slot name="start" /></span>
+      <!-- One page alone needs no way to another. -->
+      <div
+        v-show="staying.length > 1"
+        ref="dots"
+        class="dots"
+        role="tablist"
+        aria-label="Apps of the sidebar"
+        @keydown="handleKey"
       >
-        <component :is="app.icon" class="icon" :size="16" aria-hidden="true" />
-      </button>
+        <button
+          v-for="page in staying"
+          :key="page.id"
+          type="button"
+          class="dot"
+          role="tab"
+          :title="page.label"
+          :aria-label="page.label"
+          :aria-selected="page.id === current"
+          :aria-controls="`${id}-${page.id}`"
+          :tabindex="page.id === current ? 0 : -1"
+          @click="current = page.id"
+          @contextmenu.prevent="emit('menu', page.id, $event.currentTarget as HTMLElement)"
+        >
+          <component :is="page.icon" class="icon" :size="16" aria-hidden="true" />
+        </button>
+      </div>
+      <span class="side end"><slot name="end" /></span>
     </div>
   </div>
 </template>
@@ -207,19 +244,37 @@ async function handleKey(event: KeyboardEvent) {
 }
 
 /* As high as the buttons at the bottom of the left sidebar. */
-.dots {
+.row {
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: center;
   height: var(--control-size);
+  padding-inline: var(--space-2);
+}
+
+/* As wide as each other, so that the dots stand in the middle. */
+.side {
+  display: flex;
+  flex: 1 0 28px;
+}
+
+.end {
+  justify-content: end;
+}
+
+.dots {
+  display: flex;
+  min-width: 0;
+  height: 100%;
 }
 
 .dot {
   position: relative;
   display: grid;
+  flex: 0 1 auto;
   place-items: center;
   width: 20px;
+  min-width: 8px;
   height: 100%;
   padding: 0;
   border: 0;
@@ -265,6 +320,7 @@ async function handleKey(event: KeyboardEvent) {
 }
 
 .dot[aria-selected="true"] {
+  flex-shrink: 0;
   width: 28px;
   color: var(--text-primary);
 }

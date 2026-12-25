@@ -23,6 +23,7 @@ export const webApi = {
   /** `false` when the page was there already. */
   open: (id: string, url: string, profile: string | null) => invoke<boolean>("web_open", { id, url, profile }),
   show: (id: string, place: Place) => invoke<void>("web_show", { id, place }),
+  hide: (id: string) => invoke<void>("web_show", { id, place: null }),
   hideAll: () => invoke<void>("web_show", { id: null, place: null }),
   /** `null` gives the keys back to the app. */
   focus: (id: string | null) => invoke<void>("web_focus", { id }),

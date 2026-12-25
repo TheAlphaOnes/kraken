@@ -15,6 +15,7 @@ import {
   Minimize,
   Pen,
   SearchNormal,
+  SidebarRight,
   Trash2,
 } from "reicon-vue";
 import { isMac, shortcutLabel } from "../../lib/platform";
@@ -29,6 +30,8 @@ import { baseName, parentFolder, searchFiles, useProjectStore } from "./project-
 const { activePath } = defineProps<{ activePath: string | null }>();
 const emit = defineEmits<{
   open: [path: string];
+  /** Beside what the center shows. */
+  openAside: [path: string];
   renamed: [from: string, to: string];
   removed: [path: string];
   search: [];
@@ -200,7 +203,9 @@ const menuItems = computed<MenuItem[]>(() => {
   }
   const change: MenuItem[] = [{ label: "Rename", icon: Pen, shortcut: "F2", run: () => rename(entry) }];
   if (!entry.isFolder) change.push({ label: "Duplicate", icon: DocumentCopy, run: () => void duplicate(entry) });
+  const beside: MenuItem = { label: "Open in the sidebar", icon: SidebarRight, run: () => emit("openAside", path) };
   return [
+    ...(entry.isFolder ? [] : [beside]),
     ...create,
     ...change,
     copyPath,

@@ -12,6 +12,7 @@ import { Add, ArrowUp, FileText, Folder, UserAdd, X } from "reicon-vue";
 import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
+import { leavesFocus } from "../../../ui/beside";
 import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
@@ -303,12 +304,15 @@ function focus() {
 /** Whether a key was pressed in the message box while nothing is in it. */
 const isIdleAt = (target: Node) => !canSend.value && Boolean(editor.value?.view.dom.contains(target));
 
-onMounted(() => editor.value?.commands.focus("end"));
+const root = useTemplateRef<HTMLElement>("root");
+onMounted(() => {
+  if (!leavesFocus(root.value)) editor.value?.commands.focus("end");
+});
 defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 </script>
 
 <template>
-  <div class="composer" :class="{ 'drop-target': isDropTarget }">
+  <div ref="root" class="composer" :class="{ 'drop-target': isDropTarget }">
     <ComposerDrawer :open="isOpen">
       <SuggestionMenu
         :id="menuId"
@@ -359,8 +363,8 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
         aria-hidden="true"
         @change="pickFiles"
       />
-      <ModelPicker ref="modelPicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
-      <EffortPicker ref="effortPicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <ModelPicker class="model" ref="modelPicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
+      <EffortPicker class="effort" ref="effortPicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
       <ModePicker ref="modePicker" :setup="setup" @close="focus" @change="emit('setUp', $event)" />
       <ContextRing
         class="context"
@@ -411,6 +415,11 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   transition:
     background-color var(--duration-fast) var(--ease-out),
     border-radius var(--duration-fast) var(--ease-out);
+}
+
+/* The sidebar has the color that it has in the center. */
+[data-beside] .composer {
+  background: var(--bg-panel);
 }
 
 /* No change on focus. The cursor already shows it. */
@@ -486,6 +495,29 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   overflow: visible;
   color: var(--text-tertiary);
   pointer-events: none;
+}
+
+@container center (max-width: 420px) {
+  /* The agent says more than the effort, which gives way first. */
+  .model {
+    flex: none;
+    max-width: 45%;
+  }
+
+  .row .effort {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .editor :deep(p.is-editor-empty:first-child::before) {
+    display: block;
+    float: none;
+    height: 22px;
+    margin-bottom: -22px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .editor :deep(.chip) {
