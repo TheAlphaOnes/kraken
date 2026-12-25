@@ -36,7 +36,8 @@ import LeaveQuestion from "./LeaveQuestion.vue";
 import SplashScreen from "./SplashScreen.vue";
 import AppShell from "./shell/AppShell.vue";
 import SideApps from "./side/SideApps.vue";
-import { useSideAppsStore } from "./side/side-apps-store";
+import { useSpacesStore } from "./side/spaces-store";
+import CloseTerminal from "../features/terminal/CloseTerminal.vue";
 import ViewStage from "./ViewStage.vue";
 import { isOwnView, type ViewId } from "./views";
 
@@ -64,8 +65,12 @@ const { openPath, folder, isCloning } = storeToRefs(projects);
 watch(activeView, (view) => {
   if (view !== "agent") isCloning.value = false;
 });
-const side = useSideAppsStore();
+const side = useSpacesStore();
 watch(activeView, (view) => !isOwnView(view) && (side.area = view), { immediate: true, flush: "sync" });
+watch(
+  () => side.opened,
+  () => shell.value?.showRight(),
+);
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 const drafts = useDraftStore();
@@ -115,7 +120,9 @@ const lookAgain = () => (isInFront.value = document.hasFocus());
 onMounted(() => ["focus", "blur"].forEach((name) => window.addEventListener(name, lookAgain)));
 onBeforeUnmount(() => ["focus", "blur"].forEach((name) => window.removeEventListener(name, lookAgain)));
 watchEffect(() => {
-  chats.seenId = isInFront.value && activeView.value === "agent" ? (chat.value?.id ?? null) : null;
+  const inCenter = activeView.value === "agent" ? chat.value?.id : undefined;
+  const beside = side.shown?.app === "chat" ? side.shown.target : undefined;
+  chats.seenIds = isInFront.value ? [inCenter, beside].filter((id) => id != null) : [];
 });
 
 void onNotificationOpened(async (id) => {
@@ -134,10 +141,10 @@ function showProject() {
 
 // At once, because the page would stay above the view that slides in.
 const { isShown: showsWeb } = storeToRefs(useWebStore());
-watchEffect(() => (showsWeb.value = activeView.value === "web" || side.showsWeb));
+watchEffect(() => (showsWeb.value = activeView.value === "web"));
 
 const { isShown: showsChanges } = storeToRefs(useChangesStore());
-watchEffect(() => (showsChanges.value = activeView.value === "changes" || (side.isShown && side.app === "changes")));
+watchEffect(() => (showsChanges.value = activeView.value === "changes" || side.shownApp === "changes"));
 // It has a page of its own, which needs the room.
 const { isProposing } = storeToRefs(usePublishStore());
 watch(isProposing, (isProposing) => isProposing && (activeView.value = "changes"));
@@ -152,10 +159,10 @@ watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
 watch(shows, () => (activeView.value = "terminal"));
 watch(requested, (command) => command !== null && (activeView.value = "terminal"));
 
-/** Shows a background task of the open chat in the terminal view. */
-async function openTask(key: string) {
+/** Shows a background task of a chat in the terminal view. Without one, it is the open chat. */
+async function openTask(key: string, id?: string) {
   // First, because the view opens a shell when it finds nothing to show.
-  await taskTerminals.show(key);
+  await taskTerminals.show(key, id ? chats.chatOf(id) : chat.value);
   activeView.value = "terminal";
 }
 
@@ -188,6 +195,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 <template>
   <SplashScreen />
   <LeaveQuestion />
+  <CloseTerminal />
   <AppShell ref="shell" v-model:active-view="activeView" :has-right="!isOwnView(activeView)">
     <template #left-header>
       <span class="brand">KrakenCode</span>
@@ -215,7 +223,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
           :read-mention="readMention"
           @open-usage="activeView = 'usage'"
           @open-changes="activeView = 'changes'"
-          @open-task="openTask"
+          @open-task="openTask($event)"
         >
           <template #empty>
             <WelcomeBanner />
@@ -245,11 +253,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <SideApps
         ref="sideApps"
         :is-open="isOpen"
+        :chat-actions="chatActions"
         @file="openFile"
         @view="activeView = $event"
         @message="addToMessage"
         @chat="showChat"
-        @search="searchProject"
+        @task="openTask"
       />
     </template>
   </AppShell>

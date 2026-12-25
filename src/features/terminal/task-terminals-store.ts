@@ -47,12 +47,11 @@ export const useTaskTerminalsStore = defineStore("task-terminals", () => {
   /** The terminal in front, when it is that of a task. */
   const shownId = computed(() => {
     const item = opened.get(shownTask.value ?? "");
-    return item && item.chat.id === chats.active?.id ? item.id : null;
+    return item && (item.chat.id === chats.active?.id || chats.aside.has(item.chat.id)) ? item.id : null;
   });
 
-  async function show(key: string): Promise<void> {
+  async function show(key: string, chat = chats.active): Promise<void> {
     error.value = null;
-    const chat = chats.active;
     const task = chat && find(chat, key);
     if (!opened.has(key) && chat && task) {
       try {

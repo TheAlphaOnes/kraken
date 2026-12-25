@@ -100,6 +100,10 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
 
   const files = shallowReactive(new Map<string, OpenFile>());
   const activePath = shallowRef<string | null>(null);
+  /** The files that the right sidebar shows, with their whole path. They are no tabs of the center. */
+  const aside = shallowReactive(new Set<string>());
+  const wholePath = (path: string) => `${folder}/${path}`;
+  const isAside = (path: string) => aside.has(wholePath(path));
   const error = shallowRef<string | null>(null);
   /** A file with unsaved changes that waits for a yes before it closes. */
   const pendingClose = shallowRef<string | null>(null);
@@ -113,7 +117,7 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
 
   /** The open files, as the lists of them show them. */
   const tabs = computed(() => {
-    const list = [...files.values()];
+    const list = [...files.values()].filter(({ path }) => !isAside(path));
     const names = list.map(({ path }) => baseName(path));
     return list.map((file, i) => ({
       path: file.path,
@@ -135,19 +139,52 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
 
   function open(path: string, place?: Omit<Target, "path">): Promise<void> {
     return attempt(async () => {
-      if (!files.has(path)) {
-        const root = folder;
-        if (!root) return;
-        const file = await read(root, path);
-        if (root !== folder) return; // Another project was opened meanwhile.
-        if (!files.has(path)) files.set(path, file);
-      }
+      if (!(await load(path))) return;
       target.value = place ? { path, ...place } : null;
       activate(path);
     });
   }
 
+  /** False when another project was opened meanwhile. */
+  async function load(path: string): Promise<boolean> {
+    const root = folder;
+    if (!root) return false;
+    if (files.has(path)) return true;
+    const file = await read(root, path);
+    if (root !== folder) return false;
+    if (!files.has(path)) files.set(path, file);
+    return true;
+  }
+
+  /** Shows a file in the right sidebar. */
+  function openAside(path: string, place?: Omit<Target, "path">): Promise<void> {
+    return attempt(async () => {
+      if (!(await load(path))) return;
+      if (activePath.value === path) activePath.value = nextTo(path);
+      aside.add(wholePath(path));
+      target.value = place ? { path, ...place } : null;
+      storeSoon();
+    });
+  }
+
+  /** What nobody saved yet stays, as a tab of the center. */
+  function closeAside(path: string): void {
+    const file = files.get(path);
+    if (!file || !isDirty(file)) return close(path);
+    aside.delete(wholePath(path));
+    activePath.value ??= path;
+  }
+
+  /** The tab that takes the place of another. */
+  function nextTo(path: string): string | null {
+    const paths = [...files.keys()];
+    const index = paths.indexOf(path);
+    const isFree = (other: string) => other !== path && !isAside(other);
+    return paths.slice(index).find(isFree) ?? paths.slice(0, index).reverse().find(isFree) ?? null;
+  }
+
   function activate(path: string): void {
+    aside.delete(wholePath(path));
     activePath.value = path;
     storeSoon();
   }
@@ -192,12 +229,10 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
 
   function close(path: string): void {
     pendingClose.value = null;
-    const paths = [...files.keys()];
-    if (!files.delete(path)) return;
-    if (activePath.value === path) {
-      const index = paths.indexOf(path);
-      activePath.value = paths[index + 1] ?? paths[index - 1] ?? null;
-    }
+    aside.delete(wholePath(path));
+    if (!files.has(path)) return;
+    if (activePath.value === path) activePath.value = nextTo(path);
+    files.delete(path);
     storeSoon();
   }
 
@@ -237,15 +272,20 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
       const path = moved(file.path);
       // A new ending can mean another language, so the state is made again.
       const isOther = mediaKind(path) !== mediaKind(file.path);
-      if (path !== file.path) Object.assign(file, { path, state: null, issue: null });
+      if (path !== file.path) {
+        if (aside.delete(wholePath(file.path))) aside.add(wholePath(path));
+        Object.assign(file, { path, state: null, issue: null });
+      }
       if (!isOther) files.set(path, file);
       // Now text, or no text any more. It is read again.
       else if (activePath.value === from) void open(path);
     }
     if (activePath.value) activePath.value = moved(activePath.value);
-    if (activePath.value && !files.has(activePath.value)) activePath.value = [...files.keys()][0] ?? null;
+    if (activePath.value && !files.has(activePath.value)) activePath.value = firstTab();
     storeSoon();
   }
+
+  const firstTab = () => [...files.keys()].find((path) => !isAside(path)) ?? null;
 
   function handleRemoval(removed: string): void {
     for (const [path, file] of [...files]) {
@@ -311,7 +351,8 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
     for (const file of restored) {
       if (file && !files.has(file.path)) files.set(file.path, file);
     }
-    activePath.value ??= session.active && files.has(session.active) ? session.active : ([...files.keys()][0] ?? null);
+    const { active } = session;
+    activePath.value ??= active && files.has(active) && !isAside(active) ? active : firstTab();
   }
 
   watch(
@@ -331,6 +372,10 @@ export const useOpenFilesStore = defineStore("openFiles", () => {
   return {
     files: computed(() => [...files.values()]),
     tabs,
+    fileOf: (path: string) => files.get(path),
+    aside,
+    openAside,
+    closeAside,
     active,
     activePath,
     error,

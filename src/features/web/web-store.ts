@@ -78,19 +78,26 @@ export const useWebStore = defineStore("web", () => {
   /** What the user chose last in each project, for its next page. */
   const chosen = shallowReactive(new Map(saved.chosen));
   const { openPath } = storeToRefs(useProjectStore());
-  const pages = computed(() => [...all.values()].filter(({ project }) => project === openPath.value));
+  /** Those that the right sidebar shows. The center goes to another one. */
+  const aside = shallowReactive(new Set<string>());
+  /** Those of the open project that the center can show. */
+  const pages = computed(() =>
+    [...all.values()].filter(({ id, project }) => project === openPath.value && !aside.has(id)),
+  );
   const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
-  /** That of the page in front, and of the next new one. */
-  const profile = computed(() => {
-    const id = active.value ? active.value.profile : chosen.get(openPath.value ?? "");
+  /** That of a page. Without one, that of the next new page. */
+  function profileOf(page: WebPage | null): WebProfile {
+    const id = page ? page.profile : chosen.get(openPath.value ?? "");
     return profiles.value.find((profile) => profile.id === id) ?? FIRST;
-  });
+  }
   /** Whether the Web view is in front. The app tells. */
   const isShown = shallowRef(false);
+  /** The page that the right sidebar shows, while it stands still. The app tells. */
+  const besideId = shallowRef<string | null>(null);
   /** The user comes to the settings for the profiles. */
   const isManaging = shallowRef(false);
   /** A key that was pressed in a page and is for the app. */
-  const pressed = shallowRef<{ code: string } | null>(null);
+  const pressed = shallowRef<{ id: string; code: string } | null>(null);
   /** Those that the Rust process has. */
   const opened = new Map<string, Promise<boolean>>();
 
@@ -182,31 +189,48 @@ export const useWebStore = defineStore("web", () => {
     }
   }
 
-  function create(url = settings.webHome) {
+  /** The page that takes the place of another in the center. */
+  function leaveCenter({ id, project }: WebPage) {
+    if (activeIds.get(project) !== id) return;
+    const ids = [...all.values()].filter((page) => page.project === project).map(({ id }) => id);
+    const index = ids.indexOf(id);
+    const isFree = (other: string) => other !== id && !aside.has(other);
+    const next = ids.slice(index).find(isFree) ?? ids.slice(0, index).reverse().find(isFree);
+    if (next) activeIds.set(project, next);
+    else activeIds.delete(project);
+  }
+
+  function setAside(id: string) {
+    const page = all.get(id);
+    if (!page) return;
+    leaveCenter(page);
+    aside.add(id);
+  }
+
+  /** `isAside` opens it in the right sidebar. */
+  function create(url = settings.webHome, isAside = false) {
     const project = openPath.value;
     if (!project) return;
     const id = crypto.randomUUID();
-    all.set(id, fresh({ id, project, profile: profile.value.id, url: "", title: "" }));
-    activeIds.set(project, id);
+    all.set(id, fresh({ id, project, profile: profileOf(isAside ? null : active.value).id, url: "", title: "" }));
+    if (isAside) aside.add(id);
+    else activeIds.set(project, id);
     if (url) void go(id, url);
   }
 
   function activate(id: string) {
     const page = all.get(id);
-    if (page) activeIds.set(page.project, id);
+    if (!page) return;
+    aside.delete(id);
+    activeIds.set(page.project, id);
   }
 
   async function close(id: string) {
     const page = all.get(id);
     if (!page) return;
-    const ids = [...all.values()].filter(({ project }) => project === page.project).map(({ id }) => id);
+    leaveCenter(page);
     all.delete(id);
-    if (activeIds.get(page.project) === id) {
-      const index = ids.indexOf(id);
-      const next = ids[index + 1] ?? ids[index - 1];
-      if (next) activeIds.set(page.project, next);
-      else activeIds.delete(page.project);
-    }
+    aside.delete(id);
     await leave(id);
   }
 
@@ -224,19 +248,19 @@ export const useWebStore = defineStore("web", () => {
       await webApi.close(id);
   }
 
-  /** Loads the page in front again with the logins of another profile. */
-  async function useProfile(id: string | null) {
+  /** Loads a page again with the logins of another profile. */
+  async function useProfile(id: string | null, page: WebPage | null) {
     const project = openPath.value;
     if (!project) return;
     chosen.set(project, id);
-    const page = active.value;
     if (!page || page.profile === id) return;
     // The engine cannot change it in a page that is there, so a new one takes its place in the list.
     const next = fresh({ id: crypto.randomUUID(), project, profile: id, url: page.url, title: page.title });
     const rows = [...all.values()].map((row) => (row.id === page.id ? next : row));
     all.clear();
     for (const row of rows) all.set(row.id, row);
-    activeIds.set(project, next.id);
+    if (aside.delete(page.id)) aside.add(next.id);
+    else activeIds.set(project, next.id);
     await leave(page.id);
   }
 
@@ -264,32 +288,40 @@ export const useWebStore = defineStore("web", () => {
 
   function handle(event: WebEvent) {
     if (event.type === "key") {
-      pressed.value = { code: event.code };
+      pressed.value = { id: event.id, code: event.code };
       return;
     }
     const page = all.get(event.id);
     if (!page) return;
     if (event.type === "wanted") {
       // Only a page that the user looks at may open another one.
-      if (isShown.value && active.value?.id === event.id) create(event.url);
+      if (besideId.value === event.id) create(event.url, true);
+      else if (isShown.value && active.value?.id === event.id) create(event.url);
     } else if (event.type === "title") update(event.id, { title: event.title });
     else if (event.type === "problem") update(event.id, { problem: event.message });
     else update(event.id, { url: event.url || page.url, isLoading: event.type === "loading", problem: null });
   }
 
   void webApi.onEvent(handle);
-  const hide = () => webApi.hideAll().catch((error: unknown) => console.error("Could not hide the pages.", error));
+  const report = (error: unknown) => console.error("Could not hide a page.", error);
   // Here, because the view can be gone before it looks again.
-  watch(isShown, (isShown) => !isShown && void hide(), { flush: "sync" });
+  const inCenter = computed(() => (isShown.value ? active.value?.id : null));
+  const hide = (_: unknown, id?: string | null) => void (id && webApi.hide(id).catch(report));
+  watch(inCenter, hide, { flush: "sync" });
+  watch(besideId, hide, { flush: "sync" });
   // After a reload of the app's own page, one can still lie above it.
-  void hide();
+  void webApi.hideAll().catch(report);
 
   return {
     /** Those of the open project. */
     pages,
     active,
+    pageOf: (id: string) => all.get(id) ?? null,
+    aside,
+    setAside,
+    besideId,
     profiles,
-    profile,
+    profileOf,
     useProfile,
     addProfile,
     renameProfile,

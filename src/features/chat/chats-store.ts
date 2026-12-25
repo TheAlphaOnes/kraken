@@ -134,6 +134,8 @@ export const useChatsStore = defineStore("chats", () => {
   const all: Map<string, Chat> = reactive(new Map<string, Chat>());
   /** The open chat of each project. */
   const activeIds = shallowReactive(new Map<string, string>());
+  /** The chats that the right sidebar shows. The center has another one. */
+  const aside = shallowReactive(new Set<string>());
   const error = shallowRef<string | null>(null);
 
   const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
@@ -184,11 +186,13 @@ export const useChatsStore = defineStore("chats", () => {
     shownSubagent.value = id;
   }
 
-  /** The chat that the user looks at now, while the app is in front. The app tells it. */
-  const seenId = shallowRef<string | null>(null);
-  watch(seenId, (id) => {
-    const chat = id && all.get(id);
-    if (chat) chat.unseen = undefined;
+  /** The chats that the user looks at now, while the app is in front. The app tells them. */
+  const seenIds = shallowRef<string[]>([]);
+  watch(seenIds, (ids) => {
+    for (const id of ids) {
+      const chat = all.get(id);
+      if (chat) chat.unseen = undefined;
+    }
   });
 
   /** Words that a chat shows as soon as it is open. */
@@ -337,14 +341,36 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat) return;
     isResuming.value = false;
+    aside.delete(id);
     activeIds.set(chat.project, id);
     shownSubagent.value = null;
     isManagingSubagents.value = false;
     isBrowserShown.value = false;
     error.value = null;
+    readSoon(chat);
+  }
+
+  function readSoon(chat: Chat): void {
     loadMessages(chat).catch((reason) => {
       error.value = `Could not open “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
     });
+  }
+
+  /** Shows a chat in the right sidebar. */
+  function setAside(id: string): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    aside.add(id);
+    if (activeIds.get(chat.project) === id) create(chat.project);
+    readSoon(chat);
+  }
+
+  /** Begins a chat in the right sidebar. */
+  function createAside(project: string): string {
+    const chat = add(project);
+    void placeNew(chat);
+    aside.add(chat.id);
+    return chat.id;
   }
 
   /** Lets an empty chat begin where the user wants new ones to work. */
@@ -375,7 +401,9 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Opens an empty chat. One that was never used is taken again. `isHere` keeps it in the folder of the project. */
   function create(project: string, isHere = false): void {
-    const unused = [...all.values()].find((chat) => chat.project === project && isUnused(chat));
+    const unused = [...all.values()].find(
+      (chat) => chat.project === project && isUnused(chat) && !aside.has(chat.id),
+    );
     // An empty chat takes the last choices, also one that waited.
     if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
     const unsent = unused ? undefined : drafts.takeUnsent(project);
@@ -504,6 +532,7 @@ export const useChatsStore = defineStore("chats", () => {
       return;
     }
     if (!archived) return;
+    aside.delete(id);
     // Free the messages; they are read again when the chat is opened.
     stop(id);
     disconnect(id);
@@ -524,6 +553,7 @@ export const useChatsStore = defineStore("chats", () => {
     window.clearTimeout(timers.get(chat.id));
     timers.delete(chat.id);
     all.delete(chat.id);
+    aside.delete(chat.id);
   }
 
   /** The worktree of a chat, when no other chat works in it. */
@@ -981,7 +1011,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
     else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
     else if (message.status === "done" || message.status === "failed") {
-      if (seenId.value !== chat.id) chat.unseen = message.status;
+      if (!seenIds.value.includes(chat.id)) chat.unseen = message.status;
       void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat);
     }
   }
@@ -1249,6 +1279,11 @@ export const useChatsStore = defineStore("chats", () => {
     active,
     error,
     has: (id: string) => all.has(id),
+    chatOf: (id: string) => all.get(id) ?? null,
+    aside,
+    setAside,
+    createAside,
+    readSoon,
     allChats,
     archivedChats,
     setArchived,
@@ -1261,7 +1296,7 @@ export const useChatsStore = defineStore("chats", () => {
     shownSubagent,
     wanted,
     isBrowserShown,
-    seenId,
+    seenIds,
     showSubagent,
     isResuming,
     hasSession,

@@ -60,9 +60,11 @@ export class TerminalRenderer {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly selection: Rgba,
+    /** What is behind the terminal shows through, in place of the color of its background. */
+    private readonly isClear = false,
   ) {
     const gl = canvas.getContext("webgl2", {
-      alpha: false,
+      alpha: isClear,
       antialias: false,
       depth: false,
       powerPreference: "high-performance",
@@ -113,7 +115,8 @@ export class TerminalRenderer {
     }
     gl.viewport(0, 0, width, height);
     const background = unpack(header.background);
-    gl.clearColor(...background);
+    if (this.isClear) gl.clearColor(0, 0, 0, 0);
+    else gl.clearColor(...background);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const cursor = [header.cursor.x, header.cursor.y, this.cursorWidth, SHAPE_CODES[state.cursorShape]];

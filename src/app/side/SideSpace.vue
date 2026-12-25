@@ -1,0 +1,183 @@
+<script setup lang="ts">
+import { storeToRefs } from "pinia";
+import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
+import ChangedFiles from "../../features/changes/ChangedFiles.vue";
+import { useChangesStore } from "../../features/changes/changes-store";
+import { useChatsStore } from "../../features/chat/chats-store";
+import type { ChatAction } from "../../features/chat/composer/commands";
+import type { UserMessage } from "../../features/chat/conversation";
+import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
+import type { Match } from "../../features/project/api";
+import { baseName } from "../../features/project/project-store";
+import { commentsAsContent, findMentions, readMention } from "../chat-context";
+import type { ViewId } from "../views";
+import SideFiles from "./SideFiles.vue";
+import SideHeader from "./SideHeader.vue";
+import { useSpacesStore, type Space } from "./spaces-store";
+
+/** One app that the user opened in the right sidebar. */
+const { space, isVisible, chatActions } = defineProps<{
+  space: Space;
+  /** It can be seen now, also while it moves. */
+  isVisible: boolean;
+  chatActions: ChatAction[];
+}>();
+const emit = defineEmits<{
+  file: [path: string, place?: Pick<Match, "line" | "column" | "length">];
+  view: [view: ViewId];
+  message: [content: UserMessage["content"]];
+  chat: [];
+  task: [key: string, chat: string];
+}>();
+
+const Scratchpad = defineAsyncComponent(() => import("../../features/scratchpad/Scratchpad.vue"));
+const ChatView = defineAsyncComponent(() => import("../../features/chat/ChatView.vue"));
+const EditorView = defineAsyncComponent(() => import("../../features/editor/EditorView.vue"));
+const ChangesView = defineAsyncComponent(() => import("../../features/changes/ChangesView.vue"));
+const TerminalView = defineAsyncComponent(() => import("../../features/terminal/TerminalView.vue"));
+const WebView = defineAsyncComponent(() => import("../../features/web/WebView.vue"));
+const DrawingSessions = defineAsyncComponent(() => import("../../features/diagrams/DrawingSessions.vue"));
+const DiagramView = defineAsyncComponent(() => import("../../features/diagrams/DiagramView.vue"));
+const ChatSubagents = defineAsyncComponent(() => import("../../features/chat/ChatSubagents.vue"));
+const ProjectItems = defineAsyncComponent(() => import("../../features/github/ProjectItems.vue"));
+
+const spaces = useSpacesStore();
+const { settled, fresh, area } = storeToRefs(spaces);
+const isSettled = computed(() => settled.value === space.id);
+/** Only what the user just opened may take the focus from the center. */
+const beside = computed(() => (fresh.value === space.id ? "opened" : "still"));
+
+const chats = useChatsStore();
+const { active } = storeToRefs(chats);
+const chat = computed(() => (space.app === "chat" && space.target ? chats.chatOf(space.target) : null));
+// After a start, its messages are not there yet.
+watch(chat, (chat) => chat && chats.readSoon(chat), { immediate: true });
+
+const openFiles = useOpenFilesStore();
+const file = computed(() => (space.app === "files" && space.target ? openFiles.fileOf(space.target) : undefined));
+
+const { active: change } = storeToRefs(useChangesStore());
+/** The changes show their list, or one file of it. */
+const isDiff = shallowRef(false);
+
+const title = computed(() => spaces.titleOf(space));
+const list = computed(() => ({ files: "All files", draw: "All drawings" })[space.app as string]);
+
+function enlarge() {
+  const view = spaces.moveToCenter(space);
+  if (view === "agent") emit("chat");
+  else if (view) emit("view", view);
+}
+</script>
+
+<template>
+  <!-- Stays in place, so that its open folders do too. -->
+  <div v-if="space.app === 'files'" v-show="space.target === null" class="list">
+    <SideFiles @open="openFiles.openAside" />
+  </div>
+
+  <div v-if="space.target !== null" class="one" :class="space.app" :data-beside="beside">
+    <SideHeader
+      :title="title"
+      :detail="space.app === 'files' ? space.target : undefined"
+      :note="file && isDirty(file) ? 'Not saved' : undefined"
+      :back="list"
+      @back="spaces.goBack(space)"
+      @enlarge="enlarge"
+    />
+    <template v-if="isVisible">
+      <template v-if="space.app === 'chat'">
+        <ChatView
+          v-if="chat"
+          :key="chat.id"
+          class="body"
+          :chat="chat"
+          is-aside
+          :actions="chatActions"
+          :find-mentions="findMentions"
+          :read-mention="readMention"
+          @open-usage="emit('view', 'usage')"
+          @open-changes="emit('view', 'changes')"
+          @open-task="emit('task', $event, chat.id)"
+        />
+        <p v-else class="gone">This chat is no longer there.</p>
+      </template>
+      <EditorView v-else-if="space.app === 'files' && file" class="body" :only="space.target" />
+      <p v-else-if="space.app === 'files'" class="gone">This file is no longer there.</p>
+      <template v-else-if="isSettled">
+        <TerminalView v-if="space.app === 'terminal'" :key="space.target" class="body" :only="Number(space.target)" />
+        <WebView
+          v-else-if="space.app === 'web'"
+          :key="space.target"
+          class="body"
+          :only="space.target"
+          @manage="emit('view', 'settings')"
+        />
+        <DiagramView v-else-if="space.app === 'draw'" :key="space.target" class="body" :only="space.target" />
+      </template>
+    </template>
+  </div>
+
+  <DrawingSessions v-else-if="space.app === 'draw'" is-aside />
+  <template v-else-if="space.app === 'changes'">
+    <!-- The center shows the chosen file already. -->
+    <div v-if="isDiff && change && area !== 'changes'" class="one" :data-beside="beside">
+      <SideHeader
+        :title="baseName(change.path)"
+        :detail="change.path"
+        back="All changed files"
+        @back="isDiff = false"
+        @enlarge="enlarge"
+      />
+      <ChangesView
+        v-if="isVisible"
+        class="body"
+        :agent="active?.setup.agent"
+        @open="emit('file', $event)"
+        @send="emit('message', commentsAsContent($event))"
+      />
+    </div>
+    <ChangedFiles v-else :agent="active?.setup.agent" @open="isDiff = true" @ask="emit('message', [$event])" />
+  </template>
+  <Scratchpad v-else-if="space.app === 'notes'" :key="space.place" :project="space.place" />
+  <ChatSubagents v-else-if="space.app === 'subagents'" :chat="active" />
+  <ProjectItems
+    v-else-if="space.app === 'pulls' || space.app === 'issues'"
+    :project="space.place"
+    :kind="space.app === 'pulls' ? 'pullRequest' : 'issue'"
+    @chat="emit('chat')"
+  />
+</template>
+
+<style scoped>
+/* The views keep room for the bottom bar and the tabs of the center, which are not here. */
+.one {
+  --bottom-bar-clearance: var(--space-2);
+  --editor-tabs-height: 0px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.list {
+  height: 100%;
+}
+
+/* The line numbers have the color of the place behind them. */
+.files {
+  --bg-panel: var(--bg-root);
+}
+
+.body {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.gone {
+  margin: 0;
+  padding: var(--space-1) var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+</style>

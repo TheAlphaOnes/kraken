@@ -2,21 +2,20 @@
 import { storeToRefs } from "pinia";
 import { computed } from "vue";
 import { isMac, shortcutLabel } from "../../lib/platform";
+import { SidebarRight } from "reicon-vue";
+import IconButton from "../../ui/IconButton.vue";
 import SessionList from "../../ui/SessionList.vue";
 import TaskList from "./TaskList.vue";
 import { useTaskTerminalsStore } from "./task-terminals-store";
 import { titleOf, useTerminalsStore } from "./terminals-store";
 
-/** The user wants to see a terminal, and not only the list. */
-const emit = defineEmits<{ open: [] }>();
-
 const terminals = useTerminalsStore();
 const tasks = useTaskTerminalsStore();
-const { tabs, activeId, shownTask } = storeToRefs(terminals);
-const { open, activate, requestClose } = terminals;
+const { inCenter, activeId, shownTask } = storeToRefs(terminals);
+const { open, activate, setAside, requestClose } = terminals;
 
 const items = computed(() =>
-  tabs.value.map((tab) => ({
+  inCenter.value.map((tab) => ({
     id: String(tab.id),
     title: titleOf(tab),
     detail: tab.failed ? "Failed" : tab.wantsAttention ? "Waiting" : undefined,
@@ -34,12 +33,16 @@ const items = computed(() =>
         :shortcut="shortcutLabel('T', { shift: !isMac })"
         :items="items"
         :active-id="activeId === null || tasks.shownId ? null : String(activeId)"
-        @create="(open(), emit('open'))"
-        @select="(activate(Number($event)), emit('open'))"
+        @create="open()"
+        @select="activate(Number($event))"
         @remove="requestClose(Number($event))"
-      />
+      >
+        <template #actions="{ item }">
+          <IconButton small :icon="SidebarRight" label="Move to the sidebar" @click="setAside(Number(item.id))" />
+        </template>
+      </SessionList>
     </div>
-    <TaskList :active-key="shownTask" @open="emit('open')" />
+    <TaskList :active-key="shownTask" />
   </div>
 </template>
 

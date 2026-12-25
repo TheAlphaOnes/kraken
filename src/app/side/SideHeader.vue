@@ -3,17 +3,22 @@ import { Maximize, Menu } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 
 /** Above the one thing that an app shows, such as a file. */
-const { title, back } = defineProps<{ title: string; back: string; detail?: string; note?: string }>();
+const { title, back } = defineProps<{
+  title: string;
+  /** The list it came from. */ back?: string;
+  detail?: string;
+  note?: string;
+}>();
 const emit = defineEmits<{ back: []; enlarge: [] }>();
 </script>
 
 <template>
   <!-- The top row of the sidebar, so it also moves the window. -->
-  <header class="header" data-tauri-drag-region>
-    <IconButton small :icon="Menu" :label="back" @click="emit('back')" />
-    <h2 class="title" :title="detail">{{ title }}</h2>
+  <header class="header" :class="{ first: !back }" data-tauri-drag-region>
+    <IconButton v-if="back" small :icon="Menu" :label="back" @click="emit('back')" />
+    <h2 class="title" :title="detail ?? title">{{ title }}</h2>
     <span v-if="note" class="note">{{ note }}</span>
-    <IconButton small :icon="Maximize" label="Open in the center" @click="emit('enlarge')" />
+    <IconButton small :icon="Maximize" label="Move to the center" @click="emit('enlarge')" />
   </header>
 </template>
 
@@ -26,6 +31,10 @@ const emit = defineEmits<{ back: []; enlarge: [] }>();
   height: var(--header-height);
   padding-inline: var(--space-2);
   font-size: var(--text-small);
+}
+
+.first {
+  padding-left: var(--space-4);
 }
 
 .title {

@@ -1,39 +1,47 @@
 import {
   Brush,
+  Bug,
   Folder,
-  Github,
   Globe,
+  Hierarchy,
   Note,
   PlusMinus,
+  RecordCircle3,
   TerminalSquare,
   Users,
   type IconComponent,
 } from "reicon-vue";
 import type { ViewId } from "../views";
 
-export type SideAppId = "notes" | "files" | "changes" | "terminal" | "web" | "draw" | "agents" | "github";
+export type SideAppId =
+  "chat" | "files" | "changes" | "terminal" | "web" | "draw" | "notes" | "subagents" | "pulls" | "issues";
 
 export interface SideApp {
   id: SideAppId;
   label: string;
   icon: IconComponent;
-  /** The view that has the same in the center. Beside it, the app is only its list. */
+  /** The view that shows the same in the center. */
   view?: ViewId;
+  /** It always shows the same, so it is there once. */
+  isSingle?: boolean;
 }
 
-/** The apps of the right sidebar, in the order of the dots. */
+/** What the user can open in the right sidebar, in the order of the menu. */
 export const SIDE_APPS: readonly SideApp[] = [
-  { id: "notes", label: "Scratchpad", icon: Note },
+  { id: "chat", label: "Agent", icon: RecordCircle3, view: "agent" },
   { id: "files", label: "Files", icon: Folder, view: "editor" },
-  { id: "changes", label: "Changes", icon: PlusMinus, view: "changes" },
+  { id: "changes", label: "Changes", icon: PlusMinus, view: "changes", isSingle: true },
   { id: "terminal", label: "Terminal", icon: TerminalSquare, view: "terminal" },
   { id: "web", label: "Browser", icon: Globe, view: "web" },
   { id: "draw", label: "Draw", icon: Brush, view: "graph" },
-  { id: "agents", label: "Agents", icon: Users },
-  { id: "github", label: "GitHub", icon: Github },
+  { id: "notes", label: "Scratchpad", icon: Note, isSingle: true },
+  { id: "subagents", label: "Subagents", icon: Users, isSingle: true },
+  { id: "pulls", label: "Pull requests", icon: Hierarchy },
+  { id: "issues", label: "Issues", icon: Bug },
 ];
 
-/** What each view begins with: its own list, and the notes beside a chat. */
-export const defaultApp = (view: ViewId): SideAppId => SIDE_APPS.find((app) => app.view === view)?.id ?? "notes";
+export const sideApp = (id: SideAppId): SideApp => SIDE_APPS.find((app) => app.id === id)!;
 
-export const isSideApp = (id: unknown): id is SideAppId => SIDE_APPS.some((app) => app.id === id);
+/** What stands beside each view by itself: its own list, and the notes beside a chat. */
+export const homeOf = (view: ViewId): SideApp =>
+  SIDE_APPS.find((app) => app.view === view && app.id !== "chat") ?? sideApp("notes");

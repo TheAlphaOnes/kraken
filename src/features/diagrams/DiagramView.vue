@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
 import { OpenDraw } from "@opendrawjs/nuxt/vue";
 import { beforeLeaving } from "../../lib/leaving";
+import { leavesFocus } from "../../ui/beside";
 import OpenProject from "../project/OpenProject.vue";
 import { useProjectStore } from "../project/project-store";
 import { useThemesStore } from "../themes/themes-store";
@@ -19,9 +20,13 @@ const isStock = (color: string) =>
 
 type OpenDrawEditor = InstanceType<typeof OpenDraw>["editor"];
 
+/** With an id, it shows only that drawing, in the right sidebar. */
+const { only } = defineProps<{ only?: string }>();
+
 const view = useTemplateRef<HTMLElement>("view");
 const drawings = useDrawingsStore();
-const { active, error } = storeToRefs(drawings);
+const { error } = storeToRefs(drawings);
+const active = computed(() => (only ? drawings.drawingOf(only) : drawings.active));
 const { openPath } = storeToRefs(useProjectStore());
 
 /** What the canvas shows. */
@@ -82,7 +87,7 @@ function prepare(editor: OpenDrawEditor) {
   });
   addPinchZoom(editor);
   // OpenDraw hears its shortcuts only while focus is inside it.
-  view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
+  if (!leavesFocus(view.value)) view.value?.querySelector<HTMLElement>(".opendraw-canvas")?.focus({ preventScroll: true });
 }
 
 const forget = beforeLeaving(flush);

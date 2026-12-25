@@ -71,7 +71,7 @@ function finishRename(save: boolean) {
   <section ref="root" class="sessions" :aria-label="title">
     <!-- The top row of the sidebar, so it also moves the window. -->
     <header class="header" data-tauri-drag-region>
-      <slot name="heading"><h2 class="title">{{ title }}</h2></slot>
+      <h2 class="title">{{ title }}</h2>
       <IconButton v-if="createLabel" small :icon="Add" :label="createLabel" :shortcut="shortcut" @click="emit('create')" />
     </header>
 
