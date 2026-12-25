@@ -1,4 +1,4 @@
-import { onMounted, onScopeDispose, readonly, shallowRef, type Ref } from "vue";
+import { onScopeDispose, readonly, shallowRef, watch, type Ref } from "vue";
 
 const NEAR_BOTTOM = 32;
 /** A scroll this soon after input is the user's. Covers a swipe that glides. */
@@ -12,7 +12,8 @@ export function useStickToBottom(
   start?: number,
 ) {
   const isFollowing = shallowRef(start === undefined);
-  let lastTop = 0;
+  let lastTop = start ?? 0;
+  let lastHeight = 0;
   let lastInput = -Infinity;
 
   function onScroll() {
@@ -21,11 +22,16 @@ export function useStickToBottom(
     const distance = element.scrollHeight - element.clientHeight - element.scrollTop;
     if (distance < NEAR_BOTTOM) isFollowing.value = true;
     // Content that grows adds distance, and content that shrinks moves up by
-    // itself. Neither means that the user wants to read something above.
-    else if (element.scrollTop < lastTop && performance.now() - lastInput < INPUT_TIME) {
+    // itself. Neither means that the user wants to read something above. The
+    // scrollbar and some keys tell no input, but the content is as high as before.
+    else if (
+      element.scrollTop < lastTop &&
+      (element.scrollHeight >= lastHeight || performance.now() - lastInput < INPUT_TIME)
+    ) {
       isFollowing.value = false;
     }
     lastTop = element.scrollTop;
+    lastHeight = element.scrollHeight;
   }
 
   function follow() {
@@ -46,13 +52,20 @@ export function useStickToBottom(
     if (event.type === "pointermove" && !(event as PointerEvent).buttons) return;
     lastInput = performance.now();
   };
-  onMounted(() => {
-    if (start !== undefined && scroller.value) lastTop = scroller.value.scrollTop = start;
-    // The listeners leave with the element.
-    for (const type of INPUTS) scroller.value?.addEventListener(type, noteInput, { passive: true });
-    if (content.value) observer.observe(content.value);
-    if (scroller.value) observer.observe(scroller.value);
-  });
+  // The chat makes them again after it showed a subagent or the browser in their place.
+  watch(
+    [scroller, content],
+    ([scroller, content]) => {
+      observer.disconnect();
+      if (!scroller || !content) return;
+      if (!isFollowing.value) scroller.scrollTop = lastTop;
+      // The listeners leave with the element.
+      for (const type of INPUTS) scroller.addEventListener(type, noteInput, { passive: true });
+      observer.observe(content);
+      observer.observe(scroller);
+    },
+    { flush: "post" },
+  );
   onScopeDispose(() => observer.disconnect());
 
   return { isFollowing: readonly(isFollowing), onScroll, follow, leave };
