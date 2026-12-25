@@ -165,7 +165,7 @@ watch([shownId, pendingClose, pendingPaste], takeFocus, { flush: "post" });
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding-block: var(--space-1) var(--bottom-bar-clearance);
+  padding-block: var(--space-4) var(--bottom-bar-clearance);
   outline: none;
 }
 
