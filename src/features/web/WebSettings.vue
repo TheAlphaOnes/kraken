@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { nextTick, onMounted, shallowRef, useTemplateRef } from "vue";
+import { User } from "reicon-vue";
 import { useSettingsStore, type SearchEngine } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
@@ -35,7 +36,6 @@ const outcome = shallowRef<{ id: string | null; text: string } | null>(null);
 function describe({ id }: WebProfile) {
   if (busyId.value === id) return "Working…";
   if (outcome.value?.id === id) return outcome.value.text;
-  return id === null ? "Always there." : undefined;
 }
 
 function setHome(event: Event) {
@@ -94,42 +94,39 @@ async function confirm() {
     <SettingRow ref="list" title="Profiles" description="Each has its own logins, cookies and cache.">
       <Button @click="web.addProfile()">New profile</Button>
     </SettingRow>
-    <SettingRow
-      v-for="profile in profiles"
-      :key="profile.id ?? ''"
-      :title="profile.name"
-      :description="describe(profile)"
-      class="profile"
-    >
-      <template v-if="profile.id" #title>
-        <input
-          class="name"
-          type="text"
-          :value="profile.name"
-          maxlength="40"
-          :aria-label="`Name of ${profile.name}`"
-          autocomplete="off"
-          spellcheck="false"
-          @change="rename(profile, $event)"
-          @keydown.enter="($event.target as HTMLInputElement).blur()"
-        />
-      </template>
-      <span class="actions">
-        <Button
-          :disabled="busyId !== undefined"
-          :aria-label="`Clear the data of ${profile.name}`"
-          @click="asked = { profile, isRemoval: false }"
-          >Clear data</Button
-        >
-        <Button
-          v-if="profile.id"
-          :disabled="busyId !== undefined"
-          :aria-label="`Remove ${profile.name}`"
-          @click="asked = { profile, isRemoval: true }"
-          >Remove</Button
-        >
-      </span>
-    </SettingRow>
+    <div v-for="profile in profiles" :key="profile.id ?? ''" class="profile">
+      <User class="icon" :size="16" aria-hidden="true" />
+      <SettingRow :title="profile.name" :description="describe(profile)" class="row">
+        <template v-if="profile.id" #title>
+          <input
+            class="name"
+            type="text"
+            :value="profile.name"
+            maxlength="40"
+            :aria-label="`Name of ${profile.name}`"
+            autocomplete="off"
+            spellcheck="false"
+            @change="rename(profile, $event)"
+            @keydown.enter="($event.target as HTMLInputElement).blur()"
+          />
+        </template>
+        <span class="actions">
+          <Button
+            :disabled="busyId !== undefined"
+            :aria-label="`Clear the data of ${profile.name}`"
+            @click="asked = { profile, isRemoval: false }"
+            >Clear data</Button
+          >
+          <Button
+            v-if="profile.id"
+            :disabled="busyId !== undefined"
+            :aria-label="`Remove ${profile.name}`"
+            @click="asked = { profile, isRemoval: true }"
+            >Remove</Button
+          >
+        </span>
+      </SettingRow>
+    </div>
     <ConfirmDialog
       v-if="asked"
       :title="asked.isRemoval ? `Remove “${asked.profile.name}”?` : `Clear the data of “${asked.profile.name}”?`"
@@ -164,7 +161,19 @@ async function confirm() {
 }
 
 .profile {
-  padding-left: var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.icon {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.row {
+  flex: 1;
+  min-width: 0;
 }
 
 .actions {
