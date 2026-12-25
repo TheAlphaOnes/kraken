@@ -26,7 +26,7 @@ impl Size {
 }
 
 /// Colors as `0xRRGGBB`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Theme {
     pub foreground: u32,
     pub background: u32,

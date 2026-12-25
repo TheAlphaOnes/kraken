@@ -181,7 +181,7 @@ fn draw_sixel(held: &[u8], size: Size, out: &mut Vec<u8>) {
     let start = held.iter().position(|&byte| byte == b'q').map_or(held.len(), |at| at + 1);
     if let Some(image) = sixel::decode(&held[start..]) {
         let fit = fit(&image, size, Length::Auto, Length::Auto, true);
-        draw(&image, fit, out);
+        draw(&image, None, fit, out);
         // Sixel leaves the cursor below the start of the image.
         out.push(b'\r');
     }
@@ -200,7 +200,7 @@ fn draw_file(arguments: &str, data: &[u8], size: Size, out: &mut Vec<u8>) {
     let width = Length::parse(argument("width"), size.cols, size.cell_width);
     let height = Length::parse(argument("height"), size.rows, size.cell_height);
     let keeps_shape = argument("preserveAspectRatio") != Some("0");
-    draw(&image, fit(&image, size, width, height, keeps_shape), out);
+    draw(&image, None, fit(&image, size, width, height, keeps_shape), out);
 }
 
 #[derive(Clone, Copy)]
@@ -254,12 +254,12 @@ fn fit(
     }
 }
 
-/// Writes the image in Kitty's format, at the cursor.
-pub fn draw(image: &RgbaImage, (cols, rows): (Option<u32>, Option<u32>), out: &mut Vec<u8>) {
+/// Writes the image in Kitty's format, at the cursor. Without an id the engine gives it one.
+pub fn draw(image: &RgbaImage, id: Option<u32>, (cols, rows): (Option<u32>, Option<u32>), out: &mut Vec<u8>) {
     let data = STANDARD.encode(image.as_raw());
     let mut chunks = data.as_bytes().chunks(KITTY_CHUNK).peekable();
     let mut control = format!("a=T,q=2,f=32,s={},v={}", image.width(), image.height());
-    for (name, value) in [("c", cols), ("r", rows)] {
+    for (name, value) in [("i", id), ("c", cols), ("r", rows)] {
         if let Some(value) = value {
             control += &format!(",{name}={value}");
         }
