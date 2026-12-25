@@ -22,7 +22,10 @@ use crate::downloads::free_path;
 const WINDOW: &str = "main";
 const EVENT: &str = "web-page";
 const PATIENCE: Duration = Duration::from_secs(6);
-/// Keeps the logins of the pages apart from what the app itself stores.
+/// How often the engine gets time to let go of a profile whose pages have just closed.
+const REMOVE_TRIES: usize = 20;
+const REMOVE_PAUSE: Duration = Duration::from_millis(250);
+/// The first profile. Keeps the logins of the pages apart from what the app itself stores.
 #[cfg(target_os = "macos")]
 const STORE: [u8; 16] = *b"kraken-web-pages";
 
@@ -32,15 +35,19 @@ const KEYS: [&str; 13] = [
     "BracketRight",
 ];
 
+/// Logins, cookies and a cache of its own. `None` is the one that is always there.
+type Profile = Option<u128>;
+
 struct Page {
     view: WebView,
+    profile: Profile,
     is_shown: bool,
 }
 
 thread_local! {
     /// Only the main thread may touch them.
     static PAGES: RefCell<HashMap<String, Page>> = RefCell::default();
-    static CONTEXT: RefCell<Option<WebContext>> = const { RefCell::new(None) };
+    static CONTEXTS: RefCell<HashMap<Profile, WebContext>> = RefCell::default();
 }
 
 #[derive(Clone, Serialize)]
@@ -136,17 +143,40 @@ fn may_go(url: &str) -> bool {
     Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https" | "about" | "blob" | "data"))
 }
 
+/// The page names a profile by its UUID. Only the number of it is used, so it can never be a path.
+fn profile_of(id: Option<&str>) -> Result<Profile, String> {
+    let Some(id) = id else { return Ok(None) };
+    let digits = id.replace('-', "");
+    let is_id = digits.len() == 32 && digits.bytes().all(|digit| digit.is_ascii_hexdigit());
+    let number = is_id.then(|| u128::from_str_radix(&digits, 16).ok()).flatten().ok_or("This is not a profile.")?;
+    // Before macOS 14 there is one store for all, so the logins would not be apart.
+    #[cfg(target_os = "macos")]
+    if !objc2::available!(macos = 14.0) {
+        return Err("Profiles need macOS 14 or newer.".to_owned());
+    }
+    Ok(Some(number))
+}
+
+fn profile_folder(app: &AppHandle, profile: Profile) -> Result<PathBuf, String> {
+    let folder = app.path().app_local_data_dir().map_err(|error| error.to_string())?;
+    Ok(match profile {
+        None => folder.join("web-pages"),
+        Some(number) => folder.join("web-profiles").join(format!("{number:032x}")),
+    })
+}
+
 /// Makes the page, hidden. Tells `false` when it was there already, as after a reload of the app's own page.
 #[command]
-pub async fn web_open(app: AppHandle, id: String, url: String) -> Result<bool, String> {
+pub async fn web_open(app: AppHandle, id: String, url: String, profile: Option<String>) -> Result<bool, String> {
     let url = web_address(&url)?;
+    let profile = profile_of(profile.as_deref())?;
     on_main(&app, move |app| {
         if with_pages(|pages| Ok(pages.contains_key(&id)))? {
             return Ok(false);
         }
         // Not inside `with_pages`: on Windows, other work can run on this thread meanwhile.
-        let view = build(app, &id, &url)?;
-        with_pages(|pages| Ok(drop(pages.insert(id, Page { view, is_shown: false }))))?;
+        let view = build(app, &id, &url, profile)?;
+        with_pages(|pages| Ok(drop(pages.insert(id, Page { view, profile, is_shown: false }))))?;
         Ok(true)
     })
     .await
@@ -158,16 +188,16 @@ fn tell(app: &AppHandle, id: &str, told: Told) {
     }
 }
 
-fn build(app: &AppHandle, id: &str, url: &Url) -> Result<WebView, String> {
+fn build(app: &AppHandle, id: &str, url: &Url, profile: Profile) -> Result<WebView, String> {
     let window = app.get_webview_window(WINDOW).ok_or("The window is gone.")?;
-    let folder = app.path().app_local_data_dir().map_err(|error| error.to_string())?.join("web-pages");
+    let folder = profile_folder(app, profile)?;
     let tell = {
         let (app, id) = (app.clone(), id.to_owned());
         move |told| tell(&app, &id, told)
     };
-    CONTEXT.with(|context| {
-        let mut context = context.try_borrow_mut().map_err(|_| "Another page is still opening.")?;
-        let context = context.get_or_insert_with(|| WebContext::new(Some(folder)));
+    CONTEXTS.with(|contexts| {
+        let mut contexts = contexts.try_borrow_mut().map_err(|_| "Another page is still opening.")?;
+        let context = contexts.entry(profile).or_insert_with(|| WebContext::new(Some(folder)));
         let builder = WebViewBuilder::new_with_web_context(context)
             .with_url(url.as_str())
             .with_visible(false)
@@ -232,7 +262,7 @@ fn build(app: &AppHandle, id: &str, url: &Url) -> Result<WebView, String> {
                 }
             });
         #[cfg(target_os = "macos")]
-        let builder = wry::WebViewBuilderExtDarwin::with_data_store_identifier(builder, STORE);
+        let builder = wry::WebViewBuilderExtDarwin::with_data_store_identifier(builder, profile.map_or(STORE, u128::to_be_bytes));
         attach(builder, &window).map_err(|error| format!("The page could not be opened: {error}"))
     })
 }
@@ -364,19 +394,79 @@ pub async fn web_close(app: AppHandle, id: String) -> Result<(), String> {
     .await
 }
 
-/// Removes the cookies, the logins and the cache of all pages. They share one store, so any page can do it.
+/// Removes the cookies, the logins and the cache of a profile. Its pages share them, so any of them can do it.
 #[command]
-pub async fn web_clear(app: AppHandle) -> Result<(), String> {
-    on_main(&app, |app| {
+pub async fn web_clear(app: AppHandle, profile: Option<String>) -> Result<(), String> {
+    let profile = profile_of(profile.as_deref())?;
+    on_main(&app, move |app| {
         let clear = |view: &WebView| view.clear_all_browsing_data().map_err(|error| error.to_string());
-        if let Some(done) = with_pages(|pages| Ok(pages.values().next().map(|page| clear(&page.view))))? {
+        let own = |pages: &mut HashMap<String, Page>| {
+            Ok(pages.values().find(|page| page.profile == profile).map(|page| clear(&page.view)))
+        };
+        if let Some(done) = with_pages(own)? {
             return done;
         }
-        // Since the start of the app, no page was looked at.
+        // Since the start of the app, no page of it was looked at.
         let empty = Url::parse("about:blank").map_err(|error| error.to_string())?;
-        clear(&build(app, "clear", &empty)?)
+        clear(&build(app, "clear", &empty, profile)?)
     })
     .await
+}
+
+/// Closes the pages of a profile and deletes all that it kept.
+#[command]
+pub async fn web_remove_profile(app: AppHandle, profile: String) -> Result<(), String> {
+    let profile = profile_of(Some(&profile))?;
+    let Some(number) = profile else { return Err("This profile always stays.".to_owned()) };
+    on_main(&app, move |app| {
+        let has_shown = with_pages(|pages| {
+            let has_shown = pages.values().any(|page| page.profile == profile && page.is_shown);
+            pages.retain(|_, page| page.profile != profile);
+            Ok(has_shown)
+        })?;
+        CONTEXTS.with(|contexts| {
+            contexts.try_borrow_mut().map(|mut contexts| drop(contexts.remove(&profile))).map_err(|_| "A page is still opening.")
+        })?;
+        if has_shown { focus_app(app) } else { Ok(()) }
+    })
+    .await?;
+    let mut outcome = Ok(());
+    for _ in 0..REMOVE_TRIES {
+        outcome = delete_store(&app, number).await;
+        if outcome.is_ok() {
+            break;
+        }
+        spawn_blocking(|| std::thread::sleep(REMOVE_PAUSE)).await.map_err(|error| error.to_string())?;
+    }
+    outcome.map_err(|error| format!("The profile is still in use. Try again in a moment. ({error})"))
+}
+
+#[cfg(target_os = "macos")]
+async fn delete_store(app: &AppHandle, number: u128) -> Result<(), String> {
+    use wry::WebViewExtDarwin;
+
+    let (sender, answer) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        WebView::remove_data_store(&number.to_be_bytes(), move |outcome| drop(sender.send(outcome)));
+    })
+    .map_err(|error| error.to_string())?;
+    spawn_blocking(move || answer.recv_timeout(PATIENCE))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|_| "The system did not answer.".to_owned())?
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn delete_store(app: &AppHandle, number: u128) -> Result<(), String> {
+    let folder = profile_folder(app, Some(number))?;
+    spawn_blocking(move || match std::fs::remove_dir_all(folder) {
+        // One that no page was opened in has none.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Why a page does not come. The engine does not tell, and leaves an empty page.
@@ -445,6 +535,16 @@ mod tests {
     fn a_page_can_only_send_the_known_keys() {
         assert_eq!((known_key("KeyL"), known_key("KeyQ"), known_key("")), (Some("KeyL"), None, None));
         assert!(key_script().contains("\"BracketRight\""));
+    }
+
+    #[test]
+    fn a_profile_is_a_uuid_and_nothing_else() {
+        assert_eq!(profile_of(None), Ok(None));
+        let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        assert_eq!(profile_of(Some(id)), Ok(Some(0x0f8fad5b_d9cb_469f_a165_70867728950e)));
+        for bad in ["", "../../Library", "+f8fad5bd9cb469fa16570867728950e", "0f8fad5b"] {
+            assert!(profile_of(Some(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

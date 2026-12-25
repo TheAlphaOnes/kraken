@@ -234,7 +234,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
-      <WebView v-else-if="activeView === 'web'" />
+      <WebView v-else-if="activeView === 'web'" @manage="activeView = 'settings'" />
       <GithubView v-else-if="activeView === 'github'" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" @open="openFile" />
