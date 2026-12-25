@@ -21,6 +21,9 @@ export const useGithubStore = defineStore("github", () => {
   const hub = shallowRef<Hub | null>(null);
   const pullRequest = computed(() => (hub.value?.type === "ready" ? hub.value.pullRequest : null));
   const issues = shallowRef<Listed[]>([]);
+  /** Why GitHub could not be asked the last time. */
+  const problem = shallowRef("");
+  const isLooking = shallowRef(false);
 
   /** What the answer depends on, apart from time. */
   const subject = computed(() =>
@@ -36,21 +39,25 @@ export const useGithubStore = defineStore("github", () => {
     const asked = subject.value;
     if (!place || !asked) return;
     nextAt = Date.now() + LONGEST_WAIT;
+    isLooking.value = true;
     try {
       const found = await githubOf(place).look();
       if (asked !== subject.value) return;
       hub.value = found;
+      problem.value = "";
       failures = 0;
     } catch (reason) {
       if (asked !== subject.value) return;
       failures++;
-      console.warn("Could not look at GitHub.", reason);
+      problem.value = String(reason);
+    } finally {
+      if (asked === subject.value) isLooking.value = false;
     }
     const isRunning = pullRequest.value?.checks.some(({ state }) => state === "running");
     nextAt = Date.now() + Math.min(LONGEST_WAIT, (isRunning ? 1 : 3) * MINUTE * 2 ** failures);
   }
 
-  watch([folder, () => head.value?.branch], () => (hub.value = null), { flush: "sync" });
+  watch([folder, () => head.value?.branch], () => ([hub.value, problem.value] = [null, ""]), { flush: "sync" });
   watch(subject, look, { immediate: true });
   const lookWhenDue = () => document.hasFocus() && Date.now() >= nextAt && void look();
   window.setInterval(lookWhenDue, MINUTE / 4);
@@ -84,5 +91,5 @@ export const useGithubStore = defineStore("github", () => {
     if (/^https:\/\//i.test(url)) await openUrl(url);
   }
 
-  return { hub, pullRequest, issues, look, setUp, openPage };
+  return { hub, pullRequest, issues, problem, isLooking, look, setUp, openPage };
 });
