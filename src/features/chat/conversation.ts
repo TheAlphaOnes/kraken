@@ -156,6 +156,8 @@ export interface AgentMessage {
   approvals: Approval[];
   status: "working" | "done" | "stopped" | "failed";
   error?: string;
+  /** The user's plan was used up. In milliseconds, when it starts again. */
+  limitedUntil?: number;
   /** What the app does before the agent can begin. */
   preparing?: string;
   /** In milliseconds. Missing in chats from before it was kept. */
@@ -352,9 +354,10 @@ export function closeApproval(message: AgentMessage, id: string): void {
   message.approvals = message.approvals.filter((approval) => approval.id !== id);
 }
 
-/** Every subagent of a chat, the first one first. */
+/** Every subagent of a chat, the first one first. The last work stands for one that worked in several replies. */
 export function chatSubagents(messages: readonly Message[]): Subagent[] {
-  return messages.flatMap((message) => (message.role === "agent" ? subagentsOf(message) : []));
+  const all = messages.flatMap((message) => (message.role === "agent" ? subagentsOf(message) : []));
+  return [...new Map(all.map((subagent) => [subagent.id, subagent])).values()];
 }
 
 function subagentsOf(message: AgentMessage): Subagent[] {

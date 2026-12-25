@@ -148,7 +148,8 @@ fn hello(params: &Value) -> Value {
         "instructions": format!(
             "Runs other coding agents of the user, such as Codex or Claude, as your subagents. Use it when the user asks \
              for another agent or for a model that is not yours. For all other subagents, use your own. \
-             Call {} first to see the agents and their models.",
+             Call {} first to see the agents and their models. An agent that is done uses no memory. When more work is about \
+             the same topic, continue it, because it still knows what it read and did. Start a new one for a new topic.",
             team::LIST
         ),
     })
@@ -159,13 +160,14 @@ fn tools() -> Value {
     let task = json!({
         "type": "object",
         "properties": {
-            "agent": text("The id of the agent."),
+            "agent": text("The id of the agent. Leave it out with “continue”."),
+            "continue": text("The id of an earlier result, to give more work to the agent that is done with it. It remembers its work."),
             "title": text("What it does, in 2 to 6 words. The user sees it."),
-            "task": text("Everything it must know. It does not see this chat."),
-            "model": text("The id of a model of this agent. Leave it out for its default."),
+            "task": text("Everything it must know. It does not see this chat. One that continues only needs what is new."),
+            "model": text("The id of a model of this agent. Leave it out for its default, or for that of before."),
             "effort": text("How much the model thinks, one of its efforts. Leave it out for its default."),
         },
-        "required": ["agent", "title", "task"],
+        "required": ["title", "task"],
         "additionalProperties": false,
     });
     json!([
@@ -201,7 +203,7 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Leave it out for all." },
+                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Leave it out for all whose result you do not have yet." },
                 },
                 "additionalProperties": false,
             },
@@ -277,6 +279,9 @@ fn describe(listing: &Listing, search: &str) -> String {
 }
 
 fn report(findings: &[Finding]) -> String {
+    if findings.is_empty() {
+        return "No agent works, and you had all results.".to_owned();
+    }
     let texts = findings.iter().map(|Finding { id, title, outcome }| {
         let result = match outcome {
             Outcome::Working => format!("Still works. Call {} with this id.", team::WAIT),

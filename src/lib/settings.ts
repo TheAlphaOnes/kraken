@@ -25,6 +25,8 @@ export interface Settings {
   editorRendersMarkdown: boolean;
   /** Which keys send a chat message. The other one starts a new line. */
   chatSendKey: "enter" | "modEnter";
+  /** An agent that reached a limit goes on by itself when that starts again. */
+  goesOnAfterLimits: boolean;
   /** The ids of the agents of the app that the user wants to see. Those that they added always show. */
   keptAgents: string[];
   /** The agent of a new chat. One that is not shown is the first agent. Each chat keeps its own. */
@@ -64,6 +66,7 @@ const DEFAULTS: Settings = {
   editorWrapsLines: false,
   editorRendersMarkdown: false,
   chatSendKey: "enter",
+  goesOnAfterLimits: true,
   keptAgents: ["claude", "codex", "opencode"],
   chatAgent: "claude",
   chatModels: {},
@@ -99,6 +102,7 @@ function load(): Settings {
     editorWrapsLines: asBoolean(saved.editorWrapsLines, DEFAULTS.editorWrapsLines),
     editorRendersMarkdown: asBoolean(saved.editorRendersMarkdown, DEFAULTS.editorRendersMarkdown),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
+    goesOnAfterLimits: asBoolean(saved.goesOnAfterLimits, DEFAULTS.goesOnAfterLimits),
     keptAgents: isIdList(saved.keptAgents) ? saved.keptAgents : DEFAULTS.keptAgents,
     chatAgent: typeof saved.chatAgent === "string" ? saved.chatAgent : DEFAULTS.chatAgent,
     chatModels: asModels(saved.chatModels),

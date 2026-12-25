@@ -332,6 +332,8 @@ enum Tool {
     Step(Option<Preview>),
     /// With its name.
     Subagent(String),
+    /// Words for a subagent, with what they are about. One that was done goes on with them.
+    Message(String),
 }
 
 /// How a subagent works, next to its main agent.
@@ -562,7 +564,12 @@ impl Claude {
         }
         let (kind, target) = describe(&self.root, name, input);
         out.emit(Event::ToolStart { id: id.clone(), kind, target });
-        self.tools.insert(id, Tool::Step(preview(name, input)));
+        let tool = if name == "SendMessage" {
+            Tool::Message(text(input, "/summary").to_owned())
+        } else {
+            Tool::Step(preview(name, input))
+        };
+        self.tools.insert(id, tool);
     }
 
     /// A turn is over. The reply is not, as long as something of it goes on.
@@ -651,6 +658,9 @@ impl Claude {
     /// Something runs in the background: a command, or a subagent.
     fn task_message(&mut self, message: &Value, out: &mut Output) {
         let (task, tool) = (text(message, "/task_id").to_owned(), text(message, "/tool_use_id").to_owned());
+        if text(message, "/subtype") == "task_started" {
+            self.go_on(&tool, message, out);
+        }
         let is_known = matches!(self.tools.get(&tool), Some(Tool::Subagent(_)));
         let is_subagent = text(message, "/task_type") == "local_agent" || is_known;
         match text(message, "/subtype") {
@@ -710,6 +720,16 @@ impl Claude {
         }
     }
 
+    /// A message made a subagent work again. That work gets a row of its own, in place of the message.
+    fn go_on(&mut self, tool: &str, message: &Value, out: &mut Output) {
+        let Some(Tool::Message(about)) = self.tools.get(tool) else { return };
+        let task = if about.is_empty() { text(message, "/description") } else { about }.to_owned();
+        let agent = Some(text(message, "/subagent_type")).filter(|kind| !kind.is_empty()).unwrap_or("Claude").to_owned();
+        self.tools.insert(tool.to_owned(), Tool::Subagent(agent.clone()));
+        out.emit(Event::ToolEnd { id: tool.to_owned(), failed: false, output: None });
+        out.emit(Event::SubagentStart { id: tool.to_owned(), agent, task, provider: None });
+    }
+
     fn end_tool(&mut self, result: &Value, out: &mut Output) {
         let id = text(result, "/tool_use_id").to_owned();
         // Only says that the subagent began. It tells the end by itself.
@@ -736,7 +756,10 @@ impl Claude {
                 }
                 out.emit(Event::SubagentEnd { id, failed });
             }
-            Some(Tool::Step(preview)) => {
+            Some(tool) => {
+                let Tool::Step(preview) = tool else {
+                    return out.emit(Event::ToolEnd { id, failed, output: Preview::plain(&result_text(result)) });
+                };
                 let output = preview.filter(|_| !failed).or_else(|| Preview::plain(&result_text(result)));
                 out.emit(Event::ToolEnd { id, failed, output });
             }
@@ -1001,7 +1024,10 @@ impl Protocol for Claude {
         if let Some(subagent) = message["parent_tool_use_id"].as_str()
             && matches!(text(message, "/type"), "assistant" | "user")
         {
-            self.inner(subagent, message, out);
+            // One that goes on still names the tool that first started it.
+            let agent = text(message, "/agent_id");
+            let row = self.subagents.iter().find(|(_, (task, _))| task == agent).map(|(id, _)| id.clone());
+            self.inner(row.as_deref().unwrap_or(subagent), message, out);
             return;
         }
         match text(message, "/type") {
@@ -1651,6 +1677,35 @@ mod tests {
     }
 
     /// The shapes are from Claude Code 2.1.358.
+    #[test]
+    fn a_subagent_that_goes_on_gets_a_new_row() {
+        let mut claude = claude();
+        let tool = |id: &str, name: &str, input: Value| json!({ "type": "assistant", "message": { "id": id, "content": [
+            { "type": "tool_use", "id": id, "name": name, "input": input }] } });
+        let end = |id: &str| json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": "OK" }] } });
+        let started = |tool: &str, is_backgrounded| system("task_started", json!({ "task_id": "T", "tool_use_id": tool,
+            "task_type": "local_agent", "subagent_type": "Explore", "description": "Map it", "is_backgrounded": is_backgrounded }));
+        receive(&mut claude, tool("a", "Agent", json!({ "description": "Map it", "subagent_type": "Explore" })));
+        receive(&mut claude, started("a", false));
+        receive(&mut claude, end("a"));
+
+        receive(&mut claude, tool("b", "SendMessage", json!({ "to": "T", "summary": "Look again" })));
+        let row = Event::SubagentStart { id: "b".into(), agent: "Explore".into(), task: "Look again".into(), provider: None };
+        assert_eq!(receive(&mut claude, started("b", true)).events, [Event::ToolEnd { id: "b".into(), failed: false, output: None }, row]);
+        assert!(receive(&mut claude, end("b")).events.is_empty(), "it only says that the subagent goes on");
+        let inner = json!({ "type": "assistant", "parent_tool_use_id": "a", "agent_id": "T",
+            "message": { "id": "n", "content": [{ "type": "text", "text": "Hi" }] } });
+        let work = Event::SubagentWork { id: "b".into(), work: Box::new(Event::Text { text: "Hi\n\n".into() }) };
+        assert_eq!(receive(&mut claude, inner).events, [work]);
+        assert_eq!(receive(&mut claude, result(json!({}))).events, [Event::Resting], "the reply waits for it");
+        let notice = system("task_notification", json!({ "task_id": "T", "tool_use_id": "b", "status": "completed" }));
+        assert_eq!(receive(&mut claude, notice).events, [Event::SubagentEnd { id: "b".into(), failed: false }]);
+
+        // One that still works only reads it.
+        receive(&mut claude, tool("c", "SendMessage", json!({ "to": "T" })));
+        assert!(matches!(receive(&mut claude, end("c")).events[..], [Event::ToolEnd { .. }]));
+    }
+
     #[test]
     fn a_stop_leaves_the_subagents_at_work() {
         let mut claude = claude();

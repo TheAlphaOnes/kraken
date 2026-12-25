@@ -96,7 +96,15 @@ function connect(
       }));
       listener.tasks(source, tasks);
     };
-    id = await agentApi.open(worktree ?? project, agent, useSettingsStore().creditsKraken, earlier, others, hear);
+    id = await agentApi.open(
+      worktree ?? project,
+      agent,
+      useSettingsStore().creditsKraken,
+      earlier,
+      others,
+      listener.retired(),
+      hear,
+    );
     session = { id, events };
     // The chat can be closed while the agent starts.
     if (isClosed) end();

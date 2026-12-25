@@ -112,8 +112,20 @@ export interface BackgroundTask {
   follow: (size: GridSize, theme: TerminalTheme) => Promise<number>;
 }
 
+/** A subagent of another agent that is done. The agent of the chat can give it more work. */
+export interface RetiredSubagent {
+  id: string;
+  /** The id of its agent. */
+  agent: string;
+  session: string;
+  model?: string;
+  effort?: string;
+}
+
 /** What comes from an agent also between two replies. */
 export interface Listener {
+  /** Those of the chat, asked for when the agent starts. */
+  retired: () => RetiredSubagent[];
   /** All tasks of one source, in place of those before. */
   tasks: (source: string, tasks: BackgroundTask[]) => void;
   /** The browser of the chat is open. Its picture comes from this port. */
