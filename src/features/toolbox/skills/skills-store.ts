@@ -19,18 +19,33 @@ export interface Favorite extends SkillId {
   hash?: string;
 }
 
-const FAVORITES_KEY = "kraken.favorite-skills";
+/** Skills that belong together, such as those for a website. They go into a project in one go. */
+export interface Profile {
+  id: string;
+  name: string;
+  skills: Favorite[];
+}
 
-function loadFavorites(): Favorite[] {
+const FAVORITES_KEY = "kraken.favorite-skills";
+const PROFILES_KEY = "kraken.skill-profiles";
+
+/** Damaged ones are left out. */
+function loadList<T>(key: string, isOne: (one: Partial<T> | null) => boolean): T[] {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? "[]");
-    const isFavorite = (one: Partial<Favorite> | null) =>
-      [one?.source, one?.skillId, one?.name].every((text) => typeof text === "string");
-    return Array.isArray(saved) ? saved.filter(isFavorite) : [];
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(saved) ? saved.filter(isOne) : [];
   } catch {
-    return []; // Damaged favorites fall back to none.
+    return [];
   }
 }
+
+const isFavorite = (one: Partial<Favorite> | null) =>
+  [one?.source, one?.skillId, one?.name].every((text) => typeof text === "string");
+const isProfile = (one: Partial<Profile> | null) =>
+  typeof one?.id === "string" &&
+  typeof one.name === "string" &&
+  Array.isArray(one.skills) &&
+  one.skills.every(isFavorite);
 
 /** The site keeps signs in some ids, such as `ckm:design`, and drops them in others. */
 const plainId = (id: string) => id.replace(/[^a-z0-9-]/g, "");
@@ -47,10 +62,11 @@ interface Replacing {
   taken: Extract<Added, { type: "taken" }>;
 }
 
-/** An add of a skill that did not pass a check, until the user answers. */
-interface Doubted {
+/** A skill in the version that would be added. */
+interface Looked {
   skill: SkillId & { name: string };
   details: SkillDetails;
+  /** The checks on skills.sh that it did not pass. */
   failed: Audit[];
 }
 
@@ -66,15 +82,20 @@ export const useSkillsStore = defineStore("skills", () => {
   /** Why the network did not answer. What is on the computer still shows. */
   const offline = shallowRef("");
   const popular = shallowRef<ListedSkill[] | null>(null);
-  const favorites = ref(loadFavorites());
+  const favorites = ref(loadList<Favorite>(FAVORITES_KEY, isFavorite));
+  const profiles = ref(loadList<Profile>(PROFILES_KEY, isProfile));
   /** The key of the skill that is being changed. */
   const busy = shallowRef<string | null>(null);
   const replacing = shallowRef<Replacing | null>(null);
-  const doubted = shallowRef<Doubted | null>(null);
+  /** An add of skills that did not pass a check, until the user answers. */
+  const doubted = shallowRef<Looked[] | null>(null);
+  /** How many skills of a profile are done. */
+  const progress = shallowRef<{ done: number; total: number } | null>(null);
   /** A skill that the user writes. Kept, so that a look at another view does not lose it. */
   const draft = reactive({ name: "", description: "", text: "" });
 
   watch(favorites, (favorites) => localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites)), { deep: true });
+  watch(profiles, (profiles) => localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles)), { deep: true });
 
   async function load(): Promise<void> {
     const project = openPath.value;
@@ -148,48 +169,117 @@ export const useSkillsStore = defineStore("skills", () => {
     if (!project || busy.value) return;
     busy.value = key;
     problem.value = "";
+    let failure = "";
     try {
       await action(project);
-      // Agents tell their skills only once.
-      agents.forgetOffers();
-      await load();
     } catch (reason) {
-      problem.value = textOf(reason);
-    } finally {
-      busy.value = null;
+      failure = textOf(reason);
     }
+    // Agents tell their skills only once.
+    agents.forgetOffers();
+    // Some of several can be there although another one failed.
+    await load();
+    if (failure) problem.value = failure;
+    busy.value = null;
   }
 
   /** Adds what the user saw, or a newer version of what is there. */
   function add(skill: SkillId & { name: string }, details: SkillDetails, mayReplace = false): Promise<void> {
-    return change(skill.skillId, (project) => put(project, skill, details, mayReplace));
-  }
-
-  async function put(project: string, skill: SkillId & { name: string }, details: SkillDetails, mayReplace: boolean) {
-    if (!details.commit) return;
-    const added = await skillsApi.add(project, skill, details.commit, mayReplace);
-    if (added.type === "taken") {
-      replacing.value = { skill, details, taken: added };
-      return;
-    }
-    updates.value = updates.value.filter((id) => id !== skill.skillId);
-    const starred = favorite(skill);
-    if (starred) starred.hash = details.hash;
-  }
-
-  /** With one click. Asks first only when a check failed for content that the user did not accept before. */
-  function addNow(skill: SkillId & { name: string }): Promise<void> {
     return change(skill.skillId, async (project) => {
-      const [details, failed] = await Promise.all([skillsApi.look(skill), failedAudits(skill)]);
-      if (failed.length > 0 && details.hash !== favorite(skill)?.hash) doubted.value = { skill, details, failed };
-      else await put(project, skill, details, false);
+      const taken = await put(project, skill, details, mayReplace);
+      if (taken) replacing.value = { skill, details, taken };
     });
   }
 
-  /** None when the site does not answer, because a skill can be added without it. Its page tells why. */
-  async function failedAudits(skill: SkillId): Promise<Audit[]> {
-    const audits = await skillsApi.audits(skill).catch(() => []);
-    return audits.filter(({ status }) => status === "fail");
+  /** Returns what is in its place. Nothing is changed then. */
+  async function put(project: string, skill: SkillId, details: SkillDetails, mayReplace = false) {
+    if (!details.commit) return null;
+    const added = await skillsApi.add(project, skill, details.commit, mayReplace);
+    if (added.type === "taken") return added;
+    updates.value = updates.value.filter((id) => id !== skill.skillId);
+    for (const one of kept(skill)) one.hash = details.hash;
+    return null;
+  }
+
+  /** The skill in the favorites and the profiles. */
+  const kept = (skill: SkillId) =>
+    [...favorites.value, ...profiles.value.flatMap(({ skills }) => skills)].filter((one) => isSame(one, skill));
+
+  /** The skill as it is now. A failed check counts only for content that the user did not accept before. */
+  async function look(skill: SkillId & { name: string }): Promise<Looked> {
+    // Without an answer of the site a skill can still be added. Its page tells why there is none.
+    const [details, audits] = await Promise.all([skillsApi.look(skill), skillsApi.audits(skill).catch(() => [])]);
+    const isAccepted = kept(skill).some(({ hash }) => hash === details.hash);
+    return { skill, details, failed: isAccepted ? [] : audits.filter(({ status }) => status === "fail") };
+  }
+
+  /** With one click. Asks first only when a check failed, or when something would be lost. */
+  function addNow(skill: SkillId & { name: string }): Promise<void> {
+    return change(skill.skillId, async (project) => {
+      const looked = await look(skill);
+      if (looked.failed.length > 0) return void (doubted.value = [looked]);
+      const taken = await put(project, skill, looked.details);
+      if (taken) replacing.value = { skill, details: looked.details, taken };
+    });
+  }
+
+  const missing = (profile: Profile) => profile.skills.filter((skill) => !installed(skill));
+
+  /** Adds what the project does not have yet. One that fails does not hold up the others. */
+  function addProfile(profile: Profile): Promise<void> {
+    const wanted = missing(profile).map((skill) => ({ ...skill }));
+    return change(profile.id, async (project) => {
+      const doubts: Looked[] = [];
+      const failures: string[] = [];
+      for (const [done, skill] of wanted.entries()) {
+        progress.value = { done, total: wanted.length };
+        try {
+          const looked = await look(skill);
+          if (looked.failed.length > 0) doubts.push(looked);
+          else if (await put(project, skill, looked.details)) failures.push(takenText(skill));
+        } catch (reason) {
+          failures.push(`${skill.name}: ${textOf(reason)}`);
+        }
+      }
+      progress.value = null;
+      if (doubts.length > 0) doubted.value = doubts;
+      if (failures.length > 0) throw new Error(failures.join(" "));
+    });
+  }
+
+  const takenText = ({ name }: { name: string }) =>
+    `${name} was not added, because this project has another skill in its place.`;
+
+  /** The user wants them although a check failed. */
+  function acceptDoubted(): Promise<void> {
+    const all = doubted.value ?? [];
+    doubted.value = null;
+    return change(all[0]?.skill.skillId ?? "", async (project) => {
+      const failures: string[] = [];
+      for (const { skill, details } of all) {
+        try {
+          if (await put(project, skill, details)) failures.push(takenText(skill));
+        } catch (reason) {
+          failures.push(`${skill.name}: ${textOf(reason)}`);
+        }
+      }
+      if (failures.length > 0) throw new Error(failures.join(" "));
+    });
+  }
+
+  function makeProfile(): Profile {
+    profiles.value.push({ id: crypto.randomUUID(), name: "", skills: [] });
+    return profiles.value[profiles.value.length - 1];
+  }
+
+  function removeProfile(id: string): void {
+    profiles.value = profiles.value.filter((profile) => profile.id !== id);
+  }
+
+  function toggleInProfile(profile: Profile, { source, skillId, name }: SkillId & { name: string }): void {
+    const at = profile.skills.findIndex((one) => isSame(one, { source, skillId }));
+    if (at >= 0) profile.skills.splice(at, 1);
+    else profile.skills.push({ source, skillId, name });
   }
 
   function remove(skill: ProjectSkill): Promise<void> {
@@ -210,11 +300,13 @@ export const useSkillsStore = defineStore("skills", () => {
     inProject,
     popular,
     favorites,
+    profiles,
     problem,
     offline,
     busy,
     replacing,
     doubted,
+    progress,
     draft,
     cost,
     refresh,
@@ -224,6 +316,12 @@ export const useSkillsStore = defineStore("skills", () => {
     toggleFavorite,
     add,
     addNow,
+    missing,
+    addProfile,
+    acceptDoubted,
+    makeProfile,
+    removeProfile,
+    toggleInProfile,
     remove,
     make,
   };
