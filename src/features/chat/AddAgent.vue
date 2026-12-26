@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
-import { ArrowLeft, ArrowUpRight, Magnifier } from "reicon-vue";
+import { ArrowLeft, ArrowUpRight, Check, Magnifier } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useTerminalsStore } from "../terminal/terminals-store";
@@ -113,7 +113,8 @@ const groups = computed(() => {
     `${name} ${description}`.toLowerCase().includes(wanted),
   );
   return [
-    { title: "Ready to add", note: "", items: all.filter((item) => !item.needsInstall || item.isAdded) },
+    { title: "Your agents", note: "", isThere: true, items: all.filter((item) => item.isAdded) },
+    { title: "Ready to add", note: "", items: all.filter((item) => !item.needsInstall && !item.isAdded) },
     {
       title: "Install first",
       note: "An installer opens in a terminal. Press Enter there to run it.",
@@ -176,7 +177,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
         <section v-for="group in groups" :key="group.title" class="group">
           <h2 class="group-title">{{ group.title }}</h2>
           <p v-if="group.note" class="note">{{ group.note }}</p>
-          <ul class="grid">
+          <ul class="grid" :class="{ there: group.isThere }">
             <li v-for="item in group.items" :key="item.id" class="item">
               <AgentLogo class="item-logo" :agent="item.id" :icon="icons[item.id]" :size="24" />
               <span class="text">
@@ -186,7 +187,9 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
                 </span>
                 <span class="description" :title="item.description">{{ item.description }}</span>
               </span>
-              <span v-if="item.isAdded && !item.hasUpdate" class="state">Added</span>
+              <span v-if="item.isAdded && !item.hasUpdate" class="added"
+                ><Check :size="12" aria-hidden="true" />Added</span
+              >
               <button
                 v-else-if="item.isAdded || !item.needsInstall"
                 type="button"
@@ -195,7 +198,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
                 :aria-label="`${item.hasUpdate ? 'Update' : 'Add'} ${item.name}`"
                 @click="add(item)"
               >
-                {{ item.hasUpdate ? "Update" : "Add" }}
+                {{ adding === item.id ? "Adding…" : item.hasUpdate ? "Update" : "Add" }}
               </button>
               <button
                 v-else-if="item.installCommand"
@@ -303,6 +306,22 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
   list-style: none;
 }
 
+/* What the user has already lies on a surface, and what can be added does not. */
+.there {
+  padding-block: var(--space-1);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
+}
+
+.added {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-success);
+  font-size: 12px;
+}
+
 .item {
   display: flex;
   align-items: center;
@@ -350,8 +369,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
   text-underline-offset: 3px;
 }
 
-.description,
-.state {
+.description {
   color: var(--text-tertiary);
   font-size: 12px;
 }

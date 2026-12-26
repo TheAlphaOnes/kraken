@@ -1,18 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Magnifier, Star } from "reicon-vue";
+import { computed, nextTick, onMounted, shallowReactive, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { Check, CheckCircle, Magnifier, Star, Trash2 } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../../lib/platform";
 import { tokenCount } from "../../../lib/token-count";
+import IconButton from "../../../ui/IconButton.vue";
+import { inGroups } from "../../../ui/list-groups";
 import { useProjectStore } from "../../project/project-store";
 import { SHORTEST, useSkillSearch } from "./skill-search";
 import type { ProjectSkill, SkillId } from "./skills-api";
-import { isSame, useSkillsStore, type Profile } from "./skills-store";
+import { isSame, keyOf, useSkillsStore, type Profile } from "./skills-store";
 
 const emit = defineEmits<{
   show: [skill: ProjectSkill | (SkillId & { name: string; installs?: number })];
   write: [];
   profile: [profile: Profile];
+  remove: [skill: ProjectSkill];
 }>();
+
+/** More of the project hide what can be added. */
+const FEW = 6;
 
 const projects = useProjectStore();
 const skills = useSkillsStore();
@@ -21,6 +27,10 @@ const field = useTemplateRef<HTMLInputElement>("field");
 const list = useTemplateRef<HTMLElement>("list");
 const query = shallowRef("");
 const words = computed(() => query.value.trim().toLowerCase());
+
+const showsAll = shallowRef(false);
+/** Added here just now. Their rows stay in place, and say so. */
+const added = shallowReactive(new Set<string>());
 
 const { found, searchProblem, isSearching } = useSkillSearch(words);
 
@@ -35,19 +45,24 @@ interface Row {
   profile?: Profile;
   /** On GitHub, so it can be a favorite. */
   origin?: SkillId & { name: string };
+  isAdded?: boolean;
   /** What the button of the row does. */
   action?: "Add" | "Update" | "Add all";
 }
 
+/** Only without a search, which has to find all. */
+const hidesSome = computed(() => !words.value && !showsAll.value && skills.inProject.length > FEW + 1);
+const here = computed(() => `In ${projects.project?.name ?? "this project"}`);
+
 const rows = computed<Row[]>(() => {
   const matches = (...texts: string[]) => texts.join(" ").toLowerCase().includes(words.value);
-  const own = skills.inProject
+  const inProject = skills.inProject
     .filter(({ name, description, source }) => matches(name, description, source ?? ""))
     .map((skill): Row => {
       const { name, source, skillId } = skill;
       return {
         key: skill.places[0],
-        group: "In this project",
+        group: here.value,
         name,
         line: skill.description,
         own: skill,
@@ -55,6 +70,9 @@ const rows = computed<Row[]>(() => {
         action: skills.hasUpdate(skill) ? "Update" : undefined,
       };
     });
+  const own = hidesSome.value
+    ? inProject.sort((a, b) => Number(!!b.action) - Number(!!a.action)).slice(0, FEW)
+    : inProject;
   const canAdd = !!projects.openPath;
   const profiles = skills.profiles
     .filter(({ name, skills }) => matches(name, ...skills.map(({ name }) => name)))
@@ -64,24 +82,26 @@ const rows = computed<Row[]>(() => {
       name: profile.name || "Untitled profile",
       line: profile.skills.map(({ name }) => name).join(", ") || "No skills yet",
       profile,
+      isAdded: canAdd && profile.skills.length > 0 && skills.missing(profile).length === 0,
       action: canAdd && skills.missing(profile).length > 0 ? "Add all" : undefined,
     }));
   const listed = (group: string, all: readonly (SkillId & { name: string; installs?: number })[]) =>
     all
-      .filter((skill) => !skills.installed(skill))
+      .filter((skill) => !skills.installed(skill) || added.has(keyOf(skill)))
       .map((skill): Row => ({
-        key: `${skill.source}/${skill.skillId}`,
+        key: keyOf(skill),
         group,
         name: skill.name,
         line: skill.source,
         installs: skill.installs,
         origin: skill,
-        action: canAdd ? "Add" : undefined,
+        isAdded: !!skills.installed(skill),
+        action: canAdd && !skills.installed(skill) ? "Add" : undefined,
       }));
   const others = words.value ? (words.value.length < SHORTEST ? [] : found.value) : (skills.popular ?? []);
   return [
-    ...profiles,
     ...own,
+    ...profiles,
     ...listed(
       "Favorites",
       skills.favorites.filter(({ name, source }) => matches(name, source)),
@@ -92,6 +112,8 @@ const rows = computed<Row[]>(() => {
     ),
   ];
 });
+
+const groups = computed(() => inGroups(rows.value));
 
 /** A key and not a position, because answers that come later add rows. */
 const activeKey = shallowRef("");
@@ -109,15 +131,46 @@ const show = ({ own, origin, installs, profile }: Row) => {
   else if (origin) emit("show", { ...origin, installs });
 };
 
-function act({ origin, action, profile }: Row) {
-  if (!action) return;
+/** Pressed while another one was added. They follow by themselves. */
+const waiting = shallowRef<Row[]>([]);
+const isWaiting = ({ key }: Row) => waiting.value.some((row) => row.key === key);
+
+function act(row: Row) {
+  const { key, own, origin, action, profile } = row;
+  if (!action || isWaiting(row) || isBusy(row)) return;
+  if (skills.busy) return void (waiting.value = [...waiting.value, row]);
+  if (!own) added.add(key);
   if (profile) void skills.addProfile(profile);
   else if (origin) void skills.addNow(origin);
 }
 
-const isBusy = ({ origin, profile }: Row) => !!skills.busy && skills.busy === (profile?.id ?? origin?.skillId);
+const isBusy = ({ origin, profile }: Row) =>
+  !!skills.busy && skills.busy === (profile?.id ?? (origin && keyOf(origin)));
+
+watch(
+  () => !skills.busy && !skills.doubted && !skills.replacing,
+  (isFree) => {
+    if (!isFree) return;
+    const [next, ...others] = waiting.value;
+    // After a failure the user decides, and has to see why.
+    waiting.value = skills.problem ? [] : others;
+    if (next && !skills.problem) act(next);
+  },
+);
+
+/** The row under the pointer stays there when the skills of the project above it change. */
+watch(
+  () => skills.inProject,
+  async () => {
+    const row = active.value?.own ? null : list.value?.querySelector("[aria-selected=true]");
+    const before = row?.getBoundingClientRect().top;
+    await nextTick();
+    if (row?.isConnected && before) list.value?.scrollBy({ top: row.getBoundingClientRect().top - before });
+  },
+);
 
 function labelOf(row: Row): string | undefined {
+  if (isWaiting(row)) return "Next…";
   if (!isBusy(row)) return row.action;
   if (skills.progress) return `Adding ${skills.progress.done + 1} of ${skills.progress.total}…`;
   return row.own ? "Updating…" : "Adding…";
@@ -179,60 +232,87 @@ onMounted(focus);
 
     <!-- Pressing the mouse here must not take the focus out of the search. -->
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Skills" @mousedown.prevent>
-      <template v-for="(row, i) in rows" :key="row.key">
-        <p v-if="row.group !== rows[i - 1]?.group" class="group" role="presentation">
-          {{ row.group }}
+      <div v-if="projects.openPath && !words && skills.inProject.length === 0">
+        <p class="heading-of">{{ here }}</p>
+        <p class="there none">No skills yet. Add one from below, or write your own.</p>
+      </div>
+      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
+        <p class="heading-of" role="presentation">
+          {{ group.title }}
           <span
-            v-if="row.own && !words && skills.cost.skills > 0"
+            v-if="group.rows[0].row.own && !words && skills.cost.skills > 0"
             title="Agents always read the names and the descriptions. Estimated with 4 characters for each token."
           >
             about {{ tokenCount(skills.cost.tokens) }} tokens in every chat (estimate)
           </span>
         </p>
-        <div
-          :id="`${id}-${i}`"
-          class="entry"
-          :class="{ active: i === activeIndex }"
-          role="option"
-          :aria-selected="i === activeIndex"
-          @mousemove="activeKey = row.key"
-          @click="show(row)"
-        >
-          <span class="name">{{ row.name }}</span>
-          <span class="title line" :title="row.line">{{ row.line }}</span>
-          <span v-if="row.own?.isEdited" class="age">Edited</span>
-          <span v-if="projects.openPath && row.profile?.skills.length && !row.action" class="age">In this project</span>
-          <button
-            v-if="isBusy(row) || (row.action && (i === activeIndex || row.own || row.profile))"
-            type="button"
-            class="action"
-            :class="{ update: row.own }"
-            tabindex="-1"
-            :disabled="!!skills.busy"
-            :aria-label="`${row.action} ${row.name}`"
-            @click.stop="act(row)"
+        <div :class="{ there: group.rows[0].row.own }" role="presentation">
+          <div
+            v-for="{ row, index } in group.rows"
+            :id="`${id}-${index}`"
+            :key="row.key"
+            class="entry"
+            :class="{ active: index === activeIndex }"
+            role="option"
+            :aria-selected="index === activeIndex"
+            @mousemove="activeKey = row.key"
+            @click="show(row)"
           >
-            {{ labelOf(row) }}
-          </button>
-          <span v-if="row.installs" class="age" :title="`${row.installs.toLocaleString('en')} installs`">
-            {{ tokenCount(row.installs) }}
-          </span>
+            <CheckCircle v-if="row.own" class="there-mark" :size="14" aria-hidden="true" />
+            <span class="name">{{ row.name }}</span>
+            <span v-if="row.own?.isEdited" class="edited">Edited</span>
+            <span class="title line" :title="row.line">{{ row.line }}</span>
+            <span v-if="row.installs" class="age" :title="`${row.installs.toLocaleString('en')} installs`">
+              {{ tokenCount(row.installs) }}
+            </span>
+            <button
+              v-if="row.origin"
+              type="button"
+              class="star"
+              :class="{ starred: skills.favorite(row.origin) }"
+              tabindex="-1"
+              :aria-label="`Favorite ${row.name}`"
+              :aria-pressed="!!skills.favorite(row.origin)"
+              :title="`Favorite (${shortcutLabel('D')})`"
+              @click.stop="skills.toggleFavorite(row.origin)"
+            >
+              <Star :size="14" :weight="skills.favorite(row.origin) ? 'Filled' : 'Outline'" aria-hidden="true" />
+            </button>
+            <IconButton
+              v-if="row.own"
+              small
+              class="remove"
+              tabindex="-1"
+              :icon="Trash2"
+              :label="`Remove ${row.name}`"
+              :disabled="!!skills.busy"
+              @click.stop="emit('remove', row.own)"
+            />
+            <button
+              v-if="isBusy(row) || row.action"
+              type="button"
+              class="action"
+              :class="{ update: row.own, busy: isBusy(row) || isWaiting(row), wide: !row.own }"
+              tabindex="-1"
+              :disabled="isBusy(row) || isWaiting(row)"
+              :aria-label="`${row.action} ${row.name}`"
+              @click.stop="act(row)"
+            >
+              {{ labelOf(row) }}
+            </button>
+            <span v-else-if="row.isAdded" class="is-there"><Check :size="12" aria-hidden="true" />Added</span>
+          </div>
           <button
-            v-if="row.origin"
+            v-if="group.rows[0].row.own && hidesSome"
             type="button"
-            class="star"
-            :class="{ starred: skills.favorite(row.origin) }"
+            class="write all"
             tabindex="-1"
-            :aria-label="`Favorite ${row.name}`"
-            :aria-pressed="!!skills.favorite(row.origin)"
-            :title="`Favorite (${shortcutLabel('D')})`"
-            @click.stop="skills.toggleFavorite(row.origin)"
+            @click="showsAll = true"
           >
-            <Star :size="14" :weight="skills.favorite(row.origin) ? 'Filled' : 'Outline'" aria-hidden="true" />
+            Show all {{ skills.inProject.length }}
           </button>
-          <span v-else class="star" />
         </div>
-      </template>
+      </div>
 
       <p v-if="isSearching" class="note" role="status">Searching skills.sh…</p>
       <p v-else-if="words && (searchProblem || rows.length === 0)" class="note">
@@ -265,6 +345,7 @@ onMounted(focus);
 </template>
 
 <style scoped src="../../../ui/list-page.css"></style>
+<style scoped src="../../../ui/list-groups.css"></style>
 <style scoped>
 .page {
   padding-top: var(--space-3);
@@ -301,30 +382,43 @@ onMounted(focus);
 }
 
 .action {
+  background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.all {
+  /* In line with the names. */
+  margin: var(--space-1) 0 var(--space-1) var(--space-6);
+  background: none;
+}
+
+.none {
+  margin: 0;
+  padding: var(--space-3);
+  color: var(--text-secondary);
 }
 
 .update {
   color: var(--accent-text);
 }
 
-.action:disabled {
+.busy {
+  background: none;
   color: var(--text-tertiary);
   pointer-events: none;
 }
 
-.group {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin: 0;
-  padding: var(--space-4) var(--space-3) var(--space-1);
-  color: var(--text-tertiary);
-  font-size: 12px;
+/* So that the numbers stay in one line, whatever the button says. */
+.wide,
+.entry > .is-there {
+  justify-content: center;
+  min-width: 68px;
 }
 
-.group:first-child {
-  padding-top: var(--space-2);
+.edited {
+  flex: none;
+  color: var(--text-warning);
+  font-size: 12px;
 }
 
 .name {
@@ -345,13 +439,12 @@ onMounted(focus);
   place-items: center;
   width: 24px;
   height: 24px;
-  margin-right: -5px;
   padding: 0;
   color: var(--text-tertiary);
 }
 
-/* Only the row in use and the favorites have one, so that the list stays quiet. */
-.entry:not(.active) .star:not(.starred) {
+/* Only the row in use has them, so that the list stays quiet. */
+.entry:not(.active) > :is(.star, .remove) {
   visibility: hidden;
 }
 

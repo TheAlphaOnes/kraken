@@ -1,0 +1,41 @@
+/* For a list-page.css list, where some rows are what the user has, and others what they can add. */
+/* The heading of some rows. */
+.heading-of {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-4) var(--space-3) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+:first-child > .heading-of {
+  padding-top: var(--space-2);
+}
+
+/* What is there already lies on a surface, and what can be added does not. */
+.there {
+  padding: var(--space-1);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
+}
+
+.there .entry {
+  padding-inline: calc(var(--space-3) - var(--space-1));
+}
+
+.there-mark {
+  flex: none;
+  color: var(--text-success);
+}
+
+/* A row says with it that it is there now. */
+.is-there {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-success);
+  font-size: 12px;
+}

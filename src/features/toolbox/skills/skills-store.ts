@@ -53,6 +53,9 @@ const plainId = (id: string) => id.replace(/[^a-z0-9-]/g, "");
 export const isSame = (a: { source: string | null; skillId: string }, b: SkillId) =>
   a.source === b.source && plainId(a.skillId) === plainId(b.skillId);
 
+/** Other repositories can have a skill with the same id. */
+export const keyOf = ({ source, skillId }: { source: string | null; skillId: string }) => `${source ?? ""}/${skillId}`;
+
 export const textOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
 
 /** An add that would replace something, until the user answers. */
@@ -185,7 +188,7 @@ export const useSkillsStore = defineStore("skills", () => {
 
   /** Adds what the user saw, or a newer version of what is there. */
   function add(skill: SkillId & { name: string }, details: SkillDetails, mayReplace = false): Promise<void> {
-    return change(skill.skillId, async (project) => {
+    return change(keyOf(skill), async (project) => {
       const taken = await put(project, skill, details, mayReplace);
       if (taken) replacing.value = { skill, details, taken };
     });
@@ -215,7 +218,7 @@ export const useSkillsStore = defineStore("skills", () => {
 
   /** With one click. Asks first only when a check failed, or when something would be lost. */
   function addNow(skill: SkillId & { name: string }): Promise<void> {
-    return change(skill.skillId, async (project) => {
+    return change(keyOf(skill), async (project) => {
       const looked = await look(skill);
       if (looked.failed.length > 0) return void (doubted.value = [looked]);
       const taken = await put(project, skill, looked.details);
@@ -254,7 +257,7 @@ export const useSkillsStore = defineStore("skills", () => {
   function acceptDoubted(): Promise<void> {
     const all = doubted.value ?? [];
     doubted.value = null;
-    return change(all[0]?.skill.skillId ?? "", async (project) => {
+    return change(all[0] ? keyOf(all[0].skill) : "", async (project) => {
       const failures: string[] = [];
       for (const { skill, details } of all) {
         try {
@@ -283,7 +286,7 @@ export const useSkillsStore = defineStore("skills", () => {
   }
 
   function remove(skill: ProjectSkill): Promise<void> {
-    return change(skill.skillId, (project) => skillsApi.remove(project, skill.places[0]));
+    return change(keyOf(skill), (project) => skillsApi.remove(project, skill.places[0]));
   }
 
   /** Makes a skill of the draft. Null when that did not work. */
