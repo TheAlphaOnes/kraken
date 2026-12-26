@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Commit } from "../project/git-api";
 
 /** Mirrors `publish.rs`, `unfinished.rs` `join.rs` and `remote.rs` in `src-tauri/src/project`, and `writer.rs` of the agents. */
 
@@ -59,6 +60,8 @@ export function publishOf(project: string) {
     cancel: () => invoke<void>("git_cancel", { project }),
     /** Null when the folder is not in Git. */
     sync: () => invoke<Sync | null>("git_sync", { project }),
+    /** The commits that the server does not have, the newest first. */
+    unpushed: () => invoke<Commit[]>("git_unpushed", { project }),
     /** Looks at the server. Fails instead of asking for a password. */
     fetch: () => invoke<void>("git_fetch", { project }),
     /** Ends the commit, push, pull or publishing that goes on. */

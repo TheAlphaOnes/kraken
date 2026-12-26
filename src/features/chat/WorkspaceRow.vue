@@ -2,14 +2,16 @@
 import { storeToRefs } from "pinia";
 import { computed, shallowRef, useTemplateRef, watch } from "vue";
 import { X } from "reicon-vue";
+import { useChangesStore } from "../changes/changes-store";
 import LineCount from "../changes/LineCount.vue";
 import { useGithubStore } from "../git/github-store";
 import { useOpeningStore } from "../git/opening-store";
 import PullRequestChip from "../git/PullRequestChip.vue";
 import { UNFINISHED } from "../git/publish-api";
 import { useSyncStore } from "../git/sync-store";
+import UnsharedCommits from "../git/UnsharedCommits.vue";
 import { useGitStore } from "../project/git-store";
-import { gitOf } from "../project/git-api";
+import { gitOf, type Commit } from "../project/git-api";
 import { useTerminalsStore } from "../terminal/terminals-store";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
@@ -24,6 +26,7 @@ const emit = defineEmits<{ close: []; openChanges: []; add: [text: string] }>();
 
 const chats = useChatsStore();
 const git = useGitStore();
+const changes = useChangesStore();
 const { head, written } = storeToRefs(git);
 const { sync } = storeToRefs(useSyncStore());
 const { pullRequest } = storeToRefs(useGithubStore());
@@ -47,11 +50,12 @@ const writtenText = computed(() => {
 
 /** New commits here and on the server, in words, because the lines beside them are numbers too. Those of a branch that nobody has seen count too. */
 const apart = computed(() => (chat.worktreeFrom || !sync.value?.remote ? null : sync.value));
-const apartText = computed(() =>
-  [apart.value?.ahead && `${apart.value.ahead} to push`, apart.value?.behind && `${apart.value.behind} to pull`]
-    .filter(Boolean)
-    .join(", "),
-);
+
+/** Without a commit, what is not committed yet. */
+function openChanges(commit?: Commit) {
+  changes.compare(commit ? { type: "commit", commit: commit.name } : null, commit?.subject ?? "");
+  emit("openChanges");
+}
 
 /** Somebody deleted the worktree of the chat. */
 const gone = shallowRef<{ branch: string | null } | null>(null);
@@ -157,30 +161,15 @@ function chooseBranch(branch: string) {
       type="button"
       class="quiet apart behind"
       title="Show it in the changes"
-      @click="emit('openChanges')"
+      @click="openChanges()"
     >
       Unfinished {{ UNFINISHED[sync.unfinished] }}
     </button>
-    <button
-      v-if="written && writtenText"
-      type="button"
-      class="quiet apart"
-      :title="writtenText"
-      @click="emit('openChanges')"
-    >
+    <button v-if="written && writtenText" type="button" class="quiet apart" :title="writtenText" @click="openChanges()">
       {{ written.files === 1 ? "1 file" : `${written.files} files` }}
       <LineCount :change="written" />
     </button>
-    <button
-      v-if="apartText"
-      type="button"
-      class="quiet apart"
-      :aria-label="`Commits: ${apartText}`"
-      :title="`Commits: ${apartText}`"
-      @click="emit('openChanges')"
-    >
-      {{ apartText }}
-    </button>
+    <UnsharedCommits v-if="apart" :key="folder" :sync="apart" @show="openChanges" @close="emit('close')" />
     <span v-if="openingPull" class="opening" role="status">
       <span class="working" data-progress>{{
         opening.isStopping ? "Stopping…" : `Opening pull request #${openingPull.number}…`

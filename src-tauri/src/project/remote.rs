@@ -8,7 +8,7 @@ use tauri::State;
 
 use super::{
     Projects,
-    git::{self, first_line},
+    git::{self, Commit, Head, first_line},
     program,
     publish::{self, expect_branch},
     unfinished::{Conflict, Unfinished, conflicts, unfinished},
@@ -67,6 +67,16 @@ pub fn sync(root: &Path) -> Result<Option<Sync>, String> {
         unfinished: unfinished(root)?,
         conflicts: conflicts(root)?,
     }))
+}
+
+/// The commits that the server does not have, the newest first. As many as `sync` counts.
+fn unpushed(root: &Path) -> Result<Vec<Commit>, String> {
+    let Some(Head { branch: Some(branch), commit: Some(_) }) = git::head(root)? else { return Ok(Vec::new()) };
+    let Some(place) = place_of(root, &branch)? else { return Ok(Vec::new()) };
+    match &place.known {
+        Some(known) => git::log(root, &["HEAD", "--not", known, "--"]),
+        None => git::log(root, &["HEAD", "--not", &format!("--remotes={}", place.remote), "--"]),
+    }
 }
 
 fn count(root: &Path, place: &Place) -> Result<(u32, u32), String> {
@@ -205,6 +215,11 @@ pub async fn git_sync(projects: State<'_, Projects>, project: String) -> Result<
 }
 
 #[tauri::command]
+pub async fn git_unpushed(projects: State<'_, Projects>, project: String) -> Result<Vec<Commit>, String> {
+    with_root(projects, project, unpushed).await
+}
+
+#[tauri::command]
 pub async fn git_fetch(projects: State<'_, Projects>, project: String) -> Result<(), String> {
     with_root(projects, project, fetch).await
 }
@@ -270,6 +285,7 @@ pub(super) mod tests {
 
     fn counts(root: &Path) -> (bool, u32, u32) {
         let sync = sync(root).unwrap().unwrap();
+        assert_eq!(unpushed(root).unwrap().len(), sync.ahead as usize);
         (sync.is_published, sync.ahead, sync.behind)
     }
 
@@ -308,6 +324,7 @@ pub(super) mod tests {
         pair.commit_here("x\n");
         let found = sync(&root).unwrap().unwrap();
         assert_eq!((found.is_published, found.ahead, found.default_branch.as_deref()), (false, 1, Some("main")));
+        assert_eq!(unpushed(&root).unwrap().len(), 1);
         push(&root, "kraken/x").unwrap();
         assert_eq!(counts(&root), (true, 0, 0));
         assert_eq!(pair.repo.git(&["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(), "origin/kraken/x");
@@ -319,6 +336,7 @@ pub(super) mod tests {
         let repo = ready("alone");
         let found = sync(&repo.root()).unwrap().unwrap();
         assert_eq!((found.remote, found.is_published, found.ahead), (None, false, 0));
+        assert!(unpushed(&repo.root()).unwrap().is_empty());
         fetch(&repo.root()).unwrap();
         assert_eq!(push(&repo.root(), "main").unwrap_err(), NO_REMOTE);
     }

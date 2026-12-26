@@ -21,6 +21,8 @@ export const useChangesStore = defineStore("changes", () => {
 
   /** What the files are compared with. Only those since the last commit can be committed. */
   const scope = shallowRef<Scope>(null);
+  /** The name of the scope. A commit can be older than those in the list. */
+  const scopeName = shallowRef("");
   /** Lines where only the space changed are not shown as changed. */
   const ignoresSpace = shallowRef(false);
   /** Null when the project is not in Git. */
@@ -55,7 +57,8 @@ export const useChangesStore = defineStore("changes", () => {
   }
   // A commit changes no file, and its folder is not always the one that is watched.
   watch([isShown, revision, () => git.head?.commit], look);
-  watch(scope, () => {
+  watch(scope, (scope) => {
+    if (!scope) scopeName.value = "";
     files.value = [];
     isReady.value = false;
     void look();
@@ -66,6 +69,11 @@ export const useChangesStore = defineStore("changes", () => {
     isReady.value = false;
     void look();
   });
+
+  function compare(next: Scope, name: string): void {
+    if (JSON.stringify(next) !== JSON.stringify(scope.value)) scope.value = next;
+    scopeName.value = next ? name : "";
+  }
 
   /** Goes to the next file, or to the one before. */
   function step(by: number): void {
@@ -172,6 +180,8 @@ export const useChangesStore = defineStore("changes", () => {
 
   return {
     scope,
+    scopeName,
+    compare,
     ignoresSpace,
     files,
     isReady,
