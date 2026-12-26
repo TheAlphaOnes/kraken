@@ -21,6 +21,7 @@ import type { UserMessage } from "../features/chat/conversation";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { usePublishStore } from "../features/git/publish-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
+import NewProject from "../features/project/NewProject.vue";
 import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
 import { useTaskTerminalsStore } from "../features/terminal/task-terminals-store";
@@ -65,10 +66,10 @@ setUpAgentTools(activeView);
 const shell = useTemplateRef("shell");
 const sideApps = useTemplateRef("sideApps");
 const projects = useProjectStore();
-const { openPath, folder, isCloning } = storeToRefs(projects);
-// The clone page belongs to the Agent view. Leaving it keeps the clone in the sidebar.
+const { openPath, folder, isBeginning, isCloning } = storeToRefs(projects);
+// These pages belong to the Agent view. A clone goes on in the sidebar.
 watch(activeView, (view) => {
-  if (view !== "agent") isCloning.value = false;
+  if (view !== "agent") isBeginning.value = isCloning.value = false;
 });
 const side = useSpacesStore();
 watch(activeView, (view) => (side.area = view), { immediate: true, flush: "sync" });
@@ -116,7 +117,7 @@ function addToMessage(content: UserMessage["content"]) {
 
 function showChat() {
   activeView.value = "agent";
-  isCloning.value = false;
+  isBeginning.value = isCloning.value = false;
   showsWorktrees.value = false;
   sidebar.moving = null;
 }
@@ -133,6 +134,13 @@ async function showMoved(id: string, project: string) {
   const problem = chats.error;
   chats.open(id);
   chats.error = problem;
+  showChat();
+}
+
+function showNew(project: string) {
+  // The list would not show it.
+  if (sidebar.project) sidebar.project = project;
+  if (openPath.value === project) chats.create(project); // Else the project says why.
   showChat();
 }
 
@@ -229,7 +237,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 
     <ViewStage :view="activeView">
       <template v-if="activeView === 'agent'">
-        <CloneRepository v-if="isCloning" @close="isCloning = false" />
+        <NewProject v-if="isBeginning" @close="isBeginning = false" @made="showNew" />
+        <CloneRepository v-else-if="isCloning" @close="isCloning = false" />
         <WorktreesPage
           v-else-if="showsWorktrees && openPath"
           :key="openPath"

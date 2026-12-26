@@ -76,6 +76,18 @@ export const useProjectStore = defineStore("project", () => {
     });
   }
 
+  /** The page to start a new project is open. */
+  const isBeginning = shallowRef(false);
+
+  /** Makes the folder of a new project and opens it. Returns its path. */
+  async function begin(place: string, name: string, withGit: boolean): Promise<string> {
+    const { project, problem } = await projectApi.begin(place, name, withGit);
+    await refresh();
+    await open(project.path);
+    if (problem) error.value = `The project is there, but Git did not start in it. ${problem}`;
+    return project.path;
+  }
+
   /** The page to clone a repository is open. */
   const isCloning = shallowRef(false);
 
@@ -143,6 +155,8 @@ export const useProjectStore = defineStore("project", () => {
     revision,
     doubts,
     trust,
+    isBeginning,
+    begin,
     isCloning,
     open,
     choose,
