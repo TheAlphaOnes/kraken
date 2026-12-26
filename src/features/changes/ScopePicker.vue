@@ -12,7 +12,8 @@ import { useProjectStore } from "../project/project-store";
 import { useChangesStore } from "./changes-store";
 
 /** What the files are compared with: the last commit, the main branch, or one of the last commits. */
-const { scope, isReady, files } = storeToRefs(useChangesStore());
+const changes = useChangesStore();
+const { scope, scopeName, isReady, files } = storeToRefs(changes);
 const { folder } = storeToRefs(useProjectStore());
 const { head } = storeToRefs(useGitStore());
 const { sync } = storeToRefs(useSyncStore());
@@ -60,9 +61,6 @@ const options = computed<Option[]>(() => {
 });
 
 const keyOf = (scope: Scope) => (scope?.type === "commit" ? scope.commit : (scope?.type ?? ""));
-/** The commit can be older than the list, so its name is kept. */
-const label = shallowRef("");
-watch(scope, (scope) => !scope && (label.value = ""));
 
 watch(query, () => (activeIndex.value = 0));
 watch(activeIndex, () => list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }), {
@@ -89,8 +87,7 @@ async function show() {
 }
 
 function choose(option: Option) {
-  if (keyOf(option.scope) !== keyOf(scope.value)) scope.value = option.scope;
-  label.value = option.scope ? option.label : "";
+  changes.compare(option.scope, option.label);
   leave();
 }
 
@@ -118,7 +115,7 @@ function handleKey(event: KeyboardEvent) {
       title="What the files are compared with"
       @click="isOpen ? leave() : show()"
     >
-      <span class="name">{{ label || "Not committed" }}</span>
+      <span class="name">{{ scopeName || "Not committed" }}</span>
       <ChevronDown :size="12" aria-hidden="true" />
     </button>
     <Transition name="menu">

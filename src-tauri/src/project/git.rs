@@ -219,12 +219,14 @@ pub fn commits(root: &Path) -> Result<Vec<Commit>, String> {
     if head(root)?.is_none_or(|head| head.commit.is_none()) {
         return Ok(Vec::new());
     }
-    let mut args = vec!["log", "--max-count=50", "-z", "--format=%H%x09%ct%x09%an%x09%s"];
     // Only then, because a path leaves out the merges and the empty ones.
-    if !root.join(".git").exists() {
-        args.extend(["--", "."]);
-    }
-    let output = run(root, None, &args, b"")?;
+    let place: &[&str] = if root.join(".git").exists() { &[] } else { &["--", "."] };
+    log(root, &[&["--max-count=50"], place].concat())
+}
+
+/// The commits that `git log` tells with these arguments.
+pub(super) fn log(root: &Path, which: &[&str]) -> Result<Vec<Commit>, String> {
+    let output = run(root, None, &[&["log", "-z", "--format=%H%x09%ct%x09%an%x09%s"], which].concat(), b"")?;
     let commits = words(&output).filter_map(|line| {
         let [name, time, author, subject] = line.splitn(4, '\t').collect::<Vec<_>>()[..] else { return None };
         let time = time.parse::<i64>().ok()? * 1000;
