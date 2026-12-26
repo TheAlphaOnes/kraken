@@ -351,7 +351,7 @@ async function chooseProjectOf(chat: Chat) {
 
 /** Why a chat cannot move to another project now. */
 function staysFor(chat: Chat): string | undefined {
-  if (!chats.canMove(chat)) return chat.editing ? "You are editing a message in it" : "Its agent still works";
+  if (!chats.canMove(chat)) return chat.editing ? "You are editing a message in it" : "Agent is working";
   return chats.runningTasks(chat).length > 0 ? "Stop its background tasks first" : undefined;
 }
 
@@ -507,6 +507,7 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
     label: "Remove from the list",
     icon: MinusCircle,
     isDanger: true,
+    startsGroup: true,
     run: () => (removing.value = { type: "project", project }),
   };
   const use = [
@@ -520,8 +521,8 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
 
 function archiveAction(chat: Chat): MenuItem {
   return chat.isArchived
-    ? { label: "Unarchive", icon: ArchiveBox, run: () => void chats.setArchived(chat.id, false) }
-    : { label: "Archive", icon: Archive, run: () => archive(chat) };
+    ? { label: "Unarchive", icon: ArchiveBox, startsGroup: true, run: () => void chats.setArchived(chat.id, false) }
+    : { label: "Archive", icon: Archive, startsGroup: true, run: () => archive(chat) };
 }
 
 function chatMenu(event: MouseEvent, chat: Chat) {
@@ -530,7 +531,12 @@ function chatMenu(event: MouseEvent, chat: Chat) {
   const finished = chats.listedSubagents(chat).filter(({ status }) => status !== "running");
   const subagentItems: MenuItem[] = [];
   if (chats.subagentsOf(chat).length > 0) {
-    subagentItems.push({ label: "Manage subagents", icon: Users, run: () => void manageSubagents(chat) });
+    subagentItems.push({
+      label: "Manage subagents",
+      icon: Users,
+      startsGroup: true,
+      run: () => void manageSubagents(chat),
+    });
   }
   if (finished.length > 0) {
     subagentItems.push({
@@ -551,6 +557,7 @@ function chatMenu(event: MouseEvent, chat: Chat) {
             label: "Move to a project",
             icon: FolderMove,
             reason: staysFor(chat),
+            startsGroup: true,
             run: () => void chooseProjectOf(chat),
           },
         ]
@@ -560,7 +567,13 @@ function chatMenu(event: MouseEvent, chat: Chat) {
     ...(canMove.value && sidebar.order.length > 0
       ? [{ label: "Sort all by time", icon: Clock, run: () => void rearrange(sidebar.sortByTime) }]
       : []),
-    { label: "Delete", icon: Trash2, isDanger: true, run: () => (removing.value = { type: "chat", chat }) },
+    {
+      label: "Delete",
+      icon: Trash2,
+      isDanger: true,
+      startsGroup: true,
+      run: () => (removing.value = { type: "chat", chat }),
+    },
   ]);
 }
 

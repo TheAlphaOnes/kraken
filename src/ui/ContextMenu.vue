@@ -11,6 +11,8 @@ export interface MenuItem {
   isDanger?: boolean;
   /** Why it cannot be chosen now. */
   reason?: string;
+  /** Begins another group, with a line above it. */
+  startsGroup?: boolean;
   run: () => void;
 }
 
@@ -33,7 +35,9 @@ const menu = useTemplateRef<HTMLElement>("menu");
 useCover(menu);
 const place = shallowRef({ left: x, top: y });
 
-const options = () => [...(menu.value?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+const options = () => [
+  ...(menu.value?.querySelectorAll<HTMLElement>("[role=menuitem]:not([aria-disabled=true])") ?? []),
+];
 
 function choose(item: MenuItem) {
   if (item.reason) return;
@@ -93,24 +97,26 @@ onBeforeUnmount(() => {
       @keydown="handleKey"
       @contextmenu.prevent
     >
-      <button
-        v-for="(item, i) in items"
-        :key="i"
-        type="button"
-        class="item"
-        :class="{ danger: item.isDanger, off: item.reason }"
-        :aria-disabled="item.reason ? 'true' : undefined"
-        role="menuitem"
-        tabindex="-1"
-        @mouseenter="($event.currentTarget as HTMLElement).focus()"
-        @click="choose(item)"
-      >
-        <component :is="item.icon" v-if="item.icon" class="icon" :size="15" aria-hidden="true" />
-        <span class="label"
-          >{{ item.label }}<span v-if="item.reason" class="reason">{{ item.reason }}</span></span
+      <template v-for="(item, i) in items" :key="i">
+        <div v-if="item.startsGroup && i > 0" class="separator" role="separator" />
+        <button
+          type="button"
+          class="item"
+          :class="{ danger: item.isDanger, off: item.reason }"
+          :aria-disabled="item.reason ? 'true' : undefined"
+          role="menuitem"
+          tabindex="-1"
+          @mouseenter="!item.reason && ($event.currentTarget as HTMLElement).focus()"
+          @click="choose(item)"
         >
-        <kbd v-if="item.shortcut" class="shortcut">{{ item.shortcut }}</kbd>
-      </button>
+          <component :is="item.icon" v-if="item.icon" class="icon" :size="15" aria-hidden="true" />
+          <span class="label">
+            <span class="name">{{ item.label }}</span>
+            <span v-if="item.reason" class="reason">{{ item.reason }}</span>
+          </span>
+          <kbd v-if="item.shortcut" class="shortcut">{{ item.shortcut }}</kbd>
+        </button>
+      </template>
     </div>
   </Teleport>
 </template>
@@ -118,39 +124,42 @@ onBeforeUnmount(() => {
 <style scoped>
 /* The items are inset by the padding, so their corners follow the menu's. */
 .menu {
-  --inset: 4px;
+  --inset: 5px;
 
   position: fixed;
   z-index: 100;
-  min-width: 184px;
-  max-width: 320px;
+  min-width: 200px;
+  max-width: 340px;
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: var(--inset);
-  border-radius: calc(var(--radius-small) + var(--inset));
+  border-radius: calc(var(--radius-medium) + var(--inset));
   outline: none;
   background: var(--bg-raised);
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-small);
+  user-select: none;
 }
 
 .item {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: flex-start;
+  gap: 10px;
   width: 100%;
-  min-height: 28px;
-  padding: 0 var(--space-2);
+  min-height: 30px;
+  padding: 5px var(--space-2);
   border: 0;
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-medium);
   outline: none;
   background: none;
   color: var(--text-secondary);
   text-align: left;
+  cursor: pointer;
 }
 
 .icon {
   flex: none;
+  margin-top: 2px;
   color: var(--text-tertiary);
 }
 
@@ -171,9 +180,21 @@ onBeforeUnmount(() => {
   color: var(--text-danger);
 }
 
+.danger:focus {
+  background: var(--bg-danger);
+}
+
 .label {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.name {
   overflow: hidden;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -184,16 +205,28 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: 12px;
   letter-spacing: 0.04em;
+  line-height: 20px;
 }
 
-.item.off,
-.item.off:focus {
+.item.off {
   color: var(--text-tertiary);
+  cursor: default;
+}
+
+.item.off .icon {
+  opacity: 0.75;
 }
 
 .reason {
-  display: block;
-  margin-bottom: var(--space-1);
-  font-size: 12px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 15px;
+  white-space: normal;
+}
+
+.separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-default);
 }
 </style>
