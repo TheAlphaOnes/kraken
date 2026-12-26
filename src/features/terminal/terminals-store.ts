@@ -8,7 +8,10 @@ import { readTerminalTheme } from "./theme";
 
 export interface TerminalTab {
   id: number;
+  /** From the shell. It changes with what runs. */
   title: string;
+  /** From the user. It stays. */
+  name?: string;
   /** The path of its project or worktree, or null when it was opened without one. */
   project: string | null;
   /** The shell stopped before it was ready to use. */
@@ -21,7 +24,7 @@ export interface TerminalTab {
 export const UNSEEN: GridSize = { cols: 100, rows: 30, cellWidth: 8, cellHeight: 16 };
 const LOOK_EVERY = 2000;
 
-export const titleOf = (tab: TerminalTab) => tab.title.trim() || "Terminal";
+export const titleOf = (tab: TerminalTab) => tab.name || tab.title.trim() || "Terminal";
 
 /** The shells live in the Rust process, so their list outlives the view. */
 export const useTerminalsStore = defineStore("terminals", () => {
@@ -180,6 +183,13 @@ export const useTerminalsStore = defineStore("terminals", () => {
     shows.value++;
   }
 
+  /** Without a name, it has the title of its shell again. */
+  function rename(id: number, name: string): void {
+    const tab = tabs.get(id);
+    // Left as it was, so it keeps following the shell.
+    if (tab && name !== titleOf(tab)) update(id, { name: name || undefined });
+  }
+
   function activate(id: number): void {
     shownTask.value = null;
     aside.delete(id);
@@ -246,6 +256,7 @@ export const useTerminalsStore = defineStore("terminals", () => {
     show,
     load,
     open,
+    rename,
     activate,
     showTask,
     hideTask,
