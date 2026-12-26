@@ -222,9 +222,10 @@ function* travelTo(place: CatPlace, spot?: number): Act {
   yield* hold("sit", 300);
 }
 
-function* goHome(): Act {
-  if (on.value !== home.value && available.value.includes(home.value))
-    yield* travelTo(home.value, spots.get(home.value));
+/** A free place other than the one it stands on now. */
+function otherPlace(): CatPlace | undefined {
+  const others = available.value.filter((place) => place !== on.value);
+  return others[Math.floor(Math.random() * others.length)];
 }
 
 function* stroll(): Act {
@@ -236,40 +237,42 @@ function* stroll(): Act {
     else if (x.value > farthest() - STEP) yield* repeat("scratchRight", 8, 180);
     else if (Math.random() < 0.3) yield* repeat("wash", 9, 220);
     yield* hold("sit", between(4000, 10_000));
-    // Now and then it looks at another place, and it always comes back.
-    if (on.value !== home.value) yield* goHome();
-    else if (Math.random() < 0.15) {
-      const others = available.value.filter((place) => place !== on.value);
-      if (others.length > 0) yield* travelTo(others[Math.floor(Math.random() * others.length)]);
-    }
+    // Now and then it looks at another free place and stays there a while.
+    const next = Math.random() < 0.4 ? otherPlace() : undefined;
+    if (next) yield* travelTo(next);
   }
 }
 
 function* ask(): Act {
   yield* hold("alert", 1000);
-  yield* goHome();
   while (true) {
     yield* hold("alert", 1600);
     yield* hold("sit", 5000);
   }
 }
 
-function* sleep(): Act {
-  while (true) yield* repeat("sleep", 2, 1100);
+/** Sleeps where it is, and now and then wakes to take another free place. */
+function* nap(): Act {
+  while (true) {
+    for (let i = Math.round(between(14, 28)); i > 0; i--) yield* repeat("sleep", 2, 1100);
+    yield* hold("alert", 700);
+    const next = otherPlace();
+    if (next && Math.random() < 0.7) yield* travelTo(next);
+    else yield* hold("sit", 1000);
+  }
 }
 
 function* rest(): Act {
   yield* hold("alert", 700);
-  yield* goHome();
   yield* repeat("wash", 12, 220);
   yield* hold("sit", 12_000);
   yield* hold("yawn", 1400);
-  yield* sleep();
+  yield* nap();
 }
 
 const moodAct = () => (mood === "works" ? stroll() : mood === "asks" ? ask() : rest());
 /** In a chat where nothing happens it sleeps already. */
-const quietAct = () => (mood === "rests" ? sleep() : moodAct());
+const quietAct = () => (mood === "rests" ? nap() : moodAct());
 
 function* inOrder(...acts: (() => Act)[]): Act {
   for (const act of acts) yield* act();
@@ -392,18 +395,26 @@ function handlePress(event: PointerEvent) {
   window.addEventListener("pointercancel", end);
 }
 
-/** Finds a place when its own is gone, and goes home when that is there again. */
-function settle(): void {
+/** The user chose another home that is not on screen yet. It goes there once that place appears. */
+let awaitsHome = false;
+
+/** Keeps the place it found, and goes to its home when its own place is gone or the user chose a new one. */
+function settle(goHome = false): void {
   if (store.isCarried) return;
   const isHere = on.value !== null && available.value.includes(on.value);
   const from = whereNow();
-  const place = available.value.includes(home.value)
+  const wantsHome = available.value.includes(home.value);
+  const toHome = (goHome || awaitsHome) && wantsHome;
+  const place = toHome
     ? home.value
     : isHere
       ? on.value
-      : from
-        ? placeFor(from)
-        : (available.value[0] ?? null);
+      : wantsHome
+        ? home.value
+        : from
+          ? placeFor(from)
+          : (available.value[0] ?? null);
+  if (toHome) awaitsHome = false;
   // It is on its way already.
   if (place && place === heading) return;
   if (!place) {
@@ -425,9 +436,10 @@ let settling: ReturnType<typeof setTimeout> | undefined;
 // The next chat brings its own message box a moment later.
 watch(
   [() => available.value.join(), home],
-  () => {
+  ([, nowHome], before) => {
+    if (before !== undefined && nowHome !== before[1]) awaitsHome = true;
     clearTimeout(settling);
-    settling = setTimeout(settle, 80);
+    settling = setTimeout(() => settle(), 80);
   },
   { immediate: true },
 );
