@@ -189,6 +189,10 @@ function confirmStop() {
   color: var(--text-tertiary);
 }
 
+.state.running {
+  color: var(--text-running);
+}
+
 .state.failed {
   color: var(--text-danger);
 }
