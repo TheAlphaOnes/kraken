@@ -7,20 +7,28 @@ import { beginChat, workOf, type Work } from "./begin-chat";
 import ItemList from "./ItemList.vue";
 import ItemPage from "./ItemPage.vue";
 import type { ProjectItem } from "./items-store";
+import RunList from "./RunList.vue";
+import RunPage from "./RunPage.vue";
+import type { ProjectRun } from "./runs-store";
 
-/** The pull requests and the issues of all projects. Each one can become a chat. */
+/** The pull requests, the issues and the runs of GitHub Actions of all projects. Each one can become a chat. */
 const emit = defineEmits<{ chat: [] }>();
 
 const TABS = [
   { value: "pullRequest", label: "Pull requests" },
   { value: "issue", label: "Issues" },
+  { value: "run", label: "Actions" },
 ] as const;
 const TAB_KEY = "kraken.github-tab";
-const kind = shallowRef<ItemKind>(localStorage.getItem(TAB_KEY) === "issue" ? "issue" : "pullRequest");
+const kind = shallowRef<ItemKind | "run">(
+  TABS.find(({ value }) => value === localStorage.getItem(TAB_KEY))?.value ?? "pullRequest",
+);
+const shownRun = shallowRef<ProjectRun | null>(null);
 const shown = shallowRef<ProjectItem | null>(null);
 watch(kind, (kind) => {
   localStorage.setItem(TAB_KEY, kind);
   shown.value = null;
+  shownRun.value = null;
   opening.failed = null;
 });
 
@@ -45,7 +53,7 @@ function show(item: ProjectItem | null) {
   <div class="github">
     <header class="header">
       <h1 class="heading">GitHub</h1>
-      <ChoiceGroup v-model="kind" :options="TABS" label="Pull requests or issues" />
+      <ChoiceGroup v-model="kind" :options="TABS" label="What to show" />
     </header>
     <ItemPage
       v-if="shown"
@@ -57,10 +65,18 @@ function show(item: ProjectItem | null) {
       @close="show(null)"
       @begin="begin(shown, $event)"
     />
+    <RunPage
+      v-else-if="shownRun"
+      :key="shownRun.url"
+      class="tab"
+      :run="shownRun"
+      @close="shownRun = null"
+      @chat="emit('chat')"
+    />
     <!-- Kept, so that its search and place are still there after a look at one. -->
     <KeepAlive>
       <ItemList
-        v-if="!shown"
+        v-if="!shown && kind !== 'run'"
         :key="kind"
         class="tab"
         :kind="kind"
@@ -70,6 +86,7 @@ function show(item: ProjectItem | null) {
         @begin="begin($event, workOf($event))"
         @leave="emit('chat')"
       />
+      <RunList v-else-if="!shown && !shownRun" class="tab" @show="shownRun = $event" @leave="emit('chat')" />
     </KeepAlive>
   </div>
 </template>

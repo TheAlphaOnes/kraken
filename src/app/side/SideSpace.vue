@@ -38,6 +38,7 @@ const WebView = defineAsyncComponent(() => import("../../features/web/WebView.vu
 const DrawingSessions = defineAsyncComponent(() => import("../../features/diagrams/DrawingSessions.vue"));
 const DiagramView = defineAsyncComponent(() => import("../../features/diagrams/DiagramView.vue"));
 const ChatSubagents = defineAsyncComponent(() => import("../../features/chat/ChatSubagents.vue"));
+const ProjectRuns = defineAsyncComponent(() => import("../../features/github/ProjectRuns.vue"));
 const ProjectItems = defineAsyncComponent(() => import("../../features/github/ProjectItems.vue"));
 
 const spaces = useSpacesStore();
@@ -143,6 +144,12 @@ function enlarge() {
     v-else-if="space.app === 'pulls' || space.app === 'issues'"
     :project="space.place"
     :kind="space.app === 'pulls' ? 'pullRequest' : 'issue'"
+    @chat="emit('chat')"
+  />
+  <ProjectRuns
+    v-else-if="space.app === 'actions'"
+    :project="space.place"
+    :is-visible="isVisible"
     @chat="emit('chat')"
   />
 </template>

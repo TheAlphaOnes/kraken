@@ -27,6 +27,8 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// The end of a log says what went wrong.
 const LONGEST_LOG: usize = 6_000;
 const MOST_LOGS: usize = 3;
+/// What the page of a run shows of one.
+const LONGEST_SHOWN_LOG: usize = 200_000;
 const LARGEST_TEMPLATE: u64 = 20_000;
 
 /// Whether the user can work with GitHub here.
@@ -148,6 +150,65 @@ pub struct Remark {
     /// `approved` or `changesRequested`, for a review that says so.
     verdict: Option<&'static str>,
     written_at: String,
+}
+
+/// One run of a workflow on GitHub Actions.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Run {
+    id: u64,
+    number: u64,
+    /// The commit or the pull request that it is about.
+    title: String,
+    workflow: String,
+    branch: String,
+    commit: String,
+    /// What started it, such as `push`.
+    event: String,
+    /// See `run_state`.
+    state: &'static str,
+    /// Counts up each time that it runs again.
+    attempt: u64,
+    started_at: String,
+    updated_at: String,
+    url: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDetails {
+    #[serde(flatten)]
+    run: Run,
+    jobs: Vec<Job>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    id: u64,
+    #[serde(flatten)]
+    part: Part,
+    steps: Vec<Part>,
+}
+
+/// A job, or a step in it.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Part {
+    name: String,
+    state: &'static str,
+    /// Empty before it starts and before it ends.
+    started_at: String,
+    ended_at: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunStep {
+    Again,
+    /// Only the jobs that failed, and those that need them.
+    FailedAgain,
+    Cancel,
 }
 
 /// What a new pull request can begin with.
@@ -292,9 +353,63 @@ impl Gh {
             text.push_str(&format!("\n\n{} ({})", check.name, check.url));
             // Only GitHub's own checks have a log here.
             let Some(job) = job_of(&check.url).filter(|_| i < MOST_LOGS) else { continue };
-            match self.run(&["run", "view", "--job", job, "--log-failed"], b"") {
-                Ok(log) => text.push_str(&format!("\n```\n{}\n```", end_of(&short_lines(&log)))),
-                Err(error) => text.push_str(&format!("\nIts log cannot be read. {error}")),
+            text.push_str(&self.failed_log(job));
+        }
+        Ok(text)
+    }
+
+    fn failed_log(&self, job: &str) -> String {
+        match self.run(&["run", "view", "--job", job, "--log-failed"], b"") {
+            Ok(log) => format!("\n```\n{}\n```", end_of(&short_lines(&log), LONGEST_LOG)),
+            Err(error) => format!("\nIts log cannot be read. {error}"),
+        }
+    }
+
+    /// The newest first.
+    fn runs(&self) -> Result<Vec<Run>, String> {
+        let found = self.json(&["run", "list", "--limit", "30", "--json", RUN])?;
+        Ok(found.as_array().into_iter().flatten().map(read_run).collect())
+    }
+
+    fn read_run(&self, id: u64) -> Result<RunDetails, String> {
+        let found = self.json(&["run", "view", &id.to_string(), "--json", &format!("{RUN},jobs")])?;
+        Ok(RunDetails { run: read_run(&found), jobs: found["jobs"].as_array().into_iter().flatten().map(read_job).collect() })
+    }
+
+    /// The end of what a job printed, or only of its steps that failed.
+    fn job_log(&self, job: u64, only_failed: bool) -> Result<String, String> {
+        let which = if only_failed { "--log-failed" } else { "--log" };
+        let log = self.run(&["run", "view", "--job", &job.to_string(), which], b"")?;
+        Ok(end_of(&short_lines(&log), LONGEST_SHOWN_LOG).to_owned())
+    }
+
+    fn change_run(&self, id: u64, step: RunStep) -> Result<(), String> {
+        let id = &id.to_string();
+        let args: &[&str] = match step {
+            RunStep::Again => &["run", "rerun", id],
+            RunStep::FailedAgain => &["run", "rerun", id, "--failed"],
+            RunStep::Cancel => &["run", "cancel", id],
+        };
+        self.run(args, b"").map(drop)
+    }
+
+    /// The jobs of a run that failed, each with the end of its log, as a message for an agent.
+    fn run_failures(&self, id: u64) -> Result<String, String> {
+        let RunDetails { run, jobs } = self.read_run(id)?;
+        if run.state != "failed" {
+            return Err("This run has not failed.".to_owned());
+        }
+        let mut text = format!(
+            "The workflow “{}” failed on GitHub Actions, on “{}” at commit {}. Find the reason and fix it. Check first whether this folder has that commit.\n{}",
+            run.workflow, run.branch, run.commit, run.url
+        );
+        // A run also fails when a job was cancelled, such as one that took longer than it may.
+        let has_failed = jobs.iter().any(|job| job.part.state == "failed");
+        let bad = if has_failed { "failed" } else { "cancelled" };
+        for (i, job) in jobs.iter().filter(|job| job.part.state == bad).enumerate() {
+            text.push_str(&format!("\n\n{} ({bad})", job.part.name));
+            if i < MOST_LOGS {
+                text.push_str(&self.failed_log(&job.id.to_string()));
             }
         }
         Ok(text)
@@ -396,6 +511,9 @@ impl Gh {
 /// What `read_pull_request` needs.
 const PULL_REQUEST: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,autoMergeRequest,statusCheckRollup";
 
+/// What `read_run` needs.
+const RUN: &str = "databaseId,number,displayTitle,workflowName,headBranch,headSha,event,status,conclusion,attempt,startedAt,updatedAt,url";
+
 const NO_PULL_REQUEST: &str = "This branch has no pull request.";
 
 const COMMENTS: &str = "query($owner: String!, $name: String!, $number: Int!) {
@@ -450,6 +568,53 @@ fn read_check(check: &Value) -> Check {
     };
     let named = |a, b| [words_of(check, a), words_of(check, b)].into_iter().find(|text| !text.is_empty()).unwrap_or_default().to_owned();
     Check { name: named("name", "context"), state, url: named("detailsUrl", "targetUrl") }
+}
+
+/// Of a run, a job or a step: `queued`, `waiting` for somebody, `running`, `passed`, `failed`, `cancelled` or `skipped`.
+fn run_state(found: &Value) -> &'static str {
+    match (words_of(found, "status"), words_of(found, "conclusion")) {
+        ("completed", "success") => "passed",
+        ("completed", "skipped" | "neutral" | "stale") => "skipped",
+        ("completed", "cancelled") => "cancelled",
+        // The other one is a run of a fork that a maintainer has to allow.
+        ("waiting", _) | ("completed", "action_required") => "waiting",
+        ("completed", _) => "failed",
+        ("in_progress", _) => "running",
+        _ => "queued",
+    }
+}
+
+fn read_run(found: &Value) -> Run {
+    let count = |name: &str| found[name].as_u64().unwrap_or_default();
+    let words = |name: &str| words_of(found, name).to_owned();
+    Run {
+        id: count("databaseId"),
+        number: count("number"),
+        title: words("displayTitle"),
+        workflow: words("workflowName"),
+        branch: words("headBranch"),
+        commit: words("headSha"),
+        event: words("event"),
+        state: run_state(found),
+        attempt: count("attempt"),
+        started_at: words("startedAt"),
+        updated_at: words("updatedAt"),
+        url: words("url"),
+    }
+}
+
+fn read_job(found: &Value) -> Job {
+    Job {
+        id: found["databaseId"].as_u64().unwrap_or_default(),
+        part: read_part(found),
+        steps: found["steps"].as_array().into_iter().flatten().map(read_part).collect(),
+    }
+}
+
+fn read_part(found: &Value) -> Part {
+    // `gh` writes the year 1 for what has not happened yet.
+    let time = |name: &str| Some(words_of(found, name)).filter(|time| !time.starts_with("0001")).unwrap_or_default().to_owned();
+    Part { name: words_of(found, "name").to_owned(), state: run_state(found), started_at: time("startedAt"), ended_at: time("completedAt") }
 }
 
 /// The first thing that the author has to do. `None` when others have to act.
@@ -541,17 +706,30 @@ fn job_of(url: &str) -> Option<&str> {
     (!job.is_empty() && job.bytes().all(|byte| byte.is_ascii_digit())).then_some(job)
 }
 
-/// Each line begins with the job, the step and the time, which say nothing new.
+/// Each line begins with the job, the step and the time, which say nothing new. Colors and the marks of GitHub go too.
 fn short_lines(log: &str) -> String {
     log.lines()
-        .map(|line| line.rsplit_once('\t').map_or(line, |(_, line)| line))
+        .map(|line| line.splitn(3, '\t').nth(2).unwrap_or(line))
         .map(|line| line.split_once("Z ").filter(|(time, _)| time.contains('T') && time.len() < 40).map_or(line, |(_, line)| line))
+        .filter(|line| *line != "##[endgroup]")
+        .map(|line| without_colors(line).replace("##[group]", "").replace("##[error]", "Error: ").replace("##[warning]", "Warning: "))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn end_of(text: &str) -> &str {
-    let from = text.len().saturating_sub(LONGEST_LOG);
+/// `ESC [ 31 m` and the like, up to the letter that ends it.
+fn without_colors(line: &str) -> String {
+    let mut parts = line.split("\u{1b}[");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let end = part.find(|letter: char| letter.is_ascii_alphabetic()).map_or(part.len(), |at| at + 1);
+        text.push_str(&part[end..]);
+    }
+    text
+}
+
+fn end_of(text: &str, longest: usize) -> &str {
+    let from = text.len().saturating_sub(longest);
     let from = (from..text.len()).find(|from| text.is_char_boundary(*from)).unwrap_or(0);
     text[from..].trim()
 }
@@ -882,6 +1060,37 @@ pub async fn github_read(projects: State<'_, Projects>, project: String, kind: K
     with_root(projects, project, move |root| Gh::find(root)?.read(kind, number)).await
 }
 
+/// Empty when the repository is not on GitHub.
+#[tauri::command]
+pub async fn github_runs(projects: State<'_, Projects>, project: String) -> Result<Vec<Run>, String> {
+    with_root(projects, project, |root| match host_of(root, None)? {
+        Some(_) => Gh::find(root)?.runs(),
+        None => Ok(Vec::new()),
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn github_run(projects: State<'_, Projects>, project: String, id: u64) -> Result<RunDetails, String> {
+    with_root(projects, project, move |root| Gh::find(root)?.read_run(id)).await
+}
+
+#[tauri::command]
+pub async fn github_job_log(projects: State<'_, Projects>, project: String, job: u64, only_failed: bool) -> Result<String, String> {
+    with_root(projects, project, move |root| Gh::find(root)?.job_log(job, only_failed)).await
+}
+
+/// At the click of the user.
+#[tauri::command]
+pub async fn github_change_run(projects: State<'_, Projects>, project: String, id: u64, step: RunStep) -> Result<(), String> {
+    with_root(projects, project, move |root| Gh::find(root)?.change_run(id, step)).await
+}
+
+#[tauri::command]
+pub async fn github_run_failures(projects: State<'_, Projects>, project: String, id: u64) -> Result<String, String> {
+    with_root(projects, project, move |root| Gh::find(root)?.run_failures(id)).await
+}
+
 /// In the name of the user, at their click.
 #[tauri::command]
 pub async fn github_comment(
@@ -1120,6 +1329,42 @@ mod tests {
         let comments = gh.comments().unwrap();
         assert!(comments.contains("ann wrote:\n> Please test it") && comments.contains("a.rs, line 7\nbo wrote:\n> Why?\n> Say it"));
         assert!(!comments.contains("old.rs"));
+    }
+
+    #[test]
+    fn shows_a_run_and_brings_what_failed_in_it() {
+        let pair = Pair::new("gh-runs");
+        let gh = fake(&pair, r###"case "$*" in
+            "run list"*) echo "[$(cat run)]";;
+            *--log*) printf 'test\tRun\t2026-01-01T00:00:00.0000000Z ##[group]cargo test\ntest\tRun\t2026-01-01T00:00:00.0000000Z ##[endgroup]\ntest\tRun\t2026-01-01T00:00:00.0000000Z \033[31mbad\033[0m\tone\ntest\tRun\t2026-01-01T00:00:00.0000000Z ##[error]exit 1\n';;
+            "run view"*) cat run;;
+        esac"###);
+        let part = |name: &str, status: &str, conclusion: &str, start: &str| json!({
+            "databaseId": 22, "name": name, "status": status, "conclusion": conclusion, "startedAt": start, "completedAt": "0001-01-01T00:00:00Z",
+        });
+        let mut run = part("", "completed", "failure", "2026-01-01T00:00:00Z");
+        run["databaseId"] = json!(7);
+        run["workflowName"] = json!("Build");
+        run["headBranch"] = json!("main");
+        run["headSha"] = json!("abc");
+        let mut job = part("test", "completed", "timed_out", "2026-01-01T00:00:00Z");
+        job["steps"] = json!([part("Set up", "completed", "success", ""), part("Clean", "in_progress", "", ""), part("End", "pending", "", "0001-01-01T00:00:00Z")]);
+        run["jobs"] = json!([job, part("lint", "completed", "cancelled", "")]);
+        fs::write(pair.server.join("run"), run.to_string()).unwrap();
+
+        let listed = gh.runs().unwrap();
+        assert_eq!((listed[0].id, listed[0].state, listed[0].workflow.as_str()), (7, "failed", "Build"));
+        let details = gh.read_run(7).unwrap();
+        assert_eq!((details.jobs[0].part.state, details.jobs[1].part.state), ("failed", "cancelled"));
+        assert_eq!(details.jobs[0].part.ended_at, "", "it has not ended");
+        assert_eq!(details.jobs[0].steps.iter().map(|step| step.state).collect::<Vec<_>>(), ["passed", "running", "queued"]);
+        assert_eq!(gh.job_log(22, false).unwrap(), "cargo test\nbad\tone\nError: exit 1");
+        let text = gh.run_failures(7).unwrap();
+        assert!(text.contains("“Build” failed") && text.contains("at commit abc") && text.contains("\n\ntest (failed)\n```\ncargo test"), "{text}");
+        assert!(!text.contains("lint"));
+        gh.change_run(7, RunStep::FailedAgain).unwrap();
+        gh.change_run(7, RunStep::Cancel).unwrap();
+        assert!(asked(&pair).ends_with("run rerun 7 --failed\nrun cancel 7\n"));
     }
 
     #[test]

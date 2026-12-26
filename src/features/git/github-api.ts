@@ -78,6 +78,48 @@ export interface ItemDetails extends Item {
   files: number;
 }
 
+/** `waiting` is for somebody who has to allow it. */
+export type RunState = "queued" | "waiting" | "running" | "passed" | "failed" | "cancelled" | "skipped";
+
+/** One run of a workflow on GitHub Actions. */
+export interface Run {
+  id: number;
+  number: number;
+  /** The commit or the pull request that it is about. */
+  title: string;
+  workflow: string;
+  branch: string;
+  commit: string;
+  /** What started it, such as `push`. */
+  event: string;
+  state: RunState;
+  /** Counts up each time that it runs again. */
+  attempt: number;
+  startedAt: string;
+  updatedAt: string;
+  url: string;
+}
+
+/** A job, or a step in it. The times are empty before it starts and before it ends. */
+export interface RunPart {
+  name: string;
+  state: RunState;
+  startedAt: string;
+  endedAt: string;
+}
+
+export interface Job extends RunPart {
+  id: number;
+  steps: RunPart[];
+}
+
+export interface RunDetails extends Run {
+  jobs: Job[];
+}
+
+/** `failedAgain` runs only the jobs that failed, and those that need them. */
+export type RunStep = "again" | "failedAgain" | "cancel";
+
 /** `wait` takes back that GitHub merges it by itself. */
 export type PullRequestStep = "ready" | "draft" | "close" | "reopen" | "wait";
 
@@ -118,6 +160,14 @@ export function githubOf(project: string) {
     /** Empty when the repository is not on GitHub. */
     items: (kind: ItemKind, which: Which) => invoke<Item[]>("github_items", { project, kind, which }),
     read: (kind: ItemKind, number: number) => invoke<ItemDetails>("github_read", { project, kind, number }),
+    /** Of GitHub Actions, the newest first. Empty when the repository is not on GitHub. */
+    runs: () => invoke<Run[]>("github_runs", { project }),
+    run: (id: number) => invoke<RunDetails>("github_run", { project, id }),
+    /** The end of what a job printed, or only of its steps that failed. GitHub has it when the job is done. */
+    jobLog: (job: number, onlyFailed: boolean) => invoke<string>("github_job_log", { project, job, onlyFailed }),
+    changeRun: (id: number, step: RunStep) => invoke<void>("github_change_run", { project, id, step }),
+    /** The jobs that failed, as a message for an agent. */
+    runFailures: (id: number) => invoke<string>("github_run_failures", { project, id }),
     /** In the name of the user. */
     comment: (kind: ItemKind, number: number, body: string) =>
       invoke<void>("github_comment", { project, kind, number, body }),

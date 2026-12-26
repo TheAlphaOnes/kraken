@@ -5,6 +5,7 @@ import {
   Globe,
   Hierarchy,
   Note,
+  PlayCircle,
   PlusMinus,
   RecordCircle3,
   TerminalSquare,
@@ -14,7 +15,7 @@ import {
 import type { ViewId } from "../views";
 
 export type SideAppId =
-  "chat" | "files" | "changes" | "terminal" | "web" | "draw" | "notes" | "subagents" | "pulls" | "issues";
+  "chat" | "files" | "changes" | "terminal" | "web" | "draw" | "notes" | "subagents" | "pulls" | "issues" | "actions";
 
 export interface SideApp {
   id: SideAppId;
@@ -37,6 +38,7 @@ export const SIDE_APPS: readonly SideApp[] = [
   { id: "subagents", label: "Subagents", icon: Users, isSingle: true },
   { id: "pulls", label: "Pull requests", icon: Hierarchy },
   { id: "issues", label: "Issues", icon: Bug },
+  { id: "actions", label: "Actions", icon: PlayCircle },
 ];
 
 /** Beside every view by itself, so the user never opens it. */
