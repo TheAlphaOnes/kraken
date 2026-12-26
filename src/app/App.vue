@@ -81,7 +81,7 @@ watch(
 );
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
-const { cat } = storeToRefs(useSettingsStore());
+const { cat, sizesSidebarPerChat } = storeToRefs(useSettingsStore());
 const catMood = computed(() => {
   if (!chat.value) return "rests";
   return chats.isWaiting(chat.value) ? "asks" : chat.value.isWorking ? "works" : "rests";
@@ -234,7 +234,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   <LeaveQuestion />
   <CloseTerminal />
   <PetCat v-if="cat" :mood="catMood" :chat="chat?.id" :has-message-box="activeView === 'agent'" />
-  <AppShell ref="shell" v-model:active-view="activeView">
+  <AppShell ref="shell" v-model:active-view="activeView" :chat="sizesSidebarPerChat ? chat?.id : undefined">
     <template #left-header>
       <span class="brand">KrakenCode</span>
     </template>

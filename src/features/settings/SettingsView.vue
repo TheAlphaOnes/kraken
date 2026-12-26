@@ -60,6 +60,10 @@ const ROWS = {
     description:
       "When your plan is used up, the agent goes on by itself as soon as it starts again. The app has to be open.",
   },
+  sidebar: {
+    title: "Own sidebar size for each chat",
+    description: "Each chat remembers how wide its right sidebar is. Turn off to have one size everywhere.",
+  },
   notifiesOfAnswers: {
     title: "When an agent needs you",
     description: "It has a question or asks for permission, and you are in another app.",
@@ -108,6 +112,7 @@ const shown = computed(() => ({
   send: showsRow("send", "Chat"),
   place: showsRow("place", "Chat"),
   goesOn: showsRow("goesOn", "Chat"),
+  sidebar: showsRow("sidebar", "Chat Session Width"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
   notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
   notifiesWithSound: showsRow("notifiesWithSound", "Notifications"),
@@ -234,7 +239,7 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send || shown.place || shown.goesOn" class="section">
+      <section v-if="shown.send || shown.place || shown.goesOn || shown.sidebar" class="section">
         <h2 class="section-title">Chat</h2>
         <div class="rows">
           <SettingRow v-if="shown.send" v-bind="ROWS.send">
@@ -245,6 +250,9 @@ function restart() {
           </SettingRow>
           <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
             <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.sidebar" v-bind="ROWS.sidebar">
+            <Switch v-model="settings.sizesSidebarPerChat" :aria-label="ROWS.sidebar.title" />
           </SettingRow>
         </div>
       </section>

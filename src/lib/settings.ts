@@ -36,6 +36,8 @@ export interface Settings {
   chatSendKey: "enter" | "modEnter";
   /** An agent that reached a limit goes on by itself when that starts again. */
   goesOnAfterLimits: boolean;
+  /** Each chat has a right sidebar of its own width. Off, all have the same. */
+  sizesSidebarPerChat: boolean;
   /** Where new chats work. */
   chatPlace: Place;
   /** The same for single projects, by their path. */
@@ -88,6 +90,7 @@ const DEFAULTS: Settings = {
   editorRendersMarkdown: false,
   chatSendKey: "enter",
   goesOnAfterLimits: true,
+  sizesSidebarPerChat: true,
   chatPlace: "project",
   projectPlaces: {},
   keptAgents: ["claude", "codex", "opencode"],
@@ -130,6 +133,7 @@ function load(): Settings {
     editorRendersMarkdown: asBoolean(saved.editorRendersMarkdown, DEFAULTS.editorRendersMarkdown),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
     goesOnAfterLimits: asBoolean(saved.goesOnAfterLimits, DEFAULTS.goesOnAfterLimits),
+    sizesSidebarPerChat: asBoolean(saved.sizesSidebarPerChat, DEFAULTS.sizesSidebarPerChat),
     chatPlace: isPlace(saved.chatPlace) ? saved.chatPlace : DEFAULTS.chatPlace,
     projectPlaces: Object.fromEntries(
       Object.entries(saved.projectPlaces ?? {}).filter((entry): entry is [string, Place] => isPlace(entry[1])),
