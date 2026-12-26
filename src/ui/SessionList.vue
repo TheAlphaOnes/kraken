@@ -20,6 +20,7 @@ const {
   emptyText,
   shortcut,
   renames = false,
+  canClearName = false,
 } = defineProps<{
   items: SessionItem[];
   activeId: string | null;
@@ -32,6 +33,8 @@ const {
   emptyText?: string;
   shortcut?: string;
   renames?: boolean;
+  /** An empty name gives an item the one that it had by itself. */
+  canClearName?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -63,7 +66,7 @@ function finishRename(save: boolean) {
   if (id === null) return; // Already done. Removing the field also blurs it.
   editing.value = null;
   const next = draft.value.trim();
-  if (save && next) emit("rename", id, next);
+  if (save && (next || canClearName)) emit("rename", id, next);
 }
 </script>
 
@@ -105,6 +108,7 @@ function finishRename(save: boolean) {
           class="rename"
           type="text"
           :aria-label="`New name for ${item.title}`"
+          :placeholder="canClearName ? 'Its own title' : undefined"
           spellcheck="false"
           @keydown.enter="finishRename(true)"
           @keydown.esc.stop="finishRename(false)"
@@ -209,6 +213,10 @@ function finishRename(save: boolean) {
   background: none;
   color: var(--text-primary);
   font: inherit;
+}
+
+.rename::placeholder {
+  color: var(--text-tertiary);
 }
 
 .field::placeholder {

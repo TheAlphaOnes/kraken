@@ -12,7 +12,7 @@ import { titleOf, useTerminalsStore } from "./terminals-store";
 const terminals = useTerminalsStore();
 const tasks = useTaskTerminalsStore();
 const { inCenter, activeId, shownTask } = storeToRefs(terminals);
-const { open, activate, setAside, requestClose } = terminals;
+const { open, rename, activate, setAside, requestClose } = terminals;
 
 const items = computed(() =>
   inCenter.value.map((tab) => ({
@@ -30,11 +30,14 @@ const items = computed(() =>
         title="Terminals"
         create-label="New terminal"
         remove-label="Close"
+        renames
+        can-clear-name
         :shortcut="shortcutLabel('T', { shift: !isMac })"
         :items="items"
         :active-id="activeId === null || tasks.shownId ? null : String(activeId)"
         @create="open()"
         @select="activate(Number($event))"
+        @rename="(id, name) => rename(Number(id), name)"
         @remove="requestClose(Number($event))"
       >
         <template #actions="{ item }">
