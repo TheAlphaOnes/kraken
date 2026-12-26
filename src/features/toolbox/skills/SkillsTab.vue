@@ -4,8 +4,9 @@ import ConfirmDialog from "../../../ui/ConfirmDialog.vue";
 import NewSkill from "./NewSkill.vue";
 import SkillList from "./SkillList.vue";
 import SkillPage from "./SkillPage.vue";
+import SkillProfile from "./SkillProfile.vue";
 import type { ListedSkill, ProjectSkill, SkillId } from "./skills-api";
-import { useSkillsStore } from "./skills-store";
+import { useSkillsStore, type Profile } from "./skills-store";
 
 /** The skills of the project, the favorites and skills.sh. A page of one takes the place of the list. */
 const emit = defineEmits<{ open: [path: string] }>();
@@ -16,10 +17,13 @@ const list = useTemplateRef("list");
 const shown = shallowRef<ProjectSkill | (SkillId & Partial<ListedSkill> & { name: string }) | null>(null);
 const isWriting = shallowRef(false);
 const removing = shallowRef<ProjectSkill | null>(null);
+const shownProfile = shallowRef<Profile | null>(null);
+const removingProfile = shallowRef<Profile | null>(null);
 
 async function goBack() {
   shown.value = null;
   isWriting.value = false;
+  shownProfile.value = null;
   await nextTick(); // A hidden field cannot take the focus.
   list.value?.focus();
 }
@@ -38,10 +42,10 @@ function replace() {
   if (answer) void skills.add(answer.skill, answer.details, true);
 }
 
-function accept() {
-  const answer = skills.doubted;
-  skills.doubted = null;
-  if (answer) void skills.add(answer.skill, answer.details);
+function removeProfile() {
+  if (removingProfile.value) skills.removeProfile(removingProfile.value.id);
+  removingProfile.value = null;
+  void goBack();
 }
 
 function showMade(skill: ProjectSkill | null) {
@@ -55,8 +59,21 @@ skills.refresh();
 <template>
   <div>
     <!-- Stays in place, so that the search and the position in the list do too. -->
-    <SkillList v-show="!shown && !isWriting" ref="list" @show="shown = $event" @write="isWriting = true" />
+    <SkillList
+      v-show="!shown && !isWriting && !shownProfile"
+      ref="list"
+      @show="shown = $event"
+      @write="isWriting = true"
+      @profile="shownProfile = $event"
+    />
     <NewSkill v-if="isWriting" @close="goBack" @made="showMade" />
+    <SkillProfile
+      v-else-if="shownProfile"
+      :key="shownProfile.id"
+      :profile="shownProfile"
+      @close="goBack"
+      @remove="removingProfile = shownProfile"
+    />
     <SkillPage
       v-else-if="shown"
       :key="'places' in shown ? shown.places[0] : `${shown.source}/${shown.skillId}`"
@@ -85,14 +102,29 @@ skills.refresh();
     </ConfirmDialog>
     <ConfirmDialog
       v-if="skills.doubted"
-      title="Add this skill anyway?"
+      :title="
+        skills.doubted.length === 1 ? 'Add this skill anyway?' : `Add these ${skills.doubted.length} skills anyway?`
+      "
       confirm-label="Add anyway"
       is-danger
-      @confirm="accept"
+      @confirm="skills.acceptDoubted"
       @cancel="skills.doubted = null"
     >
-      <strong>{{ skills.doubted.skill.name }}</strong> did not pass a security check on skills.sh:
-      {{ skills.doubted.failed.map(({ provider }) => provider).join(", ") }}. Open the skill to read why.
+      A security check on skills.sh failed. Open a skill to read why.
+      <template v-for="{ skill, failed } in skills.doubted" :key="`${skill.source}/${skill.skillId}`">
+        <br /><strong>{{ skill.name }}</strong
+        >: {{ failed.map(({ provider }) => provider).join(", ") }}
+      </template>
+    </ConfirmDialog>
+    <ConfirmDialog
+      v-if="removingProfile"
+      title="Delete this profile?"
+      confirm-label="Delete"
+      is-danger
+      @confirm="removeProfile"
+      @cancel="removingProfile = null"
+    >
+      <strong>{{ removingProfile.name || "Untitled profile" }}</strong> goes. Its skills stay in your projects.
     </ConfirmDialog>
     <ConfirmDialog
       v-if="removing"
