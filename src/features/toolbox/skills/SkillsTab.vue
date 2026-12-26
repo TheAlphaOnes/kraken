@@ -65,6 +65,7 @@ skills.refresh();
       @show="shown = $event"
       @write="isWriting = true"
       @profile="shownProfile = $event"
+      @remove="removing = $event"
     />
     <NewSkill v-if="isWriting" @close="goBack" @made="showMade" />
     <SkillProfile

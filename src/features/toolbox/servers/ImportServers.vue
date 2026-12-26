@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { ArrowLeft, Magnifier } from "reicon-vue";
+import { ArrowLeft, CheckCircle, Magnifier } from "reicon-vue";
 import { storeToRefs } from "pinia";
 import { hasMainModifier, shortcutLabel } from "../../../lib/platform";
 import Button from "../../../ui/Button.vue";
 import CheckBox from "../../../ui/CheckBox.vue";
 import IconButton from "../../../ui/IconButton.vue";
+import { inGroups } from "../../../ui/list-groups";
 import { useProjectStore } from "../../project/project-store";
 import { serversApi, type FoundServer } from "./api";
 import { useServersStore } from "./servers-store";
@@ -28,10 +29,15 @@ const isBusy = shallowRef(false);
 const canChoose = (server: FoundServer) => !server.problem && !server.isKnown;
 const shown = computed(() => {
   const wanted = query.value.trim().toLowerCase();
-  return (found.value ?? []).filter(({ name, line, sources }) =>
-    `${name} ${line} ${sources.join(" ")}`.toLowerCase().includes(wanted),
+  return (
+    (found.value ?? [])
+      .filter(({ name, line, sources }) => `${name} ${line} ${sources.join(" ")}`.toLowerCase().includes(wanted))
+      .map((server) => ({ ...server, group: server.isKnown ? "In your list already" : "Can be imported" }))
+      // Here the user looks for what is missing.
+      .sort((a, b) => Number(a.isKnown) - Number(b.isKnown))
   );
 });
+const groups = computed(() => inGroups(shown.value));
 const active = shallowRef(0);
 watch(query, () => (active.value = 0));
 watch(active, () => list.value?.querySelector("[data-active=true]")?.scrollIntoView({ block: "nearest" }), {
@@ -122,30 +128,37 @@ onMounted(() => {
       aria-multiselectable="true"
       @mousedown.prevent
     >
-      <div
-        v-for="(server, i) in shown"
-        :id="`${id}-${i}`"
-        :key="server.key"
-        class="entry server"
-        :class="{ active: i === active, off: !canChoose(server) }"
-        :data-active="i === active"
-        role="option"
-        :aria-selected="chosen.has(server.key)"
-        :aria-disabled="!canChoose(server)"
-        @mousemove="active = i"
-        @click="toggle(server)"
-      >
-        <CheckBox
-          tabindex="-1"
-          :aria-label="server.name"
-          :disabled="!canChoose(server)"
-          :on="chosen.has(server.key)"
-          @click.stop
-          @toggle="toggle(server)"
-        />
-        <span class="name">{{ server.name }}</span>
-        <span class="line" :title="server.problem ?? server.line">{{ server.problem ?? server.line }}</span>
-        <span class="age">{{ server.isKnown ? "Already here" : server.sources.join(", ") }}</span>
+      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
+        <p class="heading-of" role="presentation">{{ group.title }}</p>
+        <div :class="{ there: group.rows[0].row.isKnown }" role="presentation">
+          <div
+            v-for="{ row: server, index } in group.rows"
+            :id="`${id}-${index}`"
+            :key="server.key"
+            class="entry server"
+            :class="{ active: index === active, off: !canChoose(server) }"
+            :data-active="index === active"
+            role="option"
+            :aria-selected="chosen.has(server.key)"
+            :aria-disabled="!canChoose(server)"
+            @mousemove="active = index"
+            @click="toggle(server)"
+          >
+            <CheckCircle v-if="server.isKnown" class="there-mark" :size="14" aria-hidden="true" />
+            <CheckBox
+              v-else
+              tabindex="-1"
+              :aria-label="server.name"
+              :disabled="!canChoose(server)"
+              :on="chosen.has(server.key)"
+              @click.stop
+              @toggle="toggle(server)"
+            />
+            <span class="name">{{ server.name }}</span>
+            <span class="line" :title="server.problem ?? server.line">{{ server.problem ?? server.line }}</span>
+            <span class="age">{{ server.sources.join(", ") }}</span>
+          </div>
+        </div>
       </div>
       <p v-if="!found" class="note" role="status">Reading the settings of your agents…</p>
       <p v-else-if="found.length === 0" class="note">Your agents have no servers of their own.</p>
@@ -168,6 +181,7 @@ onMounted(() => {
 </template>
 
 <style scoped src="../../../ui/list-page.css"></style>
+<style scoped src="../../../ui/list-groups.css"></style>
 <style scoped src="./server-step.css"></style>
 <style scoped>
 .server {
@@ -181,6 +195,11 @@ onMounted(() => {
   color: var(--text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* As wide as the box to check, so that the names are in one line. */
+.there-mark {
+  margin-inline: 1px;
 }
 
 .off :is(.name, .line) {

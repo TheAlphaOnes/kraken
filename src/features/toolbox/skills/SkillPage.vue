@@ -11,7 +11,7 @@ import MarkdownText from "../../../ui/markdown/MarkdownText.vue";
 import { projectApi } from "../../project/api";
 import { baseName, useProjectStore } from "../../project/project-store";
 import { skillsApi, type Audit, type ProjectSkill, type SkillDetails, type SkillId } from "./skills-api";
-import { textOf, useSkillsStore } from "./skills-store";
+import { keyOf, textOf, useSkillsStore } from "./skills-store";
 
 /** All there is to know about one skill, before and after it is added. */
 const { skill } = defineProps<{ skill: ProjectSkill | (SkillId & { name: string; installs?: number }) }>();
@@ -38,7 +38,7 @@ const origin = computed(() =>
 );
 const installed = computed(() => local.value ?? (origin.value ? skills.installed(origin.value) : undefined));
 const canUpdate = computed(() => !!installed.value && skills.hasUpdate(installed.value));
-const isBusy = computed(() => skills.busy === skill.skillId);
+const isBusy = computed(() => skills.busy === keyOf(skill));
 const isFavorite = computed(() => !!origin.value && !!skills.favorite(origin.value));
 
 async function load() {

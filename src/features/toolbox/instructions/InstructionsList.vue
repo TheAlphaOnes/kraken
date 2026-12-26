@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Magnifier } from "reicon-vue";
+import { Check, CheckCircle, Magnifier } from "reicon-vue";
 import { hasMainModifier, isMac } from "../../../lib/platform";
+import { inGroups } from "../../../ui/list-groups";
 import { useProjectStore } from "../../project/project-store";
 import { AGENTS, CLAUDE, useInstructionsStore, type FileName, type Template } from "./instructions-store";
 
@@ -21,6 +22,10 @@ interface Row {
   name: string;
   line: string;
   shows: FileName | Template;
+  /** A file of the project. */
+  isOwn?: boolean;
+  /** The file is there. */
+  isThere?: boolean;
   isUnsaved?: boolean;
   /** What the button of the row does. */
   action?: { label: string; run: () => unknown };
@@ -43,10 +48,12 @@ const rows = computed<Row[]>(() => {
   const add = (name: FileName, line: string, action?: Row["action"]) =>
     own.push({
       key: name,
-      group: "In this project",
+      group: `In ${projects.project?.name ?? "this project"}`,
       name,
       line,
       shows: name,
+      isOwn: true,
+      isThere: !!files[name],
       isUnsaved: !!instructions.draft(name),
       action,
     });
@@ -75,6 +82,8 @@ const rows = computed<Row[]>(() => {
   });
   return [...own, ...templates].filter(({ name, line }) => `${name} ${line}`.toLowerCase().includes(words.value));
 });
+
+const groups = computed(() => inGroups(rows.value));
 
 const activeKey = shallowRef("");
 const activeIndex = computed(() =>
@@ -141,34 +150,42 @@ onMounted(focus);
 
     <!-- Pressing the mouse here must not take the focus out of the search. -->
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Instructions" @mousedown.prevent>
-      <template v-for="(row, i) in rows" :key="row.key">
-        <p v-if="row.group !== rows[i - 1]?.group" class="group" role="presentation">{{ row.group }}</p>
-        <div
-          :id="`${id}-${i}`"
-          class="entry"
-          :class="{ active: i === activeIndex }"
-          role="option"
-          :aria-selected="i === activeIndex"
-          @mousemove="activeKey = row.key"
-          @click="emit('show', row.shows)"
-        >
-          <span class="name">{{ row.name }}</span>
-          <span class="title line">{{ row.line }}</span>
-          <span v-if="row.isUnsaved" class="age">Not saved</span>
-          <span v-if="row.isUsed" class="age">In this project</span>
-          <button
-            v-if="row.action"
-            type="button"
-            class="action"
-            tabindex="-1"
-            :disabled="instructions.isBusy"
-            :aria-label="`${row.action.label}: ${row.name}`"
-            @click.stop="row.action.run()"
+      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
+        <p class="heading-of" role="presentation">{{ group.title }}</p>
+        <div :class="{ there: group.rows[0].row.isOwn }" role="presentation">
+          <div
+            v-for="{ row, index } in group.rows"
+            :id="`${id}-${index}`"
+            :key="row.key"
+            class="entry"
+            :class="{ active: index === activeIndex }"
+            role="option"
+            :aria-selected="index === activeIndex"
+            @mousemove="activeKey = row.key"
+            @click="emit('show', row.shows)"
           >
-            {{ row.action.label }}
-          </button>
+            <template v-if="row.isOwn">
+              <CheckCircle v-if="row.isThere" class="there-mark" :size="14" aria-hidden="true" />
+              <span v-else class="missing" />
+            </template>
+            <span class="name">{{ row.name }}</span>
+            <span class="title line">{{ row.line }}</span>
+            <span v-if="row.isUnsaved" class="age">Not saved</span>
+            <span v-if="row.isUsed" class="is-there"><Check :size="12" aria-hidden="true" />In use</span>
+            <button
+              v-if="row.action"
+              type="button"
+              class="action"
+              tabindex="-1"
+              :disabled="instructions.isBusy"
+              :aria-label="`${row.action.label}: ${row.name}`"
+              @click.stop="row.action.run()"
+            >
+              {{ row.action.label }}
+            </button>
+          </div>
         </div>
-      </template>
+      </div>
       <p v-if="rows.length === 0" class="note">
         {{ words ? `Nothing matches “${query.trim()}”.` : "No templates yet. Write one, and use it in every project." }}
       </p>
@@ -194,6 +211,7 @@ onMounted(focus);
 </template>
 
 <style scoped src="../../../ui/list-page.css"></style>
+<style scoped src="../../../ui/list-groups.css"></style>
 <style scoped>
 .page {
   padding-top: var(--space-3);
@@ -206,7 +224,7 @@ onMounted(focus);
   padding-inline: 10px;
   border: 0;
   border-radius: var(--radius-medium);
-  background: none;
+  background: var(--bg-hover);
   color: var(--text-primary);
   font: inherit;
   font-size: 12px;
@@ -216,7 +234,6 @@ onMounted(focus);
 }
 
 .new {
-  background: var(--bg-hover);
   color: var(--text-secondary);
 }
 
@@ -230,15 +247,14 @@ onMounted(focus);
   pointer-events: none;
 }
 
-.group {
-  margin: 0;
-  padding: var(--space-4) var(--space-3) var(--space-1);
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.group:first-child {
-  padding-top: var(--space-2);
+/* An empty ring where the check of a file is. */
+.missing {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-inline: 1px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 50%;
 }
 
 .name {
