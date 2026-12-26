@@ -1,21 +1,24 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
-import { ArrowUp, Clock, Edit, X } from "reicon-vue";
+import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
+import { Clock } from "reicon-vue";
 import { useClock } from "../../lib/clock";
 import Button from "../../ui/Button.vue";
-import IconButton from "../../ui/IconButton.vue";
+import { usePopup } from "../../ui/use-popup";
 import type { IdleRule } from "./chat-file";
 
-/** On top of the message box: what the agent looks at when nothing happens in the chat. */
+/** In the line above the message box: what the agent looks at when nothing happens in the chat. */
 const { rule, runsAt } = defineProps<{ rule?: IdleRule; runsAt?: number; canRun: boolean }>();
 const emit = defineEmits<{ set: [rule: IdleRule | undefined]; run: []; close: [] }>();
-/** It is written, and not only shown. */
+/** Its page is open. */
 const isWriting = defineModel<boolean>("isWriting", { required: true });
 
 const LONGEST = 24 * 60;
 const text = shallowRef("");
 const minutes = shallowRef<number | "">(5);
-const field = useTemplateRef<HTMLInputElement>("field");
+const id = useId();
+const root = useTemplateRef<HTMLElement>("root");
+const field = useTemplateRef<HTMLTextAreaElement>("field");
+const { isOpen, open, leave, handleFocusOut } = usePopup(root, () => emit("close"));
 const isValid = computed(
   () =>
     text.value.trim() !== "" &&
@@ -25,11 +28,11 @@ const isValid = computed(
 );
 
 const now = useClock(() => runsAt !== undefined);
-const wait = computed(() => {
-  if (!rule) return "";
-  if (runsAt === undefined) return `after ${rule.minutes} min idle`;
+const summary = computed(() => {
+  if (!rule) return "When idle";
+  if (runsAt === undefined) return `Idle ${rule.minutes} min`;
   const seconds = Math.max(0, Math.ceil((runsAt - now.value) / 1000));
-  return `in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return `Idle in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 });
 
 function write() {
@@ -40,110 +43,113 @@ function write() {
 function save() {
   if (!isValid.value) return;
   emit("set", { text: text.value.trim(), minutes: Number(minutes.value) });
-  close();
+  leave();
 }
 
-function close() {
-  isWriting.value = false;
-  emit("close");
+/** Not the Enter that ends a word of an input method. */
+function saveByKey(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  save();
+}
+
+function run() {
+  emit("run");
+  leave();
 }
 
 function remove() {
   emit("set", undefined);
-  close();
+  leave();
 }
 
-// Also when the command opens it while the rule shows.
+// The command opens it too.
 watch(
   isWriting,
-  async (isOpen) => {
-    if (!isOpen) return;
+  async (isShown) => {
+    if (!isShown) return;
     write();
+    open();
     await nextTick();
     field.value?.focus();
   },
   { immediate: true },
 );
+watch(isOpen, (isShown) => (isWriting.value = isShown));
 </script>
 
 <template>
-  <form v-if="isWriting" class="idle writing" @submit.prevent="save" @keydown.esc.stop.prevent="close">
-    <Clock class="icon" :size="14" aria-hidden="true" />
-    <input
-      ref="field"
-      v-model="text"
-      class="field text"
-      type="text"
-      placeholder="If the feature is done, build and install"
-      aria-label="What the agent does when idle, and on what condition"
-      autocomplete="off"
-    />
-    <label class="time">
-      after
-      <input v-model.number="minutes" class="field minutes" type="number" min="1" :max="LONGEST" aria-label="Minutes" />
-      min idle
-    </label>
-    <Button class="save" type="submit" :disabled="!isValid">Save</Button>
-    <IconButton small :icon="X" label="Cancel" @click="close" />
-  </form>
-  <div v-else-if="rule" class="idle">
-    <Clock class="icon" :size="14" aria-hidden="true" />
-    <span class="text shown" :title="rule.text">{{ rule.text }}</span>
-    <span class="time">{{ wait }}</span>
-    <IconButton v-if="canRun" small :icon="ArrowUp" label="Ask the agent now" @click="emit('run')" />
-    <IconButton small :icon="Edit" label="Edit" @click="isWriting = true" />
-    <IconButton small :icon="X" label="Remove" @click="remove" />
+  <div ref="root" class="picker idle" @focusout="handleFocusOut" @keydown.esc.stop.prevent="leave">
+    <button
+      type="button"
+      class="quiet"
+      :aria-expanded="isOpen"
+      :aria-controls="id"
+      :title="rule ? `When idle: ${rule.text}` : undefined"
+      @click="isOpen ? leave() : (isWriting = true)"
+    >
+      <Clock :size="14" aria-hidden="true" />
+      {{ summary }}
+    </button>
+    <Transition name="menu">
+      <form v-if="isOpen" :id="id" class="menu" aria-label="When idle" @submit.prevent="save">
+        <textarea
+          ref="field"
+          v-model="text"
+          class="field text"
+          rows="3"
+          placeholder="If the feature is done, build and install"
+          aria-label="What the agent does when idle, and on what condition"
+          @keydown.enter.exact="saveByKey"
+        />
+        <div class="row">
+          <label class="time">
+            After
+            <input
+              v-model.number="minutes"
+              class="field minutes"
+              type="number"
+              min="1"
+              :max="LONGEST"
+              aria-label="Minutes"
+            />
+            min idle
+          </label>
+          <template v-if="rule">
+            <button type="button" class="quiet" @click="remove">Remove</button>
+            <button v-if="canRun" type="button" class="quiet" @click="run">Ask now</button>
+          </template>
+          <Button class="save" type="submit" :disabled="!isValid">Save</Button>
+        </div>
+      </form>
+    </Transition>
   </div>
 </template>
 
+<style scoped src="../../ui/picker-menu.css"></style>
 <style scoped>
 .idle {
-  display: flex;
-  align-items: center;
-  min-height: 28px;
-  margin-bottom: var(--space-1);
-  padding: 0 0 var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--border-default);
-  color: var(--text-secondary);
-  font-size: var(--text-small);
-}
-
-/* In a narrow chat the time goes below the text. */
-.writing {
-  flex-wrap: wrap;
-}
-
-.writing .text {
-  flex-basis: 160px;
-}
-
-.icon {
   flex: none;
-  margin-right: var(--space-2);
-  color: var(--text-tertiary);
+  margin-left: auto;
 }
 
-.text {
-  flex: 1;
-  min-width: 0;
+/* Only the first one goes to the end of the line. */
+.idle ~ :deep(*) {
+  margin-left: 0;
 }
 
-.shown {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.time {
+.quiet {
   flex: none;
-  margin-inline: auto var(--space-2);
-  padding-left: var(--space-2);
-  color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
+.menu {
+  right: 0;
+  width: min(360px, 100cqw - 2 * var(--space-6));
+  transform-origin: bottom right;
+}
+
 .field {
-  height: 24px;
   padding: 0;
   border: 0;
   outline: none;
@@ -156,8 +162,31 @@ watch(
   color: var(--text-tertiary);
 }
 
+.text {
+  display: block;
+  width: 100%;
+  padding: var(--space-2);
+  line-height: 20px;
+  resize: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+}
+
+.time {
+  margin-right: auto;
+  padding-left: var(--space-2);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .minutes {
   width: 40px;
+  height: 24px;
   border-radius: var(--radius-small);
   background: var(--bg-selected);
   text-align: center;
@@ -173,6 +202,7 @@ watch(
 }
 
 .save {
-  height: 24px;
+  --control-size: 28px;
+  --hit-target: 28px;
 }
 </style>

@@ -431,6 +431,18 @@ function startNew() {
         {{ chats.error }}
       </p>
       <p v-if="drafts.error" class="notice problem" role="alert">{{ drafts.error }}</p>
+      <WaitingMessages
+        v-if="chat.isLoaded && chat.queue.length > 0"
+        :messages="chat.queue"
+        :steering="chat.steering"
+        :is-working="chat.isWorking"
+        :can-take-back="agent.canTakeBack"
+        @assign="(id, button) => openAssignMenu(button, id)"
+        @send="chats.sendNow(chat.id, $event)"
+        @move-up="chats.moveWaitingUp(chat.id, $event)"
+        @edit="editWaiting"
+        @remove="chats.replaceWaiting(chat.id, $event, null)"
+      />
       <div class="facts">
         <WorkspaceRow
           v-if="chat.isLoaded && isInFolder"
@@ -441,6 +453,16 @@ function startNew() {
         />
         <!-- Its feet stand on the message box, which begins below the space of the line. -->
         <CatPerch v-if="!isAside && chat.isLoaded" place="message" :drop="6" />
+        <IdleRuleNote
+          v-if="chat.isLoaded && (chat.idleRule || isWritingRule)"
+          v-model:is-writing="isWritingRule"
+          :rule="chat.idleRule"
+          :runs-at="chat.idleAt"
+          :can-run="chats.canRunIdleRule(chat)"
+          @set="chats.setIdleRule(chat.id, $event)"
+          @run="chats.runIdleRule(chat.id)"
+          @close="composer?.focus()"
+        />
         <button v-if="chat.browser" type="button" class="browser" @click="pages.isBrowserShown = true">
           <Globe :size="14" aria-hidden="true" />
           Browser
@@ -486,28 +508,6 @@ function startNew() {
           :chat="chat"
           :from="chat.editing.id"
           @cancel="stopEditing"
-        />
-        <IdleRuleNote
-          v-if="chat.idleRule || isWritingRule"
-          v-model:is-writing="isWritingRule"
-          :rule="chat.idleRule"
-          :runs-at="chat.idleAt"
-          :can-run="chats.canRunIdleRule(chat)"
-          @set="chats.setIdleRule(chat.id, $event)"
-          @run="chats.runIdleRule(chat.id)"
-          @close="composer?.focus()"
-        />
-        <WaitingMessages
-          v-if="chat.queue.length > 0"
-          :messages="chat.queue"
-          :steering="chat.steering"
-          :is-working="chat.isWorking"
-          :can-take-back="agent.canTakeBack"
-          @assign="(id, button) => openAssignMenu(button, id)"
-          @send="chats.sendNow(chat.id, $event)"
-          @move-up="chats.moveWaitingUp(chat.id, $event)"
-          @edit="editWaiting"
-          @remove="chats.replaceWaiting(chat.id, $event, null)"
         />
       </Composer>
       <AssignMenu v-if="assignMenu" :chat="chat" v-bind="assignMenu" @choose="assign" @close="closeAssignMenu" />
