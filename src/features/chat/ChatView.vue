@@ -80,7 +80,7 @@ const limits = useLimitsStore();
 const drafts = useDraftStore();
 
 const agent = computed(() => agents.agentOf(chat.setup));
-watch(agent, limits.load, { immediate: true });
+watch(agent, (current) => limits.load(current), { immediate: true });
 const limit = computed(() => limits.tightest(agent.value));
 
 const view = useTemplateRef<HTMLElement>("view");

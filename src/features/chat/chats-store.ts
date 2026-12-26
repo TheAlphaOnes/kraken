@@ -122,6 +122,8 @@ const FILES_DELAY = 700;
 const LIMIT_CHECK = 15_000;
 /** After a limit ends, because clocks differ. */
 const LIMIT_REST = 30_000;
+/** A limit that ended while the app was closed: for so long the user still expects the agent to go on. */
+const LIMIT_EXPECTED = 12 * 3_600_000;
 
 /** The chats of each project, in `.kraken/chats`. A reply goes on while another chat is open. */
 export const useChatsStore = defineStore("chats", () => {
@@ -289,8 +291,7 @@ export const useChatsStore = defineStore("chats", () => {
         add(project, {
           id: name,
           ...rest,
-          // One that passed while the app was closed waits for the user, who may not expect it any more.
-          goesOnAt: goesOnAt && goesOnAt > Date.now() ? goesOnAt : undefined,
+          goesOnAt: goesOnAt && goesOnAt > Date.now() - LIMIT_EXPECTED ? goesOnAt : undefined,
           setup,
           // None outlives the app.
           savedSubagents: subagents.map((one) => (one.status === "running" ? { ...one, status: "failed" } : one)),
@@ -506,8 +507,12 @@ export const useChatsStore = defineStore("chats", () => {
   function setUp(id: string, setup: Setup): void {
     const chat = all.get(id);
     if (!chat) return;
-    // Another agent has other limits.
-    if (chat.setup.agent !== setup.agent) chat.goesOnAt = undefined;
+    if (chat.setup.agent !== setup.agent) {
+      // Another agent has other limits. The one that reached its limit still goes on when it is chosen again.
+      const last = chat.messages[chat.messages.length - 1];
+      const until = last?.role === "agent" && last.agent === agents.agentOf(setup).name ? last.limitedUntil : undefined;
+      chat.goesOnAt = until && useSettingsStore().goesOnAfterLimits ? until + LIMIT_REST : undefined;
+    }
     chat.setup = setup;
     // The next message is for this choice, and not for the reply that runs with the last one.
     if (chat.isWorking) closed.add(id);
@@ -1035,7 +1040,10 @@ export const useChatsStore = defineStore("chats", () => {
       message.status = abort.signal.aborted ? "stopped" : "failed";
       if (message.status === "failed") message.error = reason instanceof Error ? reason.message : String(reason);
       // Something else can go wrong while a limit is reached.
-      const reset = message.status === "failed" && /limit/i.test(message.error ?? "") && limits.resetOf(agentInCharge);
+      const isLimit = message.status === "failed" && /limit|quota|exhausted/i.test(message.error ?? "");
+      // Not every agent tells its limits while it answers.
+      if (isLimit && !limits.resetOf(agentInCharge)) await limits.load(agentInCharge, true);
+      const reset = isLimit && limits.resetOf(agentInCharge);
       if (reset) {
         message.limitedUntil = reset;
         if (useSettingsStore().goesOnAfterLimits) chat.goesOnAt = reset + LIMIT_REST;

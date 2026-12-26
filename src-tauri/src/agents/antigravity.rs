@@ -1,13 +1,20 @@
 //! Google Antigravity, through the Agent Client Protocol.
 //! <https://antigravity.google/docs/ide/extensions/acp/>
 
+use std::{path::Path, time::Duration};
+
+use serde_json::Value;
+
 use super::{
     acp::{self, Acp, Dialect},
     child_files::ChildFiles,
     credit::Credit,
     driver::Driver,
+    iso_time,
+    protocol::{LimitWindow, Limits, list, text},
     tasks::logs::Logs,
 };
+use crate::project::run_program;
 
 pub fn driver() -> Driver {
     Driver {
@@ -30,13 +37,44 @@ pub fn driver() -> Driver {
         },
         listing: acp::listing,
         offer: acp::offer,
-        limits: None,
+        limits: Some(limits),
         history: None,
         past: acp::past_sessions,
         recall: acp::recall,
         task_logs: Some(|_| Some(Logs::Antigravity(std::env::home_dir()?.join(".gemini")))),
         one_shot: None,
     }
+}
+
+/// Its own `/usage` command, which asks no model and leaves no session.
+fn limits(driver: &Driver, root: &Path) -> Result<Limits, String> {
+    let mut command = driver.program(root)?;
+    command.args(["--no-server", "--print", "/usage", "--output-format", "json"]);
+    let output = run_program(&driver.name, &mut command, Some(Duration::from_secs(30)), b"")?;
+    let answer = serde_json::from_slice(&output).map_err(|error| format!("Its answer could not be read: {error}"))?;
+    Ok(read_limits(&answer))
+}
+
+fn read_limits(answer: &Value) -> Limits {
+    let windows = list(answer, "/command/data/groups")
+        .iter()
+        .flat_map(|group| list(group, "/buckets").iter().map(move |bucket| (text(group, "/name"), bucket)))
+        .filter_map(|(group, bucket)| {
+            let left = bucket["remaining_fraction"].as_f64()?;
+            let span = match text(bucket, "/window") {
+                "weekly" => "7 days",
+                _ => text(bucket, "/name").trim_end_matches(" Remaining"),
+            };
+            Some(LimitWindow {
+                id: text(bucket, "/id").to_owned(),
+                name: format!("{span}, {}", group.trim_end_matches(" Models")),
+                used: (1.0 - left) * 100.0,
+                resets_at: iso_time::millis(text(bucket, "/reset_time")),
+                is_reached: left <= 0.0,
+            })
+        })
+        .collect();
+    Limits { plan: None, windows }
 }
 
 struct Antigravity;
@@ -61,6 +99,28 @@ mod tests {
         super::protocol::{Event, Output, Prompt, Protocol, ToolKind},
         *,
     };
+
+    #[test]
+    fn reads_what_is_left_of_the_plan() {
+        let bucket = |id: &str, window: &str, left: Value| {
+            json!({ "id": id, "name": "Weekly Limit Remaining", "window": window, "remaining_fraction": left, "reset_time": "1970-01-01T00:00:01Z" })
+        };
+        let buckets = [bucket("a", "weekly", json!(0.75)), bucket("b", "new", json!(0)), bucket("c", "weekly", Value::Null)];
+        let answer = json!({ "command": { "data": { "groups": [{ "name": "Gemini Models", "buckets": buckets }] } } });
+        let limits = read_limits(&answer);
+        let short: Vec<_> = limits.windows.iter().map(|w| (w.name.as_str(), w.used, w.resets_at, w.is_reached)).collect();
+        assert_eq!(short, [("7 days, Gemini", 25.0, Some(1000), false), ("Weekly Limit, Gemini", 100.0, Some(1000), true)]);
+        assert!(read_limits(&json!({ "response": "No quota" })).windows.is_empty());
+    }
+
+    /// Asks no model: `cargo test limits_of_the_installed -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs Antigravity on this machine"]
+    fn limits_of_the_installed_one() {
+        let limits = limits(&driver(), &std::env::temp_dir()).unwrap();
+        println!("{limits:?}");
+        assert!(!limits.windows.is_empty());
+    }
 
     /// The shapes are from the tests of T3 Code, because it was never run here.
     fn running() -> Acp {

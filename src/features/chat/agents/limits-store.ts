@@ -27,10 +27,11 @@ export const useLimitsStore = defineStore("limits", () => {
   const now = shallowRef(Date.now());
   window.setInterval(() => (now.value = Date.now()), 30_000);
 
-  async function load({ id }: Agent): Promise<void> {
+  /** `isUrgent` asks again, also when the last answer is fresh. */
+  async function load({ id }: Agent, isUrgent = false): Promise<void> {
     const project = projects.openPath;
     const before = known[id];
-    if (!project || before?.isLoading || (before && Date.now() - before.askedAt < FRESH)) return;
+    if (!project || before?.isLoading || (!isUrgent && before && Date.now() - before.askedAt < FRESH)) return;
     known[id] = { limits: before?.limits, isLoading: true, askedAt: Date.now() };
     try {
       known[id] = { limits: await agentApi.limits(project, id), isLoading: false, askedAt: Date.now() };
