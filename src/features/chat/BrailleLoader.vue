@@ -62,13 +62,18 @@ if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
 </script>
 
 <template>
-  <span class="loader" aria-hidden="true">{{ text }}</span>
+  <span class="loader" :class="{ waits: rhythm === 'wait' }" aria-hidden="true">{{ text }}</span>
 </template>
 
 <style scoped>
 .loader {
   flex: none;
+  color: var(--text-running);
   font-family: var(--font-mono);
   line-height: 1;
+}
+
+.waits {
+  color: var(--text-warning);
 }
 </style>

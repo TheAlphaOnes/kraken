@@ -1094,7 +1094,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
 .left-running {
   flex: none;
   margin-right: 6px;
-  color: var(--text-tertiary);
+  color: var(--text-running);
 }
 
 /* A session: its agent and name, then the project below the name. The names are
@@ -1303,12 +1303,11 @@ button .project-name[title]:hover {
 /* States */
 
 .waiting {
-  color: var(--accent-text);
+  color: var(--text-warning);
   font-size: 12px;
 }
 
 .working {
-  color: var(--text-secondary);
   font-size: 12px;
 }
 

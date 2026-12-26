@@ -51,7 +51,7 @@ const task = computed<UserMessage>(() => ({
       <h1 class="title" :title="subagent.task">{{ subagent.task }}</h1>
       <span class="facts">
         <span v-if="setup" class="setup">{{ setup }}</span>
-        <span v-if="isRunning" class="running" role="img" aria-label="Working"><BrailleLoader rhythm="swim" /></span>
+        <span v-if="isRunning" role="img" aria-label="Working"><BrailleLoader rhythm="swim" /></span>
         <span v-else-if="subagent.status === 'failed'" class="failed">Failed</span>
         <span v-else>Done</span>
       </span>
@@ -133,10 +133,6 @@ const task = computed<UserMessage>(() => ({
 }
 
 .setup,
-.running {
-  color: var(--text-secondary);
-}
-
 .failed {
   color: var(--text-danger);
 }
