@@ -120,6 +120,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 A new agent is one file in `src-tauri/src/agents/`, one entry in `driver.rs` there, and one entry in `src/features/chat/agents/index.ts`.
 
+## Credits
+
+The cat is the classic Neko, with the drawings of [oneko.js](https://github.com/adryd325/oneko.js) ([MIT](public/licenses/neko.txt)).
+
 ## License
 
 KrakenCode is source-available. You may read, fork and change the code for your own use, and contribute back. You may not sell it, repackage it, publish builds of it or use it commercially without written permission. The full terms are in [LICENSE](LICENSE).
