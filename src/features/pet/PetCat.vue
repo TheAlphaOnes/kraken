@@ -10,14 +10,16 @@ import { usePetStore } from "./pet-store";
  * What it does tells how the chat stands: it strolls while the agent works, looks up when the agent needs the user,
  * washes when the reply is done, and then sleeps. The user can carry it to another place, which is its home then.
  */
-const { mood, chat, hasMessageBox } = defineProps<{
+const { mood, chat, view } = defineProps<{
   mood: "works" | "asks" | "rests";
   /** The id of the chat that the mood is of. */
   chat: string | undefined;
-  /** False as soon as the view with the message box begins to leave. */
-  hasMessageBox: boolean;
+  /** The view in the center. It changes as soon as the one before begins to leave. */
+  view: string;
 }>();
 
+/** The places that leave with their view. */
+const VIEW_OF: Partial<Record<CatPlace, string>> = { message: "agent", title: "agent", tabs: "editor" };
 /** A drawing is this wide and high, in CSS pixels. */
 const SIZE = 32;
 /** With less room it stays away. */
@@ -90,7 +92,7 @@ const spots = new Map<CatPlace, number>();
 const perch = computed(() => (on.value ? perches.get(on.value) : undefined));
 const available = computed(() =>
   [...perches]
-    .filter(([place, { room }]) => room >= LEAST_ROOM && (place !== "message" || hasMessageBox))
+    .filter(([place, { room }]) => room >= LEAST_ROOM && (VIEW_OF[place] ?? view) === view)
     .map(([place]) => place),
 );
 const farthest = (place = on.value) => Math.max(0, ((place && perches.get(place)?.room) ?? 0) - SIZE);
@@ -480,6 +482,8 @@ onBeforeUnmount(() => {
   background: url("../../assets/neko/neko.gif") no-repeat;
   image-rendering: pixelated;
   cursor: grab;
+  /* Also in a line that lets the pointer through, to move the window. */
+  pointer-events: auto;
   touch-action: none;
   transition: transform 110ms linear;
 }

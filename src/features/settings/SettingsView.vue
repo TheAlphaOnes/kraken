@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
-import { Magnifier } from "reicon-vue";
+import { ChevronDown, Magnifier } from "reicon-vue";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
@@ -9,6 +9,7 @@ import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import ContextMenu from "../../ui/ContextMenu.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
@@ -26,10 +27,14 @@ const PLACES = [
 ] as const;
 
 const CAT_HOMES = [
-  { value: "message", label: "Message box" },
-  { value: "bar", label: "Bottom bar" },
-  { value: "left", label: "Left" },
-  { value: "right", label: "Right" },
+  { value: "message", label: "On the message box" },
+  { value: "title", label: "Beside the title of the chat" },
+  { value: "bar", label: "In the bottom bar" },
+  { value: "tabs", label: "Beside the open files" },
+  { value: "name", label: "Beside the name of the app" },
+  { value: "sessions", label: "Above the sessions" },
+  { value: "left", label: "At the bottom left" },
+  { value: "right", label: "At the bottom right" },
 ] as const;
 
 const ROWS = {
@@ -41,7 +46,10 @@ const ROWS = {
     title: "Cat",
     description: "It strolls while an agent works, and looks up when one needs you.",
   },
-  catPlace: { title: "Where it lives", description: "You can also pick it up and drop it there." },
+  catPlace: {
+    title: "Where it lives",
+    description: "You can also pick it up and drop it there. While its place is not in view, it goes to another one.",
+  },
   credits: {
     title: "Credit KrakenCode",
     description: "As co-author of commits and pull requests, in new chats.",
@@ -98,6 +106,22 @@ const settings = useSettingsStore();
 const agents = useAgentsStore();
 const query = shallowRef("");
 const confirmingReset = shallowRef(false);
+
+const catHome = computed(() => CAT_HOMES.find(({ value }) => value === settings.catPlace)?.label);
+const catItems = CAT_HOMES.map(({ value, label }) => ({ label, run: () => (settings.catPlace = value) }));
+const catMenu = shallowRef<{ x: number; y: number } | null>(null);
+let catButton: HTMLElement | null = null;
+
+function chooseCatHome(event: MouseEvent) {
+  catButton = event.currentTarget as HTMLElement;
+  const { left, bottom } = catButton.getBoundingClientRect();
+  catMenu.value = { x: left, y: bottom + 4 };
+}
+
+function closeCatMenu(cancelled: boolean) {
+  catMenu.value = null;
+  if (cancelled) catButton?.focus();
+}
 
 const matches = (...texts: string[]) => texts.join(" ").toLowerCase().includes(query.value.trim().toLowerCase());
 
@@ -219,7 +243,17 @@ function restart() {
             <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
           </SettingRow>
           <SettingRow v-if="settings.cat" v-bind="ROWS.catPlace">
-            <ChoiceGroup v-model="settings.catPlace" :options="CAT_HOMES" :label="ROWS.catPlace.title" />
+            <Button aria-haspopup="menu" @click="chooseCatHome">
+              {{ catHome }}
+              <ChevronDown :size="12" aria-hidden="true" />
+            </Button>
+            <ContextMenu
+              v-if="catMenu"
+              v-bind="catMenu"
+              :items="catItems"
+              :label="ROWS.catPlace.title"
+              @close="closeCatMenu"
+            />
           </SettingRow>
         </div>
       </section>

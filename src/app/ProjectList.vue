@@ -39,6 +39,7 @@ import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
+import CatPerch from "../features/pet/CatPerch.vue";
 import { projectApi, type CloneSnapshot, type CloneStage, type Match, type ProjectInfo } from "../features/project/api";
 import { useCloneStore } from "../features/project/clone-store";
 import { searchChats } from "../features/project/kraken-api";
@@ -52,6 +53,8 @@ import IconButton from "../ui/IconButton.vue";
 import { useSidebarStore } from "./sidebar-store";
 import { useDraggedRows } from "./use-dragged-rows";
 
+/** The left sidebar is open. */
+const { isOpen } = defineProps<{ isOpen: boolean }>();
 /** The user wants to see a chat, or the project that is now open. */
 const emit = defineEmits<{ chat: []; project: [] }>();
 
@@ -578,6 +581,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
         </button>
         <template v-else>{{ filterName }}</template>
       </h2>
+      <CatPerch v-if="isOpen" place="sessions" />
       <span class="header-actions">
         <IconButton
           v-if="home && projects.length > 0"

@@ -368,6 +368,7 @@ function startNew() {
       <h1 class="title" :title="chat.title">
         {{ chat.isNaming ? "Finding a name…" : chat.title }}
       </h1>
+      <CatPerch place="title" />
       <span class="buttons">
         <IconButton :icon="Magnifier" label="Find in this chat" :shortcut="shortcutLabel('F')" @click="openFind()" />
         <IconButton :icon="Add" label="New chat" @click="startNew" />

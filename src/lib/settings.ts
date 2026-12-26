@@ -14,7 +14,7 @@ export interface ChosenModel {
 export const SEARCH_ENGINES = ["duckduckgo", "google", "bing", "brave"] as const;
 export type SearchEngine = (typeof SEARCH_ENGINES)[number];
 
-export const CAT_PLACES = ["message", "bar", "left", "right"] as const;
+export const CAT_PLACES = ["message", "title", "bar", "tabs", "name", "sessions", "left", "right"] as const;
 export type CatPlace = (typeof CAT_PLACES)[number];
 
 /** Where the agent of a chat works: the folder of the project, or a worktree that only this chat gets. */

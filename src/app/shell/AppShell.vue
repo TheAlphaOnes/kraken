@@ -9,12 +9,17 @@ import SidePanel from "./SidePanel.vue";
 import { useSidePanel } from "./side-panel";
 import { useWindowControls } from "./window-controls";
 
-/** `chat` has a right sidebar of its own width. */
-const { chat } = defineProps<{ chat?: string }>();
+const { chat, sizesPerChat } = defineProps<{
+  /** The open one. */
+  chat?: string;
+  /** Each chat has a right sidebar of its own width. */
+  sizesPerChat: boolean;
+}>();
+const emit = defineEmits<{ openChat: [id: string] }>();
 const activeView = defineModel<ViewId>("activeView", { required: true });
 
 const left = useSidePanel("left");
-const right = useSidePanel("right", () => chat);
+const right = useSidePanel("right", () => (sizesPerChat ? chat : undefined));
 const { open: leftOpen, width: leftWidth } = left;
 const { open: rightOpen, width: rightWidth } = right;
 
@@ -70,9 +75,9 @@ defineExpose({
       @reset-width="left.resetWidth"
     >
       <div class="panel-header" :class="{ 'beside-window-controls': isMac }" data-tauri-drag-region>
-        <slot name="left-header" />
+        <slot name="left-header" :is-open="leftOpen" />
       </div>
-      <div class="panel-body"><slot name="left" /></div>
+      <div class="panel-body"><slot name="left" :is-open="leftOpen" /></div>
       <div class="panel-footer"><SidebarFooter v-model:active-view="activeView" :is-open="leftOpen" /></div>
     </SidePanel>
 
@@ -85,8 +90,10 @@ defineExpose({
           :left-open="leftOpen"
           :right-open="rightOpen"
           :shortcuts="shortcuts"
+          :chat="chat"
           @toggle-left="left.toggle"
           @toggle-right="right.toggle"
+          @open-chat="emit('openChat', $event)"
         />
       </div>
     </main>

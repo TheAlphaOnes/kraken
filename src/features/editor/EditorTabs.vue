@@ -6,6 +6,7 @@ import { shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import FileIcon from "../../ui/file-icons/FileIcon.vue";
 import IconButton from "../../ui/IconButton.vue";
+import CatPerch from "../pet/CatPerch.vue";
 import { useOpenFilesStore } from "./open-files-store";
 
 /** The open file can also show as a page. */
@@ -57,6 +58,7 @@ watch(activePath, showActive);
         <IconButton class="close" small :icon="X" :label="`Close ${tab.title}`" @click="requestClose(tab.path)" />
       </div>
     </nav>
+    <CatPerch place="tabs" :drop="5" />
     <div v-if="hasPage" class="modes" role="group" aria-label="Show the file as">
       <button
         v-for="{ icon, label, isPage } in MODES"
@@ -89,7 +91,7 @@ watch(activePath, showActive);
 
 .tabs {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   gap: 2px;
   min-width: 0;
   overflow-x: auto;
@@ -99,6 +101,7 @@ watch(activePath, showActive);
 .modes {
   display: flex;
   flex: none;
+  margin-left: auto;
   gap: 2px;
 }
 
