@@ -204,6 +204,7 @@ mod tests {
     /// With `KRAKEN_BACK=1` it is asked back one second later, and must not be read.
     /// `KRAKEN_ASSIGN=codex` gives work of the user to that agent, and more to the same session when it is done.
     /// `KRAKEN_APP=1` offers the tools of the app, with its note. Here they do nothing and only answer.
+    /// `KRAKEN_CREDIT=1` names KrakenCode in the commits, as the setting does.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -226,7 +227,7 @@ mod tests {
         bridge.program = folder.join("kraken-code").to_string_lossy().into_owned();
         let listener = team.clone();
         let report = Box::new(move |event| listener.pass_on(event));
-        let session = Session::open(&driver, &root, false, std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_bridge { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
+        let session = Session::open(&driver, &root, std::env::var("KRAKEN_CREDIT").is_ok(), std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_bridge { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
         let stay = std::env::var("KRAKEN_STAY").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let mut tasks = Vec::new();
