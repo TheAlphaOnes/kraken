@@ -3,8 +3,10 @@ import { useDraftStore } from "../chat/composer/draft-store";
 import type { UserMessage } from "../chat/conversation";
 import { useWorktreesStore } from "../chat/worktrees-store";
 import { githubOf, type Item } from "../git/github-api";
+import { gitOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { ProjectItem } from "./items-store";
+import type { ProjectRun } from "./runs-store";
 
 /** What a chat about it begins with. `open` leaves the message to the user. */
 export type Work = NonNullable<Item["why"]> | "open" | "issue";
@@ -36,6 +38,18 @@ export async function beginChat({ project, number, title, url }: ProjectItem, wo
   if (place === project) chats.create(project, place === project && work !== "issue");
   else chats.createIn(project, place);
   if (chats.active) useDraftStore().append(chats.active.id, content);
+}
+
+/** Makes a chat with what failed in a run in its box. The user reads it, and sends it. */
+export async function beginFix({ project, id, branch }: ProjectRun): Promise<void> {
+  const projects = useProjectStore();
+  const chats = useChatsStore();
+  const [failures, head] = await Promise.all([githubOf(project).runFailures(id), gitOf(project).head()]);
+  await projects.open(project);
+  if (projects.openPath !== project) throw new Error(projects.error ?? "This project could not be opened.");
+  // The branch that failed is open there. Else the chat goes where the user wants new ones.
+  chats.create(project, head?.branch === branch);
+  if (chats.active) useDraftStore().append(chats.active.id, [failures]);
 }
 
 export const problemText = (reason: unknown) => String(reason).replace(/^(Error|GitHub|Git: (error|fatal)): /, "");
