@@ -1,6 +1,6 @@
 [package]
 name = "kraken-code"
-version = "0.2.9"
+version = "0.2.10"
 description = "One harness for controlled software development"
 authors = ["you"]
 edition = "2024"
