@@ -32,6 +32,7 @@ import {
   RENAME_COMMAND,
   RESUME_COMMAND,
   SUBAGENTS_COMMAND,
+  WHEN_IDLE_COMMAND,
   type ChatAction,
 } from "./composer/commands";
 import Composer from "./composer/Composer.vue";
@@ -49,6 +50,7 @@ import SubagentsPage from "./SubagentsPage.vue";
 import SubagentView from "./SubagentView.vue";
 import TrustQuestion from "./TrustQuestion.vue";
 import UserMessage from "./UserMessage.vue";
+import IdleRuleNote from "./IdleRuleNote.vue";
 import WaitingMessages from "./WaitingMessages.vue";
 import WorkspaceRow from "./WorkspaceRow.vue";
 
@@ -297,6 +299,15 @@ function clearSubagents() {
   chats.clearSubagents(chat.id);
 }
 
+const isWritingRule = shallowRef(false);
+watch(
+  () => {
+    const { document, attachments } = drafts.draftOf(chat.id);
+    return [document.value, attachments.value];
+  },
+  () => chats.stayAwake(chat.id),
+);
+
 const ownActions = computed<ChatAction[]>(() => [
   // Without a message there is nothing to name it after, or to go on with.
   ...(chat.messages.length > 0
@@ -305,6 +316,7 @@ const ownActions = computed<ChatAction[]>(() => [
         { ...AUTO_CONTINUE_COMMAND, run: () => void chats.goOnAfterLimit(chat.id) },
       ]
     : []),
+  { ...WHEN_IDLE_COMMAND, run: () => (isWritingRule.value = true) },
   // It begins in the place of an empty chat, which is in the center.
   ...(isAside ? [] : [{ ...RESUME_COMMAND, run: resume }]),
   { ...SUBAGENTS_COMMAND, run: () => (pages.isManagingSubagents = true) },
@@ -473,6 +485,16 @@ function startNew() {
           :chat="chat"
           :from="chat.editing.id"
           @cancel="stopEditing"
+        />
+        <IdleRuleNote
+          v-if="chat.idleRule || isWritingRule"
+          v-model:is-writing="isWritingRule"
+          :rule="chat.idleRule"
+          :runs-at="chat.idleAt"
+          :can-run="chats.canRunIdleRule(chat)"
+          @set="chats.setIdleRule(chat.id, $event)"
+          @run="chats.runIdleRule(chat.id)"
+          @close="composer?.focus()"
         />
         <WaitingMessages
           v-if="chat.queue.length > 0"

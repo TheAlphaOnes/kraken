@@ -11,7 +11,7 @@ import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { agentApi } from "./agents/api";
 import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
-import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession } from "./chat-file";
+import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession, type IdleRule } from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
 import { recalledMessages } from "./recall";
 import { useWorktreesStore } from "./worktrees-store";
@@ -73,6 +73,9 @@ export interface Chat {
   worktreeFrom?: string;
   /** After a limit. The agent goes on by itself then, in milliseconds. */
   goesOnAt?: number;
+  idleRule?: IdleRule;
+  /** When the agent looks at the rule, in milliseconds. Not saved, so that no old chat begins to work after a restart. */
+  idleAt?: number;
   /** Of the agent that answered last. It goes on there, also after a restart. */
   session?: AgentSession;
   /** An earlier message that is in the message box again, and what was in the box before. Not saved. */
@@ -962,6 +965,7 @@ export const useChatsStore = defineStore("chats", () => {
 
     const abort = new AbortController();
     chat.goesOnAt = undefined;
+    chat.idleAt = undefined;
     running.set(chat.id, abort);
     chat.isWorking = true;
     void save(chat.id);
@@ -1071,6 +1075,7 @@ export const useChatsStore = defineStore("chats", () => {
     else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
     else if (message.status === "done" || message.status === "failed") {
       if (!seenIds.value.includes(chat.id)) chat.unseen = message.status;
+      if (message.status === "done") waitForIdle(chat);
       void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat);
     }
   }
@@ -1078,6 +1083,7 @@ export const useChatsStore = defineStore("chats", () => {
   function sendNext(chat: Chat): void {
     const next = chat.queue.shift();
     if (!next) return;
+    ruled.delete(chat.id);
     chat.messages.push({ ...next, sentAt: Date.now() });
     chat.updatedAt = Date.now();
     void reply(chat);
@@ -1087,6 +1093,7 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat?.isLoaded) return;
     error.value = null;
+    ruled.delete(id);
     const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft, sentAt: Date.now() };
     if (chat.isWorking) {
       chat.queue.push(message);
@@ -1324,6 +1331,54 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }, LIMIT_CHECK);
 
+  // The idle rule
+
+  /** The chats whose agent has looked at the rule since the last message of the user. Else its answer would ask again. */
+  const ruled = new Set<string>();
+
+  function waitForIdle(chat: Chat): void {
+    chat.idleAt = chat.idleRule && !ruled.has(chat.id) ? Date.now() + chat.idleRule.minutes * 60_000 : undefined;
+  }
+
+  function setIdleRule(id: string, rule: IdleRule | undefined): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    chat.idleRule = rule;
+    ruled.delete(id);
+    const last = chat.messages[chat.messages.length - 1];
+    if (!chat.isWorking && last?.role === "agent" && last.status === "done") waitForIdle(chat);
+    void save(id);
+  }
+
+  /** The user does something in the chat, so it is not idle. */
+  function stayAwake(id: string): void {
+    const chat = all.get(id);
+    if (chat?.idleAt) waitForIdle(chat);
+  }
+
+  const canRunIdleRule = (chat: Chat): boolean =>
+    chat.isLoaded && chat.messages.length > 0 && !isWaiting(chat) && canMove(chat);
+
+  function runIdleRule(id: string): void {
+    const chat = all.get(id);
+    if (!chat?.idleRule || !canRunIdleRule(chat)) return;
+    const { text } = chat.idleRule;
+    const ask =
+      "This chat is idle. Decide whether the following applies now. If so, do it. If not, only say why, briefly.";
+    send(id, { content: [`${ask}\n\n${text}`], attachments: [] });
+    ruled.add(id);
+  }
+
+  window.setInterval(() => {
+    for (const chat of all.values()) {
+      if (!chat.idleAt || chat.idleAt > Date.now()) continue;
+      if (chat.isArchived) chat.idleAt = undefined;
+      // Subagents still work, or the agent waits for an answer.
+      else if (!canRunIdleRule(chat)) waitForIdle(chat);
+      else runIdleRule(chat.id);
+    }
+  }, 1000);
+
   /** Ends the reply. Its subagents go on, as far as the agent lets them. */
   function stop(id: string): void {
     running.get(id)?.abort();
@@ -1434,6 +1489,10 @@ export const useChatsStore = defineStore("chats", () => {
     goOnAfterFailure,
     goOnAfterLimit,
     stayAfterLimit,
+    setIdleRule,
+    stayAwake,
+    canRunIdleRule,
+    runIdleRule,
     stop,
     stopSubagent,
     answerApproval,

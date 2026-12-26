@@ -46,6 +46,12 @@ export const AUTO_CONTINUE_COMMAND = {
   icon: Clock,
 } satisfies Omit<ChatAction, "run">;
 
+export const WHEN_IDLE_COMMAND = {
+  name: "when-idle",
+  description: "Let the agent decide what to do when the chat is idle",
+  icon: Clock,
+} satisfies Omit<ChatAction, "run">;
+
 /** Every agent has these in its terminal. Here they open the pickers of the message box. */
 export const PICKER_COMMANDS = {
   model: { name: "model", description: "Choose the agent and its model", icon: Cpu },
