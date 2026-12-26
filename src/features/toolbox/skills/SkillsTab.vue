@@ -38,6 +38,12 @@ function replace() {
   if (answer) void skills.add(answer.skill, answer.details, true);
 }
 
+function accept() {
+  const answer = skills.doubted;
+  skills.doubted = null;
+  if (answer) void skills.add(answer.skill, answer.details);
+}
+
 function showMade(skill: ProjectSkill | null) {
   isWriting.value = false;
   shown.value = skill;
@@ -76,6 +82,17 @@ skills.refresh();
       </template>
       <template v-else> is in this project already, and did not come from skills.sh.</template>
       The version in the project goes to the Trash.
+    </ConfirmDialog>
+    <ConfirmDialog
+      v-if="skills.doubted"
+      title="Add this skill anyway?"
+      confirm-label="Add anyway"
+      is-danger
+      @confirm="accept"
+      @cancel="skills.doubted = null"
+    >
+      <strong>{{ skills.doubted.skill.name }}</strong> did not pass a security check on skills.sh:
+      {{ skills.doubted.failed.map(({ provider }) => provider).join(", ") }}. Open the skill to read why.
     </ConfirmDialog>
     <ConfirmDialog
       v-if="removing"

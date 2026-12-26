@@ -60,8 +60,8 @@ interface Row {
   own?: ProjectSkill;
   /** On GitHub, so it can be a favorite. */
   origin?: SkillId & { name: string };
-  /** What the button of the row does. Three dots when its page comes first. */
-  action?: "Add" | "Add…" | "Update…";
+  /** What the button of the row does. */
+  action?: "Add" | "Update";
 }
 
 const rows = computed<Row[]>(() => {
@@ -77,25 +77,22 @@ const rows = computed<Row[]>(() => {
         line: skill.description,
         own: skill,
         origin: source ? { source, skillId, name } : undefined,
-        action: skills.hasUpdate(skill) ? "Update…" : undefined,
+        action: skills.hasUpdate(skill) ? "Update" : undefined,
       };
     });
   const canAdd = !!projects.openPath;
   const listed = (group: string, all: readonly (SkillId & { name: string; installs?: number })[]) =>
     all
       .filter((skill) => !skills.installed(skill))
-      .map((skill): Row => {
-        const isSeen = group === "Favorites" && !!skills.favorite(skill)?.hash;
-        return {
-          key: `${skill.source}/${skill.skillId}`,
-          group,
-          name: skill.name,
-          line: skill.source,
-          installs: skill.installs,
-          origin: skill,
-          action: canAdd ? (isSeen ? "Add" : "Add…") : undefined,
-        };
-      });
+      .map((skill): Row => ({
+        key: `${skill.source}/${skill.skillId}`,
+        group,
+        name: skill.name,
+        line: skill.source,
+        installs: skill.installs,
+        origin: skill,
+        action: canAdd ? "Add" : undefined,
+      }));
   const others = words.value ? (words.value.length < SHORTEST ? [] : found.value) : (skills.popular ?? []);
   return [
     ...own,
@@ -125,13 +122,8 @@ const show = ({ own, origin, installs }: Row) => {
   else if (origin) emit("show", { ...origin, installs });
 };
 
-async function act(row: Row) {
-  if (!row.origin || !row.action || skills.busy) return;
-  if (row.action === "Add") {
-    const favorite = skills.favorite(row.origin);
-    if (favorite && (await skills.addSeen(favorite))) return;
-  }
-  emit("show", { ...row.origin, installs: row.installs });
+function act({ origin, action }: Row) {
+  if (origin && action) void skills.addNow(origin);
 }
 
 function handleKey(event: KeyboardEvent) {
@@ -140,7 +132,7 @@ function handleKey(event: KeyboardEvent) {
   const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
   const row = active.value;
   if (step !== 0 && length > 0) activeKey.value = rows.value[(activeIndex.value + step + length) % length].key;
-  else if (event.key === "Enter" && row) void (hasMainModifier(event) && row.action ? act(row) : show(row));
+  else if (event.key === "Enter" && row) (hasMainModifier(event) && row.action ? act : show)(row);
   else if (event.key.toLowerCase() === "d" && hasMainModifier(event) && row?.origin) skills.toggleFavorite(row.origin);
   else if (event.key === "Escape" && query.value) query.value = "";
   else return;
@@ -221,7 +213,7 @@ onMounted(focus);
             :aria-label="`${row.action} ${row.name}`"
             @click.stop="act(row)"
           >
-            {{ skills.busy === row.origin?.skillId ? "Adding…" : row.action }}
+            {{ skills.busy === row.origin?.skillId ? (row.own ? "Updating…" : "Adding…") : row.action }}
           </button>
           <span v-if="row.installs" class="age" :title="`${row.installs.toLocaleString('en')} installs`">
             {{ tokenCount(row.installs) }}
@@ -254,14 +246,16 @@ onMounted(focus);
     <footer class="footer">
       <span class="hint">
         {{
-          projects.openPath ? "Anyone can publish on skills.sh, so look first." : "Open a project to add skills to it."
+          projects.openPath
+            ? "Anyone can publish on skills.sh. Open a skill to read it first."
+            : "Open a project to add skills to it."
         }}
       </span>
       <span class="keys" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
         <span><kbd>↵</kbd> Open</span>
-        <span v-if="active?.action === 'Add'"
-          ><kbd>{{ isMac ? "⌘↵" : "Ctrl ↵" }}</kbd> Add</span
+        <span v-if="active?.action"
+          ><kbd>{{ isMac ? "⌘↵" : "Ctrl ↵" }}</kbd> {{ active.action }}</span
         >
         <span v-if="active?.origin"
           ><kbd>{{ shortcutLabel("D") }}</kbd> Favorite</span
