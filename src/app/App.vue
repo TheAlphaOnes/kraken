@@ -35,6 +35,7 @@ import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import { setUpAgentTools } from "./agent-tools";
 import MoveChat from "./MoveChat.vue";
+import CatPerch from "../features/pet/CatPerch.vue";
 import ProjectList from "./ProjectList.vue";
 import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import { RUN_COMMAND } from "../ui/markdown/run-command";
@@ -162,14 +163,16 @@ watchEffect(() => {
   chats.seenIds = isInFront.value ? [inCenter, beside].filter((id) => id != null) : [];
 });
 
-void onNotificationOpened(async (id) => {
+/** Opens a chat, also one of another project. */
+async function openSession(id: string | null) {
   const clicked = chats.allChats().find((chat) => chat.id === id);
   if (!clicked) return;
   await projects.open(clicked.project);
   if (openPath.value !== clicked.project) return; // The project says why.
   chats.open(clicked.id);
   showChat();
-});
+}
+void onNotificationOpened(openSession);
 
 /** Some views belong to no project. The other views show the one that is open. */
 function showProject() {
@@ -233,14 +236,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   <SplashScreen />
   <LeaveQuestion />
   <CloseTerminal />
-  <PetCat v-if="cat" :mood="catMood" :chat="chat?.id" :has-message-box="activeView === 'agent'" />
-  <AppShell ref="shell" v-model:active-view="activeView" :chat="sizesSidebarPerChat ? chat?.id : undefined">
-    <template #left-header>
+  <PetCat v-if="cat" :mood="catMood" :chat="chat?.id" :view="activeView" />
+  <AppShell
+    ref="shell"
+    v-model:active-view="activeView"
+    :chat="chat?.id"
+    :sizes-per-chat="sizesSidebarPerChat"
+    @open-chat="openSession"
+  >
+    <template #left-header="{ isOpen }">
       <span class="brand">KrakenCode</span>
+      <CatPerch v-if="isOpen" class="drag" place="name" />
     </template>
 
-    <template #left>
-      <ProjectList @chat="showChat" @project="showProject" />
+    <template #left="{ isOpen }">
+      <ProjectList :is-open="isOpen" @chat="showChat" @project="showProject" />
     </template>
 
     <ViewStage :view="activeView">
@@ -316,6 +326,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   font-weight: 600;
   white-space: nowrap;
   pointer-events: none; /* Lets the title bar behind it drag the window. */
+}
+
+.drag {
+  pointer-events: none;
 }
 
 .empty-agent {

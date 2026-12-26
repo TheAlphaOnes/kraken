@@ -7,17 +7,21 @@ import { baseName, useProjectStore } from "../../features/project/project-store"
 import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import { viewLabel, type ViewId } from "../views";
+import SessionNews from "./SessionNews.vue";
 import ViewSwitcher from "./ViewSwitcher.vue";
 
-const { leftOpen, rightOpen, shortcuts } = defineProps<{
+const { leftOpen, rightOpen, shortcuts, chat } = defineProps<{
   leftOpen: boolean;
   rightOpen: boolean;
   shortcuts: { left: string; right: string };
+  /** The open chat. */
+  chat?: string;
 }>();
 
 const emit = defineEmits<{
   toggleLeft: [];
   toggleRight: [];
+  openChat: [id: string];
 }>();
 
 const activeView = defineModel<ViewId>("activeView", { required: true });
@@ -42,6 +46,11 @@ const place = computed(() => {
       :shortcut="shortcuts.left"
       :aria-expanded="leftOpen"
       @click="emit('toggleLeft')"
+    />
+    <SessionNews
+      v-if="!leftOpen"
+      :in-center="activeView === 'agent' ? chat : undefined"
+      @open="emit('openChat', $event)"
     />
     <div class="location">
       <button
