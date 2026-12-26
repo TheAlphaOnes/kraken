@@ -21,7 +21,8 @@ pub fn driver() -> Driver {
         login: Some(Login { check: &["login", "status"], command: "sarvam-code login".to_owned() }),
         install_url: Some("https://www.sarvam.ai/products/coding-agents".to_owned()),
         install_command: None,
-        credit: Credit::Note,
+        // It rewrites each `git commit` and `gh pr`, so a note alone cannot stop its line.
+        credit: Credit::NoteAnd(&["-c", "commit.enabled=false"]),
         tool_time: acp::TOOL_TIME,
         protocol: |driver, root| {
             let files = history::home(driver, "SARVAM_HOME", ".sarvam").ok().map(|home| ChildFiles::sarvam(&home));
