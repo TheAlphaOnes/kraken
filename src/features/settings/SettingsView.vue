@@ -25,6 +25,13 @@ const PLACES = [
   { value: "worktree", label: "New worktree" },
 ] as const;
 
+const CAT_HOMES = [
+  { value: "message", label: "Message box" },
+  { value: "bar", label: "Bottom bar" },
+  { value: "left", label: "Left" },
+  { value: "right", label: "Right" },
+] as const;
+
 const ROWS = {
   animations: {
     title: "Animations",
@@ -32,8 +39,9 @@ const ROWS = {
   },
   cat: {
     title: "Cat",
-    description: "Lives on the message box. It strolls while an agent works, and looks up when one needs you.",
+    description: "It strolls while an agent works, and looks up when one needs you.",
   },
+  catPlace: { title: "Where it lives", description: "You can also pick it up and drop it there." },
   credits: {
     title: "Credit KrakenCode",
     description: "As co-author of commits and pull requests, in new chats.",
@@ -204,6 +212,9 @@ function restart() {
         <div class="rows">
           <SettingRow v-bind="ROWS.cat">
             <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
+          </SettingRow>
+          <SettingRow v-if="settings.cat" v-bind="ROWS.catPlace">
+            <ChoiceGroup v-model="settings.catPlace" :options="CAT_HOMES" :label="ROWS.catPlace.title" />
           </SettingRow>
         </div>
       </section>
