@@ -40,7 +40,7 @@ function readSaved(): { spaces: Space[]; fronts: [ViewId, string][] } {
 }
 
 export const useSpacesStore = defineStore("spaces", () => {
-  const { openPath, folder } = storeToRefs(useProjectStore());
+  const { openPath, folder, places } = storeToRefs(useProjectStore());
   const chats = useChatsStore();
   const openFiles = useOpenFilesStore();
   const terminals = useTerminalsStore();
@@ -141,7 +141,8 @@ export const useSpacesStore = defineStore("spaces", () => {
     if (app === "terminal") return terminals.tabOf(Number(key))?.project;
     if (app === "web") return web.pageOf(key)?.project;
     if (app === "draw") return drawings.drawingOf(key)?.project;
-    return chats.chatOf(key)?.project;
+    // Beside the project that is open, also when it is the chat of another one.
+    return openPath.value;
   }
 
   for (const app of MOVABLE) {
@@ -168,14 +169,15 @@ export const useSpacesStore = defineStore("spaces", () => {
 
   // What the user does
 
-  async function open(app: SideAppId): Promise<void> {
+  /** `project` is for a chat of another one. */
+  async function open(app: SideAppId, project?: string): Promise<void> {
     const place = placeOf(app);
     problem.value = null;
     if (!place) return;
     if (app === "terminal") {
       await terminals.openAside().catch((reason) => (problem.value = `No terminal was opened. ${String(reason)}`));
     } else if (app === "web") web.create(undefined, true);
-    else if (app === "chat") chats.createAside(place);
+    else if (app === "chat") chats.createAside(project ?? place);
     else {
       const known = sideApp(app).isSingle && kept.value.find((space) => space.app === app);
       if (known) bringToFront(known.id);
@@ -278,6 +280,13 @@ export const useSpacesStore = defineStore("spaces", () => {
     return chats.chatOf(target)?.title || "New chat";
   }
 
+  /** The name of its project, when that is not the open one. */
+  function strangerOf({ app, target }: Space): string | undefined {
+    const project = app === "chat" && target !== null ? chats.chatOf(target)?.project : undefined;
+    if (!project || project === openPath.value) return undefined;
+    return places.value.find(({ path }) => path === project)?.name ?? baseName(project);
+  }
+
   function step(by: number): void {
     const ids = [...fixed.value, ...kept.value.map(({ id }) => id)];
     const next = ids[ids.indexOf(front.value) + by];
@@ -343,6 +352,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     close,
     moveToCenter,
     titleOf,
+    strangerOf,
     step,
     settled,
     isMoving,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, inject, nextTick, provide, shallowRef, watch } from "vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
 import { useChangesStore } from "../../features/changes/changes-store";
 import { useChatsStore } from "../../features/chat/chats-store";
@@ -8,7 +8,8 @@ import type { ChatAction } from "../../features/chat/composer/commands";
 import type { UserMessage } from "../../features/chat/conversation";
 import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
 import type { Match } from "../../features/project/api";
-import { baseName } from "../../features/project/project-store";
+import { baseName, useProjectStore } from "../../features/project/project-store";
+import { OPEN_LOCAL } from "../../ui/markdown/local-links";
 import { commentsAsContent, findMentions, readMention } from "../chat-context";
 import type { ViewId } from "../views";
 import SideFiles from "./SideFiles.vue";
@@ -53,6 +54,21 @@ const chat = computed(() => (space.app === "chat" && space.target ? chats.chatOf
 // After a start, its messages are not there yet.
 watch(chat, (chat) => chat && chats.readSoon(chat), { immediate: true });
 
+const projects = useProjectStore();
+const openLocal = inject(OPEN_LOCAL, null);
+/** A file that the agent named. The editor shows only those of the open folder, so that of the chat opens first. */
+provide(OPEN_LOCAL, async (address) => {
+  const { value } = chat;
+  const isThere = () => !value || (value.worktree ?? value.project) === projects.folder;
+  if (value && !isThere()) {
+    await projects.open(value.project);
+    if (projects.openPath !== value.project) return; // The project says why.
+    if (!isThere()) chats.open(value.id);
+    await nextTick(); // The editor follows the folder.
+  }
+  openLocal?.(address);
+});
+
 const openFiles = useOpenFilesStore();
 const file = computed(() => (space.app === "files" && space.target ? openFiles.fileOf(space.target) : undefined));
 
@@ -63,7 +79,14 @@ const isDiff = shallowRef(false);
 const title = computed(() => spaces.titleOf(space));
 const list = computed(() => ({ files: "All files", draw: "All drawings" })[space.app as string]);
 
-function enlarge() {
+async function enlarge() {
+  const project = chat.value?.project;
+  if (project && project !== projects.openPath) {
+    // Before its project opens, because this space goes with the one from before.
+    emit("chat");
+    await projects.open(project);
+    if (projects.openPath !== project) return; // The project says why.
+  }
   const view = spaces.moveToCenter(space);
   if (view === "agent") emit("chat");
   else if (view) emit("view", view);
@@ -80,7 +103,7 @@ function enlarge() {
     <SideHeader
       :title="title"
       :detail="space.app === 'files' ? space.target : undefined"
-      :note="file && isDirty(file) ? 'Not saved' : undefined"
+      :note="file && isDirty(file) ? 'Not saved' : spaces.strangerOf(space)"
       :back="list"
       @back="spaces.goBack(space)"
       @enlarge="enlarge"

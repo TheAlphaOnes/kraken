@@ -370,7 +370,11 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat) return;
     aside.add(id);
-    if (activeIds.get(chat.project) === id) create(chat.project);
+    if (activeIds.get(chat.project) === id) {
+      if (chat.project === openPath.value) create(chat.project);
+      // That project gets a new one when it opens.
+      else activeIds.delete(chat.project);
+    }
     readSoon(chat);
   }
 
