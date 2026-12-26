@@ -48,7 +48,7 @@ const ROWS = {
   },
   catPlace: {
     title: "Where it lives",
-    description: "You can also pick it up and drop it there. While its place is not in view, it goes to another one.",
+    description: "You can also pick it up and drop it there. It now and then visits another free place on its own.",
   },
   credits: {
     title: "Credit KrakenCode",
