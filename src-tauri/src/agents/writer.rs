@@ -13,7 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use super::{
-    credit::{COMMIT, PULL_REQUEST},
+    credit::{COMMIT, PULL_REQUEST, without_own_line},
     driver::Driver,
     protocol::{Choice, Event, Prompt},
     session::Session,
@@ -46,7 +46,7 @@ pub async fn agent_write_commit(
 ) -> Result<String, String> {
     with_agent(&app, projects, project, agent, move |driver, root| {
         let message = write(driver, &commit_prompt(&publish::outline(&root, &paths, &parts)?))?;
-        Ok(if credits { format!("{message}\n\n{COMMIT}") } else { message })
+        Ok(if credits { format!("{}\n\n{COMMIT}", without_own_line(&message)) } else { message })
     })
     .await
 }
@@ -88,7 +88,7 @@ pub async fn agent_write_pull_request(
         let text = write(driver, &pull_request_prompt(&github::work(&root, &base)?))?;
         let mut text = titled(&text);
         if credits {
-            text.body = format!("{}\n\n{PULL_REQUEST}", text.body).trim().to_owned();
+            text.body = format!("{}\n\n{PULL_REQUEST}", without_own_line(&text.body)).trim().to_owned();
         }
         Ok(text)
     })
