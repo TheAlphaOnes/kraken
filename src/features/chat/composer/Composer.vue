@@ -16,7 +16,6 @@ import { leavesFocus } from "../../../ui/beside";
 import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
-import { useProjectStore } from "../../project/project-store";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import AttachmentList from "../AttachmentList.vue";
 import {
@@ -41,8 +40,10 @@ import { PICKER_COMMANDS } from "./commands";
 import { useSuggestions } from "./use-suggestions";
 
 /** Give it a key per chat. Each chat has its own unsent message. */
-const { chatId, setup, context, isWorking, isDropTarget, actions, findMentions } = defineProps<{
+const { chatId, project, setup, context, isWorking, isDropTarget, actions, findMentions } = defineProps<{
   chatId: string;
+  /** The path of the project of the chat, which can be another one than the open one. */
+  project: string;
   /** Who answers the next message, and how. */
   setup: Setup;
   context?: Context;
@@ -63,7 +64,6 @@ const emit = defineEmits<{
 }>();
 
 const settings = useSettingsStore();
-const projects = useProjectStore();
 const agents = useAgentsStore();
 const drafts = useDraftStore();
 const { document: savedDocument, attachments, replyTo } = drafts.draftOf(chatId);
@@ -83,8 +83,8 @@ const { items, activeIndex, isOpen, query, trigger, choose, options, skillProble
     ...actions,
   ],
   findMentions: () => findMentions(agents.agentOf(setup).id),
-  findSkills: () => agents.findSkills(agents.agentOf(setup)),
-  findCommands: () => agents.findCommands(agents.agentOf(setup)),
+  findSkills: () => agents.findSkills(agents.agentOf(setup), project),
+  findCommands: () => agents.findCommands(agents.agentOf(setup), project),
   agentName: () => agents.agentOf(setup).name,
   clear: () => emit("clear"),
 });
@@ -97,13 +97,9 @@ const MENUS: Readonly<Record<string, { label: string; emptyText: string }>> = {
 const menu = computed(() => MENUS[trigger.value ?? "/"]);
 
 // Asked early, so that the menu opens without a wait. It tells of a problem itself.
-watch(
-  [() => setup.agent, () => projects.project?.path],
-  () => agents.findSkills(agents.agentOf(setup)).catch(() => {}),
-  {
-    immediate: true,
-  },
-);
+watch([() => setup.agent, () => project], () => agents.findSkills(agents.agentOf(setup), project).catch(() => {}), {
+  immediate: true,
+});
 
 const Chip = MentionNode.extend({
   addAttributes() {

@@ -68,7 +68,7 @@ const {
   /** Commands of the app, offered after a slash. */
   actions: ChatAction[];
   /** What the user can name after `@`, for the agent with this id. */
-  findMentions: (agent: string) => Promise<Mention[]>;
+  findMentions: (agent: string, chat: Chat) => Promise<Mention[]>;
   /** Adds what the agent cannot look up itself. */
   readMention: (mention: Mention) => Promise<Mention>;
 }>();
@@ -464,12 +464,13 @@ function startNew() {
         v-else-if="chat.isLoaded"
         ref="composer"
         :chat-id="chat.id"
+        :project="chat.project"
         :setup="chat.setup"
         :context="chat.context"
         :is-working="chat.isWorking"
         :is-drop-target="isOver"
         :actions="ownActions"
-        :find-mentions="findMentions"
+        :find-mentions="(agent) => findMentions(agent, chat)"
         @send="send"
         @assign="openAssignMenu"
         @stop="chats.stop(chat.id)"

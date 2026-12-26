@@ -282,14 +282,8 @@ export const useAgentsStore = defineStore("agents", () => {
   /** After the skills of a project changed. */
   const forgetOffers = () => offers.clear();
 
-  function openProject(): string {
-    if (!projects.openPath) throw new Error("Open a folder to use skills and commands.");
-    return projects.openPath;
-  }
-
   /** Those in `.kraken/skills`, those of the agent, and those in the project that it does not tell. Each one once. */
-  async function findSkills(agent: Agent): Promise<Skill[]> {
-    const project = openProject();
+  async function findSkills(agent: Agent, project: string): Promise<Skill[]> {
     const inProject = await krakenSkills(project);
     const offered = await offerOf(agent, project).catch((reason) => {
       if (inProject.length === 0) throw reason;
@@ -303,8 +297,8 @@ export const useAgentsStore = defineStore("agents", () => {
     return all.filter((_, i) => keys.indexOf(keys[i]) === i);
   }
 
-  async function findCommands(agent: Agent): Promise<Command[]> {
-    return (await offerOf(agent, openProject())).commands;
+  async function findCommands(agent: Agent, project: string): Promise<Command[]> {
+    return (await offerOf(agent, project)).commands;
   }
 
   return {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, defineAsyncComponent, nextTick, reactive, shallowRef, useTemplateRef, watch } from "vue";
-import { Add, SidebarRight, X } from "reicon-vue";
+import { Add, FolderOpen, RecordCircle3, SidebarRight, X } from "reicon-vue";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
 import BrowserPreview from "../../features/chat/BrowserPreview.vue";
@@ -42,7 +42,7 @@ watch(
   { immediate: true, flush: "sync" },
 );
 
-const { openPath } = storeToRefs(useProjectStore());
+const { openPath, places } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 
@@ -73,14 +73,29 @@ function openMenu(button: HTMLElement, label: string, items: MenuItem[]) {
 
 function chooseApp(event: MouseEvent) {
   const taken = inCenter.value;
-  openMenu(event.currentTarget as HTMLElement, "Open in the sidebar", [
+  const button = event.currentTarget as HTMLElement;
+  const others = places.value.filter(({ path, isMissing }) => path !== openPath.value && !isMissing);
+  const elsewhere: MenuItem = {
+    label: "Agent in another project",
+    icon: FolderOpen,
+    run: () =>
+      openMenu(
+        button,
+        "New chat in another project",
+        others.map(({ name, path }) => ({
+          label: name,
+          icon: RecordCircle3,
+          run: () => void store.open("chat", path),
+        })),
+      ),
+  };
+  openMenu(button, "Open in the sidebar", [
     ...(taken ? [{ label: `Move “${taken.title}” here`, icon: SidebarRight, run: taken.move }] : []),
     // What the first space shows anyway is not offered again.
-    ...SIDE_APPS.filter((app) => !(app.isSingle && app.id === home.value.id)).map(({ id, label, icon }) => ({
-      label,
-      icon,
-      run: () => void store.open(id),
-    })),
+    ...SIDE_APPS.filter((app) => !(app.isSingle && app.id === home.value.id)).flatMap(({ id, label, icon }) => [
+      { label, icon, run: () => void store.open(id) },
+      ...(id === "chat" && others.length > 0 ? [elsewhere] : []),
+    ]),
   ]);
 }
 
@@ -179,7 +194,7 @@ defineExpose({
       </template>
     </SidePager>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <ContextMenu v-if="menu" v-bind="menu" is-above @close="closeMenu" />
+    <ContextMenu v-if="menu" :key="menu.label" v-bind="menu" is-above @close="closeMenu" />
   </div>
 </template>
 

@@ -1,8 +1,10 @@
 import type { Ref } from "vue";
 import type { Comment } from "../features/changes/changes-store";
+import type { Chat } from "../features/chat/chats-store";
 import type { ChatAction } from "../features/chat/composer/commands";
 import type { Mention } from "../features/chat/conversation";
 import { useGithubStore } from "../features/git/github-store";
+import { filesOf } from "../features/project/api";
 import { baseName, useProjectStore } from "../features/project/project-store";
 import { serversApi } from "../features/toolbox/servers/api";
 import { terminalApi } from "../features/terminal/api";
@@ -68,9 +70,7 @@ const APPS: { id: string; label: string; note: string; use: () => string }[] = [
 ];
 
 /** The MCP servers that the agent has. */
-async function findServers(agent: string): Promise<Mention[]> {
-  const project = useProjectStore().openPath;
-  if (!project) return [];
+async function findServers(agent: string, project: string): Promise<Mention[]> {
   const servers = await serversApi.reachable(project, agent).catch((reason) => {
     // The rest can still be named, and the page of the servers tells what is wrong.
     console.error(reason);
@@ -88,11 +88,19 @@ async function findServers(agent: string): Promise<Mention[]> {
   }));
 }
 
-export async function findMentions(agent: string): Promise<Mention[]> {
+/** A chat beside the center can be of another project or worktree. It gets the files of its own. */
+export async function findMentions(agent: string, { project, worktree }: Chat): Promise<Mention[]> {
   // Loaded on first use, because the drawing engine is large.
   const { useDrawingsStore } = await import("../features/diagrams/drawings-store");
   const drawings = useDrawingsStore();
-  const [servers, files] = await Promise.all([findServers(agent), useProjectStore().listFiles()]);
+  const projects = useProjectStore();
+  const folder = worktree ?? project;
+  const [servers, files] = await Promise.all([
+    findServers(agent, project),
+    folder === projects.folder ? projects.listFiles() : filesOf(folder).all(),
+  ]);
+  // The drawings and the issues are those of the open project.
+  const isOpen = project === projects.openPath;
   return [
     ...APPS.map(({ id, label, note }) => ({ kind: "app" as const, id, label, note })),
     ...servers,
@@ -101,12 +109,12 @@ export async function findMentions(agent: string): Promise<Mention[]> {
       id: String(tab.id),
       label: titleOf(tab),
     })),
-    ...drawings.drawings.map((drawing) => ({
+    ...(isOpen ? drawings.drawings : []).map((drawing) => ({
       kind: "drawing" as const,
       id: drawings.pathOf(drawing),
       label: drawing.name,
     })),
-    ...useGithubStore().issues.map(({ number, title, url }) => ({
+    ...(isOpen ? useGithubStore().issues : []).map(({ number, title, url }) => ({
       kind: "issue" as const,
       id: url,
       label: `#${number} ${title}`,

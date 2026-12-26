@@ -328,10 +328,10 @@ async function openChat({ id, project }: Chat) {
   emit("chat");
 }
 
-/** Beside what the center shows. */
+/** Beside what the center shows, also when that is another project. */
 async function openAside({ id, project }: Chat) {
-  await store.open(project);
-  if (openPath.value === project) chats.setAside(id);
+  if (!openPath.value) await store.open(project);
+  if (openPath.value) chats.setAside(id);
 }
 
 async function branch(chat: Chat) {
