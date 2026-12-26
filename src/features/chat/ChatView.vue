@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, nextTick, onBeforeUnmount, onMounted, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  shallowReactive,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { AnimatePresence, motion } from "motion-v";
 import { Add, ArrowDown, Globe, Magnifier } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
@@ -17,6 +26,7 @@ import AssignMenu from "./AssignMenu.vue";
 import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Assignee, type Chat, type Draft } from "./chats-store";
 import {
+  AUTO_CONTINUE_COMMAND,
   CLEAR_SUBAGENTS_COMMAND,
   RENAME_COMMAND,
   RESUME_COMMAND,
@@ -287,8 +297,13 @@ function clearSubagents() {
 }
 
 const ownActions = computed<ChatAction[]>(() => [
-  // Without a message there is nothing to name it after.
-  ...(chat.messages.length > 0 ? [{ ...RENAME_COMMAND, run: () => void chats.nameByContent(chat.id) }] : []),
+  // Without a message there is nothing to name it after, or to go on with.
+  ...(chat.messages.length > 0
+    ? [
+        { ...RENAME_COMMAND, run: () => void chats.nameByContent(chat.id) },
+        { ...AUTO_CONTINUE_COMMAND, run: () => void chats.goOnAfterLimit(chat.id) },
+      ]
+    : []),
   // It begins in the place of an empty chat, which is in the center.
   ...(isAside ? [] : [{ ...RESUME_COMMAND, run: resume }]),
   { ...SUBAGENTS_COMMAND, run: () => (pages.isManagingSubagents = true) },
@@ -423,7 +438,12 @@ function startNew() {
         />
         <LimitNotice v-if="limit" :agent="agent.name" :window="limit" @open-usage="emit('openUsage')" />
       </div>
-      <TrustQuestion v-if="doubts && isInFolder" :starts="doubts" :name="baseName(folder ?? '')" @trusted="startWriting" />
+      <TrustQuestion
+        v-if="doubts && isInFolder"
+        :starts="doubts"
+        :name="baseName(folder ?? '')"
+        @trusted="startWriting"
+      />
       <!-- A chat that could not be read must not be written over. -->
       <Composer
         v-else-if="chat.isLoaded"
