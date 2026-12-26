@@ -1,7 +1,7 @@
 {
   "name": "kraken-code",
   "private": true,
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "One harness for controlled software development: build systems that you know and trust.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
