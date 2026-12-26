@@ -1,5 +1,6 @@
 //! The folders the user works in.
 
+pub mod begin;
 pub mod clone;
 pub mod files;
 pub mod github;
@@ -66,6 +67,8 @@ struct Contents {
     trusted: Vec<PathBuf>,
     /// The worktrees with the work of somebody else. The others follow their project.
     doubted: Vec<PathBuf>,
+    /// Where the last new project went.
+    place: Option<PathBuf>,
 }
 
 /// A folder in front. Only its files are watched.
@@ -85,6 +88,8 @@ struct Saved {
     trusted: Option<Vec<PathBuf>>,
     #[serde(default)]
     doubted: Vec<PathBuf>,
+    #[serde(default)]
+    place: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -226,6 +231,7 @@ impl Projects {
             let mut state = self.lock()?;
             state.trusted = saved.trusted.unwrap_or_else(|| saved.projects.clone());
             state.doubted = saved.doubted;
+            state.place = saved.place;
             state.known = saved.projects;
             state.known.push(home.clone());
             state.home = home;
@@ -263,7 +269,13 @@ impl Projects {
         let state = self.lock()?;
         let open = state.open.as_ref().map(|open| open.root.clone());
         let projects = state.known.iter().filter(|known| **known != state.home).cloned().collect();
-        let saved = Saved { projects, open, trusted: Some(state.trusted.clone()), doubted: state.doubted.clone() };
+        let saved = Saved {
+            projects,
+            open,
+            trusted: Some(state.trusted.clone()),
+            doubted: state.doubted.clone(),
+            place: state.place.clone(),
+        };
         let text = serde_json::to_string_pretty(&saved).map_err(|error| error.to_string())?;
         fs::write(config_folder(app)?.join(SAVED_NAME), text)
             .map_err(|error| format!("Could not remember the projects: {error}"))

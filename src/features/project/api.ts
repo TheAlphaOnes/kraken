@@ -14,6 +14,14 @@ export interface ProjectInfo {
   isHome: boolean;
 }
 
+/** Mirrors `src-tauri/src/project/begin.rs`: where a new project can go. */
+export interface Place {
+  path: string;
+  name: string;
+  /** The path as the user knows it, such as `~/Code`. */
+  shown: string;
+}
+
 /** Mirrors `src-tauri/src/project/trust.rs`: something that starts together with an agent. */
 export interface Starts {
   /** The file that asks for it. */
@@ -94,6 +102,13 @@ export const projectApi = {
   list: () => invoke<{ projects: ProjectInfo[]; open: string | null }>("project_list"),
   /** Asks for a folder and adds it to the list. Null after a cancel. */
   choose: () => invoke<ProjectInfo | null>("project_choose"),
+  /** The last chosen place first. */
+  places: () => invoke<Place[]>("project_places"),
+  /** Asks for another place. Null after a cancel. */
+  choosePlace: () => invoke<Place | null>("project_choose_place"),
+  /** Makes the folder in one of the places. `problem` tells why it has no Git. */
+  begin: (place: string, name: string, withGit: boolean) =>
+    invoke<{ project: ProjectInfo; problem: string | null }>("project_begin", { place, name, withGit }),
   /** Those of the user on GitHub, the last changed first. Null without its program or a login. */
   repositories: () => invoke<Repository[] | null>("github_repositories"),
   /** Asks where, then starts the clone. Null after a cancel. */
