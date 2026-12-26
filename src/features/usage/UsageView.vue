@@ -49,6 +49,9 @@ const limited = computed(() =>
     }))
     .filter(({ windows, error }) => windows.length > 0 || error),
 );
+const silent = computed(() =>
+  agents.kept.filter(({ id }) => limits.known[id]?.limits === null).map(({ name }) => name),
+);
 const isAskingLimits = computed(() => agents.kept.some(({ id }) => limits.known[id]?.isLoading));
 
 const kinds = computed(() => [
@@ -163,7 +166,7 @@ function share(tokens: number): string {
         <p v-if="isAskingLimits && limited.length === 0" class="note" role="status">
           <span class="waiting" data-progress>Asking your agents…</span>
         </p>
-        <p v-else-if="limited.length === 0" class="note">None of your agents tells a limit.</p>
+        <p v-else-if="silent.length > 0" class="note">No limits are known for {{ silent.join(", ") }}.</p>
       </section>
     </div>
   </div>
