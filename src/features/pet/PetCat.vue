@@ -23,6 +23,8 @@ const SIZE = 32;
 /** With less room it stays away. */
 const LEAST_ROOM = 40;
 const STEP = 8;
+/** How fast it walks from one place to another, in pixels per second. */
+const PACE = 240;
 /** How far the pointer moves before a press carries the cat, and is not a stroke. */
 const GRIP = 4;
 
@@ -56,6 +58,11 @@ const POSES = {
     [2, 2],
     [2, 3],
   ],
+  /** From behind, on its way up. */
+  up: [
+    [1, 2],
+    [1, 3],
+  ],
   /** Its legs hang down. */
   hang: [
     [6, 3],
@@ -73,7 +80,7 @@ const { perches, last } = store;
 const on = shallowRef<CatPlace | null>(null);
 /** From the left end of its place. */
 const x = shallowRef(0);
-/** In the window, while it falls, jumps or is carried. */
+/** In the window, while it falls, walks to another place or is carried. */
 const air = shallowRef<{ x: number; y: number } | null>(null);
 const pose = shallowRef<Pose>("sleep");
 const frame = shallowRef(0);
@@ -135,7 +142,7 @@ function cornerAt(place: CatPlace, x: number): { x: number; y: number } | null {
 
 const whereNow = () => air.value ?? (on.value && cornerAt(on.value, x.value));
 
-/** The first place below, or the nearest one. */
+/** The first place straight below. Without one, the nearest. */
 function placeFor({ x, y }: { x: number; y: number }): CatPlace | null {
   let best: { place: CatPlace; distance: number } | null = null;
   for (const place of available.value) {
@@ -143,8 +150,9 @@ function placeFor({ x, y }: { x: number; y: number }): CatPlace | null {
     if (!left) continue;
     const aside = Math.max(left.x - x, x - (left.x + farthest(place)), 0);
     const down = left.y - y;
-    // What is beside it or above it is farther away than what it would fall on.
-    const distance = Math.hypot(aside * 2, down < -SIZE ? down * 3 : down);
+    const isBelow = aside === 0 && down > -SIZE;
+    // A way on its feet counts more than a fall, and a way up counts most.
+    const distance = isBelow ? down : window.innerHeight + aside + (down < 0 ? -3 * down : down / 2);
     if (!best || distance < best.distance) best = { place, distance };
   }
   return best?.place ?? null;
@@ -155,44 +163,66 @@ function land(place: CatPlace, at: number): void {
   [on.value, x.value, air.value] = [place, within(at, farthest(place)), null];
 }
 
-/** Falls onto a place below, or jumps to another one. */
-function* leapTo(place: CatPlace, at?: number): Act {
+/** Where it falls, walks or climbs to now. */
+let heading: CatPlace | null = null;
+
+/** Moves it through the window, in one line. `ease` gets how much of the time is over, from 0 to 1. */
+function* glideTo(end: () => { x: number; y: number }, time: number, ease = (part: number) => part): Act {
   const from = whereNow();
-  const left = cornerAt(place, 0);
-  if (!from || !left) return;
-  const goal = within(at ?? spots.get(place) ?? from.x - left.x, farthest(place));
-  const [across, down] = [left.x + goal - from.x, left.y - from.y];
-  const isFall = down > 0 && Math.abs(across) < 2 * SIZE;
-  const time = isFall ? Math.max(140, Math.sqrt((2 * down) / 0.0026)) : Math.min(750, 280 + Math.abs(across) * 0.6);
-  const height = isFall ? 0 : 28 + Math.max(0, -down) * 0.15;
+  if (!from) return;
   const start = performance.now();
-  pose.value = isFall ? "hang" : across < 0 ? "left" : "right";
-  frame.value = 0;
   for (let part = 0; part < 1; part = (performance.now() - start) / time) {
-    // The place can move meanwhile, such as in a sidebar that opens.
-    const end = cornerAt(place, goal) ?? { x: from.x + across, y: from.y + down };
-    const sink = isFall ? part * part : part;
-    air.value = {
-      x: from.x + (end.x - from.x) * part,
-      y: from.y + (end.y - from.y) * sink - 4 * height * part * (1 - part),
-    };
+    // The end can move meanwhile, such as in a sidebar that opens.
+    const { x, y } = end();
+    air.value = { x: from.x + (x - from.x) * ease(part), y: from.y + (y - from.y) * ease(part) };
+    frame.value = Math.floor((performance.now() - start) / 110);
     yield 0;
   }
-  land(place, goal);
+  air.value = end();
+}
+
+function* fallTo(floor: () => number): Act {
+  const from = whereNow();
+  if (!from || floor() - from.y < 1) return;
+  pose.value = "hang";
+  const time = Math.max(140, Math.sqrt((2 * (floor() - from.y)) / 0.0026));
+  yield* glideTo(
+    () => ({ x: from.x, y: floor() }),
+    time,
+    (part) => part * part,
+  );
   yield* hold("yawn", 160);
 }
 
-/** On its own feet: to the end that is nearer, and over. */
-function* travelTo(place: CatPlace): Act {
-  const now = whereNow();
-  const there = cornerAt(place, farthest(place) / 2);
-  if (!now || !there) return;
-  if (Math.abs(there.x - now.x) > farthest()) yield* walkTo(() => (there.x < now.x ? 0 : farthest()));
-  yield* leapTo(place);
+/** Straight down, then on its feet, and up when the place is higher. `spot` is where it stops there. */
+function* travelTo(place: CatPlace, spot?: number): Act {
+  const from = whereNow();
+  const left = cornerAt(place, 0);
+  if (!from || !left) return;
+  heading = place;
+  const goal = within(spot ?? from.x - left.x, farthest(place));
+  const corner = () => cornerAt(place, goal) ?? { x: left.x + goal, y: left.y };
+  if (left.y >= from.y) yield* fallTo(() => corner().y);
+  // Below all places there is only the edge of the window.
+  else if (air.value) yield* fallTo(() => window.innerHeight - SIZE);
+  const { x, y } = whereNow() ?? from;
+  const way = corner().x - x;
+  if (Math.abs(way) >= 1) {
+    pose.value = way < 0 ? "left" : "right";
+    yield* glideTo(() => ({ x: corner().x, y }), (Math.abs(way) / PACE) * 1000);
+  }
+  if (y - corner().y >= 1) {
+    pose.value = "up";
+    yield* glideTo(corner, Math.max(200, (y - corner().y) * 3), (part) => 1 - (1 - part) ** 2);
+  }
+  land(place, goal);
+  heading = null;
+  yield* hold("sit", 300);
 }
 
 function* goHome(): Act {
-  if (on.value !== home.value && available.value.includes(home.value)) yield* travelTo(home.value);
+  if (on.value !== home.value && available.value.includes(home.value))
+    yield* travelTo(home.value, spots.get(home.value));
 }
 
 function* stroll(): Act {
@@ -253,6 +283,7 @@ function stop(): void {
 function begin(act: Act): void {
   stop();
   isFollowing = false;
+  heading = null;
   const step = () => {
     // Nobody sees it, so it waits.
     if (document.hidden) return void (timer = setTimeout(step, 1000));
@@ -327,7 +358,10 @@ function handlePress(event: PointerEvent) {
   const move = (event: PointerEvent) => {
     if (!store.isCarried && Math.hypot(event.clientX - start.x, event.clientY - start.y) < GRIP) return;
     // By the scruff of its neck.
-    air.value = { x: event.clientX - SIZE / 2, y: event.clientY - 6 };
+    air.value = {
+      x: within(event.clientX - SIZE / 2, window.innerWidth - SIZE),
+      y: within(event.clientY - 6, window.innerHeight - SIZE),
+    };
     store.target = placeFor(air.value);
     if (store.isCarried) return;
     store.isCarried = true;
@@ -339,13 +373,11 @@ function handlePress(event: PointerEvent) {
     if (!air.value) return stroke();
     const place = placeFor(air.value) ?? on.value;
     if (!place) return;
-    // Beside the pointer, and not where it was there before.
-    const at = air.value.x - (cornerAt(place, 0)?.x ?? 0);
     home.value = place;
     if (isMotionOff()) {
-      land(place, at);
+      land(place, air.value.x - (cornerAt(place, 0)?.x ?? 0));
       standStill();
-    } else begin(inOrder(() => leapTo(place, at), moodAct));
+    } else begin(inOrder(() => travelTo(place), moodAct));
   };
   letGo = () => {
     window.removeEventListener("pointermove", move);
@@ -370,6 +402,8 @@ function settle(): void {
       : from
         ? placeFor(from)
         : (available.value[0] ?? null);
+  // It is on its way already.
+  if (place && place === heading) return;
   if (!place) {
     stop();
     on.value = air.value = null;
@@ -381,7 +415,7 @@ function settle(): void {
     } else {
       // One that sleeps goes on with it there.
       const next = pose.value === "sleep" ? quietAct : moodAct;
-      begin(inOrder(() => (isHere ? travelTo(place) : leapTo(place)), next));
+      begin(inOrder(() => travelTo(place, isHere ? spots.get(place) : undefined), next));
     }
   } else x.value = within(x.value, farthest());
 }
