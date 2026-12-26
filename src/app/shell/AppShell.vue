@@ -9,10 +9,12 @@ import SidePanel from "./SidePanel.vue";
 import { useSidePanel } from "./side-panel";
 import { useWindowControls } from "./window-controls";
 
+/** `chat` has a right sidebar of its own width. */
+const { chat } = defineProps<{ chat?: string }>();
 const activeView = defineModel<ViewId>("activeView", { required: true });
 
 const left = useSidePanel("left");
-const right = useSidePanel("right");
+const right = useSidePanel("right", () => chat);
 const { open: leftOpen, width: leftWidth } = left;
 const { open: rightOpen, width: rightWidth } = right;
 

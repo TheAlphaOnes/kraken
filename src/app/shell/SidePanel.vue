@@ -34,6 +34,15 @@ watch(
   },
 );
 
+const shownWidth = useCssMotionValue(panel, "--panel-width", width);
+// Another chat has another width. After a drag it is already there.
+watch(
+  () => width,
+  (next) => {
+    if (next !== shownWidth.get()) glide(shownWidth, next, GLIDE.standard);
+  },
+);
+
 let drag: { startX: number; startWidth: number; width: number } | null = null;
 
 // Moving the handle away from the window edge makes the panel wider.
@@ -55,7 +64,7 @@ function fitToWindow(next: number): number {
 function moveDrag(event: PointerEvent) {
   if (!drag) return;
   drag.width = fitToWindow(drag.startWidth + (event.clientX - drag.startX) * direction());
-  panel.value?.style.setProperty("--panel-width", `${drag.width}px`);
+  shownWidth.jump(drag.width);
 }
 
 function endDrag() {
@@ -78,7 +87,7 @@ function resizeByKey(event: KeyboardEvent) {
     ref="panel"
     class="side-panel"
     :class="[side, { closed: !open, resizing }]"
-    :style="{ '--panel-width': `${width}px`, '--most': `${PANEL_LIMITS[side].share * 100}vw` }"
+    :style="{ '--most': `${PANEL_LIMITS[side].share * 100}vw` }"
     :aria-label="label"
     :inert="!open"
   >
@@ -105,7 +114,7 @@ function resizeByKey(event: KeyboardEvent) {
 
 <style scoped>
 .side-panel {
-  --resolved-width: min(var(--panel-width), var(--most));
+  --resolved-width: min(var(--panel-width) * 1px, var(--most));
   --closed-width: var(--space-2);
   position: relative;
   flex: none;
