@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { shallowRef, watch } from "vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
+import InstructionsTab from "./instructions/InstructionsTab.vue";
 import ServersTab from "./servers/ServersTab.vue";
 import SkillsTab from "./skills/SkillsTab.vue";
 
@@ -9,12 +10,13 @@ const emit = defineEmits<{ open: [path: string] }>();
 /** What the user gives to every agent. The tabs share nothing, also not a search. */
 const TABS = [
   { value: "skills", label: "Skills" },
+  { value: "instructions", label: "Instructions" },
   { value: "servers", label: "Servers" },
 ] as const;
 type Tab = (typeof TABS)[number]["value"];
 
 const TAB_KEY = "kraken.toolbox-tab";
-const tab = shallowRef<Tab>(localStorage.getItem(TAB_KEY) === "servers" ? "servers" : "skills");
+const tab = shallowRef<Tab>(TABS.find(({ value }) => value === localStorage.getItem(TAB_KEY))?.value ?? "skills");
 watch(tab, (tab) => localStorage.setItem(TAB_KEY, tab));
 </script>
 
@@ -22,9 +24,10 @@ watch(tab, (tab) => localStorage.setItem(TAB_KEY, tab));
   <div class="toolbox">
     <header class="header">
       <h1 class="heading">Toolbox</h1>
-      <ChoiceGroup v-model="tab" :options="TABS" label="Skills or servers" />
+      <ChoiceGroup v-model="tab" :options="TABS" label="What to show" />
     </header>
     <SkillsTab v-if="tab === 'skills'" class="tab" @open="emit('open', $event)" />
+    <InstructionsTab v-else-if="tab === 'instructions'" class="tab" />
     <ServersTab v-else class="tab" />
   </div>
 </template>
