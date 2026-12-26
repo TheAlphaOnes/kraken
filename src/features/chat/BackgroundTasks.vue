@@ -154,7 +154,7 @@ watch(
       title="Background tasks of this chat"
       @click="isOpen ? leave() : show()"
     >
-      <Activity :size="14" aria-hidden="true" />
+      <Activity :class="{ running: running.length > 0 }" :size="14" aria-hidden="true" />
       {{ summary }}
     </button>
     <Transition name="menu">
@@ -326,6 +326,10 @@ watch(
   flex: none;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
+}
+
+.running {
+  color: var(--text-running);
 }
 
 .state.failed {
