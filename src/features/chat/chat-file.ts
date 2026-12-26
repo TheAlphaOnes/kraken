@@ -21,6 +21,13 @@ export interface AgentSession {
   id: string;
 }
 
+/** What the agent looks at when nothing happens in the chat. It decides whether to act. */
+export interface IdleRule {
+  /** In the words of the user, with the condition. */
+  text: string;
+  minutes: number;
+}
+
 export interface ChatHeader {
   title: string;
   createdAt: number;
@@ -36,6 +43,7 @@ export interface ChatHeader {
   worktree?: string;
   /** When the agent goes on by itself after a limit, in milliseconds. */
   goesOnAt?: number;
+  idleRule?: IdleRule;
   /** So that the list shows them before the messages are read. */
   subagents: Subagent[];
 }
@@ -64,6 +72,7 @@ export async function writeChat(
     session,
     worktree,
     goesOnAt,
+    idleRule,
   }: Omit<ChatHeader, "subagents">,
   messages: readonly Message[],
   queue: readonly UserMessage[] = [],
@@ -81,6 +90,7 @@ export async function writeChat(
     session,
     worktree,
     goesOnAt,
+    idleRule,
     subagents,
   };
   const waiting = (await Promise.all(queue.map(toSaved))).map((message) => ({ ...message, isWaiting: true }));
@@ -119,7 +129,7 @@ async function saveAttachment({ id, name, path, isFolder, file }: Attachment): P
 
 export function readHeader(line: string | null): ChatHeader | null {
   try {
-    const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, goesOnAt, subagents } =
+    const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, goesOnAt, idleRule, subagents } =
       JSON.parse(line ?? "") as Partial<ChatHeader>;
     if (typeof title !== "string" || typeof createdAt !== "number" || typeof updatedAt !== "number") return null;
     return {
@@ -132,6 +142,7 @@ export function readHeader(line: string | null): ChatHeader | null {
       session: typeof session?.agent === "string" && typeof session.id === "string" ? session : undefined,
       worktree: typeof worktree === "string" ? worktree : undefined,
       goesOnAt: typeof goesOnAt === "number" ? goesOnAt : undefined,
+      idleRule: typeof idleRule?.text === "string" && Number(idleRule.minutes) >= 1 ? idleRule : undefined,
       subagents: Array.isArray(subagents) ? subagents.filter(isSubagent) : [],
     };
   } catch {
