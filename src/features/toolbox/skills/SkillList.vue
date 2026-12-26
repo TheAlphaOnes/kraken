@@ -4,12 +4,14 @@ import { Magnifier, Star } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../../lib/platform";
 import { tokenCount } from "../../../lib/token-count";
 import { useProjectStore } from "../../project/project-store";
-import { skillsApi, type ListedSkill, type ProjectSkill, type SkillId } from "./skills-api";
-import { isSame, textOf, useSkillsStore } from "./skills-store";
+import { SHORTEST, useSkillSearch } from "./skill-search";
+import type { ProjectSkill, SkillId } from "./skills-api";
+import { isSame, useSkillsStore, type Profile } from "./skills-store";
 
 const emit = defineEmits<{
   show: [skill: ProjectSkill | (SkillId & { name: string; installs?: number })];
   write: [];
+  profile: [profile: Profile];
 }>();
 
 const projects = useProjectStore();
@@ -20,35 +22,7 @@ const list = useTemplateRef<HTMLElement>("list");
 const query = shallowRef("");
 const words = computed(() => query.value.trim().toLowerCase());
 
-const found = shallowRef<ListedSkill[]>([]);
-/** The words that `found` is for. */
-const foundFor = shallowRef("");
-const searchProblem = shallowRef("");
-/** The site refuses less. */
-const SHORTEST = 2;
-/** Until the user stops writing. */
-const PAUSE = 200;
-
-watch(words, (wanted, _, onCleanup) => {
-  // An answer that comes after the next question is for nobody.
-  let isOld = false;
-  searchProblem.value = "";
-  const timer = setTimeout(async () => {
-    try {
-      const answer = await skillsApi.search(wanted);
-      if (!isOld) found.value = answer;
-    } catch (reason) {
-      if (!isOld) [found.value, searchProblem.value] = [[], textOf(reason)];
-    }
-    if (!isOld) foundFor.value = wanted;
-  }, PAUSE);
-  onCleanup(() => {
-    isOld = true;
-    clearTimeout(timer);
-  });
-  if (wanted.length < SHORTEST) clearTimeout(timer);
-});
-const isSearching = computed(() => words.value.length >= SHORTEST && foundFor.value !== words.value);
+const { found, searchProblem, isSearching } = useSkillSearch(words);
 
 interface Row {
   key: string;
@@ -58,10 +32,11 @@ interface Row {
   installs?: number;
   /** In the project. */
   own?: ProjectSkill;
+  profile?: Profile;
   /** On GitHub, so it can be a favorite. */
   origin?: SkillId & { name: string };
   /** What the button of the row does. */
-  action?: "Add" | "Update";
+  action?: "Add" | "Update" | "Add all";
 }
 
 const rows = computed<Row[]>(() => {
@@ -81,6 +56,16 @@ const rows = computed<Row[]>(() => {
       };
     });
   const canAdd = !!projects.openPath;
+  const profiles = skills.profiles
+    .filter(({ name, skills }) => matches(name, ...skills.map(({ name }) => name)))
+    .map((profile): Row => ({
+      key: profile.id,
+      group: "Profiles",
+      name: profile.name || "Untitled profile",
+      line: profile.skills.map(({ name }) => name).join(", ") || "No skills yet",
+      profile,
+      action: canAdd && skills.missing(profile).length > 0 ? "Add all" : undefined,
+    }));
   const listed = (group: string, all: readonly (SkillId & { name: string; installs?: number })[]) =>
     all
       .filter((skill) => !skills.installed(skill))
@@ -95,6 +80,7 @@ const rows = computed<Row[]>(() => {
       }));
   const others = words.value ? (words.value.length < SHORTEST ? [] : found.value) : (skills.popular ?? []);
   return [
+    ...profiles,
     ...own,
     ...listed(
       "Favorites",
@@ -117,13 +103,24 @@ const activeIndex = computed(() =>
 );
 const active = computed<Row | undefined>(() => rows.value[activeIndex.value]);
 
-const show = ({ own, origin, installs }: Row) => {
-  if (own) emit("show", own);
+const show = ({ own, origin, installs, profile }: Row) => {
+  if (profile) emit("profile", profile);
+  else if (own) emit("show", own);
   else if (origin) emit("show", { ...origin, installs });
 };
 
-function act({ origin, action }: Row) {
-  if (origin && action) void skills.addNow(origin);
+function act({ origin, action, profile }: Row) {
+  if (!action) return;
+  if (profile) void skills.addProfile(profile);
+  else if (origin) void skills.addNow(origin);
+}
+
+const isBusy = ({ origin, profile }: Row) => !!skills.busy && skills.busy === (profile?.id ?? origin?.skillId);
+
+function labelOf(row: Row): string | undefined {
+  if (!isBusy(row)) return row.action;
+  if (skills.progress) return `Adding ${skills.progress.done + 1} of ${skills.progress.total}…`;
+  return row.own ? "Updating…" : "Adding…";
 }
 
 function handleKey(event: KeyboardEvent) {
@@ -174,6 +171,7 @@ onMounted(focus);
         spellcheck="false"
         @keydown="handleKey"
       />
+      <button type="button" class="write" @click="emit('profile', skills.makeProfile())">New profile</button>
       <button v-if="projects.openPath" type="button" class="write" @click="emit('write')">Write a skill</button>
     </div>
 
@@ -203,8 +201,9 @@ onMounted(focus);
           <span class="name">{{ row.name }}</span>
           <span class="title line" :title="row.line">{{ row.line }}</span>
           <span v-if="row.own?.isEdited" class="age">Edited</span>
+          <span v-if="projects.openPath && row.profile?.skills.length && !row.action" class="age">In this project</span>
           <button
-            v-if="row.action && (i === activeIndex || row.own || skills.busy === row.origin?.skillId)"
+            v-if="isBusy(row) || (row.action && (i === activeIndex || row.own || row.profile))"
             type="button"
             class="action"
             :class="{ update: row.own }"
@@ -213,7 +212,7 @@ onMounted(focus);
             :aria-label="`${row.action} ${row.name}`"
             @click.stop="act(row)"
           >
-            {{ skills.busy === row.origin?.skillId ? (row.own ? "Updating…" : "Adding…") : row.action }}
+            {{ labelOf(row) }}
           </button>
           <span v-if="row.installs" class="age" :title="`${row.installs.toLocaleString('en')} installs`">
             {{ tokenCount(row.installs) }}
