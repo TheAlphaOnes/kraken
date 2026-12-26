@@ -1265,6 +1265,32 @@ export const useChatsStore = defineStore("chats", () => {
     else send(id, { content: ["Continue where you stopped."], attachments: [] });
   }
 
+  /** Plans it at the wish of the user, also when the setting is off or an earlier plan was cancelled. */
+  async function goOnAfterLimit(id: string): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || chat.goesOnAt) return;
+    const agent = agents.agentOf(chat.setup);
+    const last = chat.messages[chat.messages.length - 1];
+    if (chat.isWorking || last?.role !== "agent" || last.status !== "failed") {
+      error.value = "There is nothing to go on with. This works after a limit ended the last reply.";
+      return;
+    }
+    if (!limits.resetOf(agent)) await limits.load(agent, true);
+    // The user can have gone on in the meantime.
+    if (chat.isWorking || chat.messages[chat.messages.length - 1] !== last) return;
+    const reset = limits.resetOf(agent);
+    if (!reset) {
+      error.value = limits.known[agent.id]?.limits
+        ? `${agent.name} has reached no limit now, so you can continue at once.`
+        : `${agent.name} does not tell when its limit starts again.`;
+      return;
+    }
+    error.value = null;
+    last.limitedUntil = reset;
+    chat.goesOnAt = reset + LIMIT_REST;
+    void save(id);
+  }
+
   /** The agent waits for the user after the limit. */
   function stayAfterLimit(id: string): void {
     const chat = all.get(id);
@@ -1273,11 +1299,25 @@ export const useChatsStore = defineStore("chats", () => {
     void save(id);
   }
 
+  // What is planned after this, the user asked for.
+  watch(
+    () => useSettingsStore().goesOnAfterLimits,
+    (goesOn) => {
+      for (const chat of goesOn ? [] : [...all.values()].filter(({ goesOnAt }) => goesOnAt)) {
+        chat.goesOnAt = undefined;
+        // Only a chat with its messages can be saved.
+        loadMessages(chat)
+          .then(() => save(chat.id))
+          .catch((reason) => (error.value = `“${chat.title}” could not be saved. ${reason}`));
+      }
+    },
+  );
+
   window.setInterval(() => {
     const due = [...all.values()].filter(({ goesOnAt }) => goesOnAt && goesOnAt <= Date.now());
     for (const chat of due) {
       chat.goesOnAt = undefined;
-      if (chat.isArchived || !useSettingsStore().goesOnAfterLimits) continue;
+      if (chat.isArchived) continue;
       loadMessages(chat)
         .then(() => goOnAfterFailure(chat.id))
         .catch((reason) => (error.value = `“${chat.title}” could not go on after the limit. ${reason}`));
@@ -1392,6 +1432,7 @@ export const useChatsStore = defineStore("chats", () => {
     isBusy,
     retry,
     goOnAfterFailure,
+    goOnAfterLimit,
     stayAfterLimit,
     stop,
     stopSubagent,

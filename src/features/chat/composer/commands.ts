@@ -1,4 +1,4 @@
-import { Cpu, Edit, Eraser, Flash, History, ShieldCheck, Users, X, type IconComponent } from "reicon-vue";
+import { Clock, Cpu, Edit, Eraser, Flash, History, ShieldCheck, Users, X, type IconComponent } from "reicon-vue";
 
 /** Runs at once, instead of becoming part of the message. */
 export interface ChatAction {
@@ -38,6 +38,12 @@ export const CLEAR_SUBAGENTS_COMMAND = {
   name: "clear-subagents",
   description: "Clear the finished subagents from the sidebar",
   icon: X,
+} satisfies Omit<ChatAction, "run">;
+
+export const AUTO_CONTINUE_COMMAND = {
+  name: "auto-continue",
+  description: "Go on by itself when the limit starts again",
+  icon: Clock,
 } satisfies Omit<ChatAction, "run">;
 
 /** Every agent has these in its terminal. Here they open the pickers of the message box. */
