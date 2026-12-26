@@ -66,6 +66,8 @@ export interface Settings {
   animations: boolean;
   /** Shows the animated kraken while the app opens. */
   splash: boolean;
+  /** A cat lives on the message box. */
+  cat: boolean;
 }
 
 /** For the terminal and the editor. */
@@ -98,6 +100,7 @@ const DEFAULTS: Settings = {
   theme: "Kraken",
   animations: true,
   splash: true,
+  cat: true,
 };
 
 const STORAGE_KEY = "kraken.settings";
@@ -140,6 +143,7 @@ function load(): Settings {
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     splash: asBoolean(saved.splash, DEFAULTS.splash),
+    cat: asBoolean(saved.cat, DEFAULTS.cat),
   };
 }
 

@@ -30,6 +30,10 @@ const ROWS = {
     title: "Animations",
     description: "Turn off to make the app snappy. Loading and progress still move.",
   },
+  cat: {
+    title: "Cat",
+    description: "Lives on the message box. It strolls while an agent works, and looks up when one needs you.",
+  },
   credits: {
     title: "Credit KrakenCode",
     description: "As co-author of commits and pull requests, in new chats.",
@@ -90,6 +94,7 @@ const showsRow = (id: keyof typeof ROWS, section: string) => matches(section, RO
 const shown = computed(() => ({
   theme: matches("Appearance", "Theme", "Colors"),
   motion: matches("Motion", "Animations", "Snappy"),
+  cat: showsRow("cat", "Pet Neko"),
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
@@ -190,6 +195,15 @@ function restart() {
         <div class="rows">
           <SettingRow v-bind="ROWS.animations">
             <Switch v-model="settings.animations" :aria-label="ROWS.animations.title" />
+          </SettingRow>
+        </div>
+      </section>
+
+      <section v-if="shown.cat" class="section">
+        <h2 class="section-title">Pet</h2>
+        <div class="rows">
+          <SettingRow v-bind="ROWS.cat">
+            <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
           </SettingRow>
         </div>
       </section>

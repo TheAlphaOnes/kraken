@@ -13,10 +13,12 @@ import {
 import { AnimatePresence, motion } from "motion-v";
 import { Add, ArrowDown, Globe, Magnifier } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
+import { useSettingsStore } from "../../lib/settings";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import { isBeside } from "../../ui/beside";
 import { GLIDE, isMotionOff } from "../../ui/motion";
 import IconButton from "../../ui/IconButton.vue";
+import PetCat from "../pet/PetCat.vue";
 import type { Touched } from "../project/git-api";
 import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
@@ -76,6 +78,8 @@ const { project, folder, doubts } = storeToRefs(useProjectStore());
 /** The branch, the changes and the trust that the app knows are those of the open chat. */
 const isInFolder = computed(() => (chat.worktree ?? chat.project) === folder.value);
 const chats = useChatsStore();
+const { cat } = storeToRefs(useSettingsStore());
+const catMood = computed(() => (chats.isWaiting(chat) ? "asks" : chat.isWorking ? "works" : "rests"));
 /** What stands in the place of the messages. The left sidebar opens these too, but only in the center. */
 const pages = isAside
   ? shallowReactive({
@@ -426,6 +430,7 @@ function startNew() {
           @open-changes="emit('openChanges')"
           @add="composer?.append([$event])"
         />
+        <PetCat v-if="cat && !isAside && chat.isLoaded" :mood="catMood" />
         <button v-if="chat.browser" type="button" class="browser" @click="pages.isBrowserShown = true">
           <Globe :size="14" aria-hidden="true" />
           Browser
@@ -660,6 +665,11 @@ function startNew() {
 /* Only the first one goes to the end of the line. */
 .browser + :deep(*) {
   margin-left: 0;
+}
+
+/* It needs the whole line. */
+:deep(.gone) + .strip {
+  display: none;
 }
 
 .facts:empty {
