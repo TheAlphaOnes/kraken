@@ -22,6 +22,7 @@ import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { usePublishStore } from "../features/git/publish-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
 import NewProject from "../features/project/NewProject.vue";
+import PetCat from "../features/pet/PetCat.vue";
 import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
 import { useTaskTerminalsStore } from "../features/terminal/task-terminals-store";
@@ -29,6 +30,7 @@ import { useTerminalsStore } from "../features/terminal/terminals-store";
 import { useWebStore } from "../features/web/web-store";
 import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
+import { useSettingsStore } from "../lib/settings";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import { setUpAgentTools } from "./agent-tools";
@@ -79,6 +81,11 @@ watch(
 );
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
+const { cat } = storeToRefs(useSettingsStore());
+const catMood = computed(() => {
+  if (!chat.value) return "rests";
+  return chats.isWaiting(chat.value) ? "asks" : chat.value.isWorking ? "works" : "rests";
+});
 const drafts = useDraftStore();
 const sidebar = useSidebarStore();
 const openFiles = useOpenFilesStore();
@@ -226,6 +233,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
   <SplashScreen />
   <LeaveQuestion />
   <CloseTerminal />
+  <PetCat v-if="cat" :mood="catMood" :chat="chat?.id" :has-message-box="activeView === 'agent'" />
   <AppShell ref="shell" v-model:active-view="activeView">
     <template #left-header>
       <span class="brand">KrakenCode</span>

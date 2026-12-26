@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, defineAsyncComponent, nextTick, reactive, shallowRef, useTemplateRef, watch } from "vue";
 import { Add, SidebarRight, X } from "reicon-vue";
+import CatPerch from "../../features/pet/CatPerch.vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
 import BrowserPreview from "../../features/chat/BrowserPreview.vue";
 import { useChatsStore } from "../../features/chat/chats-store";
@@ -163,6 +164,7 @@ defineExpose({
       </template>
       <template #start>
         <IconButton v-if="byId.has(front)" small :icon="X" label="Close" @click="closeFront" />
+        <CatPerch v-if="isOpen" place="right" />
       </template>
       <template #end>
         <IconButton

@@ -1,20 +1,30 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { useSettingsStore } from "../../lib/settings";
+import { storeToRefs } from "pinia";
+import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
+import { useSettingsStore, type CatPlace } from "../../lib/settings";
 import { isMotionOff } from "../../ui/motion";
+import { usePetStore } from "./pet-store";
 
 /**
- * Neko, on the edge of the message box. What it does tells how the chat stands: it strolls while the agent works,
- * looks up when the agent needs the user, washes when the reply is done, and then sleeps.
- * It takes only room that is free in its line, so it never covers anything.
+ * Neko. It stands only on the places made for it (`CatPerch.vue`), in room that is free, so it never covers anything.
+ * What it does tells how the chat stands: it strolls while the agent works, looks up when the agent needs the user,
+ * washes when the reply is done, and then sleeps. The user can carry it to another place, which is its home then.
  */
-const { mood } = defineProps<{ mood: "works" | "asks" | "rests" }>();
+const { mood, chat, hasMessageBox } = defineProps<{
+  mood: "works" | "asks" | "rests";
+  /** The id of the chat that the mood is of. */
+  chat: string | undefined;
+  /** False as soon as the view with the message box begins to leave. */
+  hasMessageBox: boolean;
+}>();
 
 /** A drawing is this wide and high, in CSS pixels. */
 const SIZE = 32;
 /** With less room it stays away. */
-const LEAST_ROOM = 2 * SIZE;
+const LEAST_ROOM = 40;
 const STEP = 8;
+/** How far the pointer moves before a press carries the cat, and is not a stroke. */
+const GRIP = 4;
 
 /** The column and the row of each drawing in the picture. */
 const POSES = {
@@ -46,31 +56,54 @@ const POSES = {
     [2, 2],
     [2, 3],
   ],
+  /** Its legs hang down. */
+  hang: [
+    [6, 3],
+    [7, 2],
+  ],
 } as const;
 type Pose = keyof typeof POSES;
 
 const settings = useSettingsStore();
-const strip = useTemplateRef<HTMLElement>("strip");
-const room = shallowRef(0);
-const x = shallowRef(place.x);
+const { catPlace: home } = storeToRefs(settings);
+const store = usePetStore();
+const { perches, last } = store;
+
+/** Where it stands. Null before it has found a place. */
+const on = shallowRef<CatPlace | null>(null);
+/** From the left end of its place. */
+const x = shallowRef(0);
+/** In the window, while it falls, jumps or is carried. */
+const air = shallowRef<{ x: number; y: number } | null>(null);
 const pose = shallowRef<Pose>("sleep");
 const frame = shallowRef(0);
-const isThere = computed(() => room.value >= LEAST_ROOM);
-const farthest = () => Math.max(0, room.value - SIZE);
+/** Where it was in each place, to go back there. */
+const spots = new Map<CatPlace, number>();
+
+const perch = computed(() => (on.value ? perches.get(on.value) : undefined));
+const available = computed(() =>
+  [...perches]
+    .filter(([place, { room }]) => room >= LEAST_ROOM && (place !== "message" || hasMessageBox))
+    .map(([place]) => place),
+);
+const farthest = (place = on.value) => Math.max(0, ((place && perches.get(place)?.room) ?? 0) - SIZE);
 
 const look = computed(() => {
   const drawings = POSES[pose.value];
   const [column, row] = drawings[frame.value % drawings.length];
+  const at = air.value ? `translate(${air.value.x}px, ${air.value.y}px)` : `translateX(${x.value}px)`;
   return {
-    transform: `translateX(${x.value}px)`,
+    transform: at,
     backgroundPosition: `${-column * SIZE}px ${-row * SIZE}px`,
+    "--drop": `${perch.value?.drop ?? 0}px`,
   };
 });
 
-/** What it does, one drawing after the other. Each step says how long it stays, in milliseconds. */
+/** What it does, one drawing after the other. Each step says how long it stays, in milliseconds. 0 is one frame. */
 type Act = Generator<number, void>;
 
 const between = (least: number, most: number) => least + Math.random() * (most - least);
+const within = (value: number, most: number) => Math.min(most, Math.max(0, value));
 
 function* hold(next: Pose, time: number): Act {
   [pose.value, frame.value] = [next, 0];
@@ -85,12 +118,81 @@ function* repeat(next: Pose, times: number, time: number): Act {
 /** The goal can move, such as the pointer. */
 function* walkTo(goal: () => number): Act {
   for (let i = 0; ; i++) {
-    const way = Math.min(farthest(), Math.max(0, goal())) - x.value;
+    const way = within(goal(), farthest()) - x.value;
     if (Math.abs(way) < STEP) return;
     x.value += Math.sign(way) * STEP;
     [pose.value, frame.value] = [way < 0 ? "left" : "right", i];
     yield 110;
   }
+}
+
+/** The left upper corner of the cat in the window, when it stands there. */
+function cornerAt(place: CatPlace, x: number): { x: number; y: number } | null {
+  const found = perches.get(place);
+  const rect = found?.element.getBoundingClientRect() ?? last.get(place);
+  return rect ? { x: rect.left + x, y: rect.bottom + (found?.drop ?? 0) - SIZE } : null;
+}
+
+const whereNow = () => air.value ?? (on.value && cornerAt(on.value, x.value));
+
+/** The first place below, or the nearest one. */
+function placeFor({ x, y }: { x: number; y: number }): CatPlace | null {
+  let best: { place: CatPlace; distance: number } | null = null;
+  for (const place of available.value) {
+    const left = cornerAt(place, 0);
+    if (!left) continue;
+    const aside = Math.max(left.x - x, x - (left.x + farthest(place)), 0);
+    const down = left.y - y;
+    // What is beside it or above it is farther away than what it would fall on.
+    const distance = Math.hypot(aside * 2, down < -SIZE ? down * 3 : down);
+    if (!best || distance < best.distance) best = { place, distance };
+  }
+  return best?.place ?? null;
+}
+
+function land(place: CatPlace, at: number): void {
+  if (on.value) spots.set(on.value, x.value);
+  [on.value, x.value, air.value] = [place, within(at, farthest(place)), null];
+}
+
+/** Falls onto a place below, or jumps to another one. */
+function* leapTo(place: CatPlace, at?: number): Act {
+  const from = whereNow();
+  const left = cornerAt(place, 0);
+  if (!from || !left) return;
+  const goal = within(at ?? spots.get(place) ?? from.x - left.x, farthest(place));
+  const [across, down] = [left.x + goal - from.x, left.y - from.y];
+  const isFall = down > 0 && Math.abs(across) < 2 * SIZE;
+  const time = isFall ? Math.max(140, Math.sqrt((2 * down) / 0.0026)) : Math.min(750, 280 + Math.abs(across) * 0.6);
+  const height = isFall ? 0 : 28 + Math.max(0, -down) * 0.15;
+  const start = performance.now();
+  pose.value = isFall ? "hang" : across < 0 ? "left" : "right";
+  frame.value = 0;
+  for (let part = 0; part < 1; part = (performance.now() - start) / time) {
+    // The place can move meanwhile, such as in a sidebar that opens.
+    const end = cornerAt(place, goal) ?? { x: from.x + across, y: from.y + down };
+    const sink = isFall ? part * part : part;
+    air.value = {
+      x: from.x + (end.x - from.x) * part,
+      y: from.y + (end.y - from.y) * sink - 4 * height * part * (1 - part),
+    };
+    yield 0;
+  }
+  land(place, goal);
+  yield* hold("yawn", 160);
+}
+
+/** On its own feet: to the end that is nearer, and over. */
+function* travelTo(place: CatPlace): Act {
+  const now = whereNow();
+  const there = cornerAt(place, farthest(place) / 2);
+  if (!now || !there) return;
+  if (Math.abs(there.x - now.x) > farthest()) yield* walkTo(() => (there.x < now.x ? 0 : farthest()));
+  yield* leapTo(place);
+}
+
+function* goHome(): Act {
+  if (on.value !== home.value && available.value.includes(home.value)) yield* travelTo(home.value);
 }
 
 function* stroll(): Act {
@@ -102,10 +204,18 @@ function* stroll(): Act {
     else if (x.value > farthest() - STEP) yield* repeat("scratchRight", 8, 180);
     else if (Math.random() < 0.3) yield* repeat("wash", 9, 220);
     yield* hold("sit", between(4000, 10_000));
+    // Now and then it looks at another place, and it always comes back.
+    if (on.value !== home.value) yield* goHome();
+    else if (Math.random() < 0.15) {
+      const others = available.value.filter((place) => place !== on.value);
+      if (others.length > 0) yield* travelTo(others[Math.floor(Math.random() * others.length)]);
+    }
   }
 }
 
 function* ask(): Act {
+  yield* hold("alert", 1000);
+  yield* goHome();
   while (true) {
     yield* hold("alert", 1600);
     yield* hold("sit", 5000);
@@ -118,13 +228,51 @@ function* sleep(): Act {
 
 function* rest(): Act {
   yield* hold("alert", 700);
+  yield* goHome();
   yield* repeat("wash", 12, 220);
   yield* hold("sit", 12_000);
   yield* hold("yawn", 1400);
   yield* sleep();
 }
 
-/** Of the pointer in the strip. Null when it is somewhere else. */
+const moodAct = () => (mood === "works" ? stroll() : mood === "asks" ? ask() : rest());
+/** In a chat where nothing happens it sleeps already. */
+const quietAct = () => (mood === "rests" ? sleep() : moodAct());
+
+function* inOrder(...acts: (() => Act)[]): Act {
+  for (const act of acts) yield* act();
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+let nextFrame = 0;
+function stop(): void {
+  clearTimeout(timer);
+  cancelAnimationFrame(nextFrame);
+}
+
+function begin(act: Act): void {
+  stop();
+  isFollowing = false;
+  const step = () => {
+    // Nobody sees it, so it waits.
+    if (document.hidden) return void (timer = setTimeout(step, 1000));
+    const { value, done } = act.next();
+    // An act that ends has begun another one.
+    if (done) return;
+    if (value === 0) nextFrame = requestAnimationFrame(step);
+    else timer = setTimeout(step, value);
+  };
+  step();
+}
+
+/** Without movement it only takes the pose of its mood. */
+function standStill(): void {
+  stop();
+  isFollowing = false;
+  [pose.value, frame.value] = [mood === "works" ? "sit" : mood === "asks" ? "alert" : "sleep", 0];
+}
+
+/** Of the pointer over its place. Null when it is somewhere else. */
 let pointer: number | null = null;
 let isFollowing = false;
 function* follow(): Act {
@@ -134,112 +282,161 @@ function* follow(): Act {
     yield* hold("sit", 250);
   }
   yield* hold("sit", 1500);
-  isFollowing = false;
   begin(moodAct());
 }
 
-const moodAct = () => (mood === "works" ? stroll() : mood === "asks" ? ask() : rest());
-
-let timer: ReturnType<typeof setTimeout> | undefined;
-/** Without an act it only takes the pose of its mood, and nothing moves. */
-function begin(act: Act | null): void {
-  clearTimeout(timer);
-  if (!act) {
-    [pose.value, frame.value] = [mood === "works" ? "sit" : mood === "asks" ? "alert" : "sleep", 0];
-    return;
-  }
-  const step = () => {
-    // Nobody sees it, so it waits.
-    if (document.hidden) return void (timer = setTimeout(step, 1000));
-    const { value, done } = act.next();
-    // An act that ends has begun another one.
-    if (!done) timer = setTimeout(step, value);
-  };
-  step();
-}
-
 function handlePointer(event: PointerEvent) {
-  if (isMotionOff() || !strip.value) return;
-  pointer = event.clientX - strip.value.getBoundingClientRect().left;
+  if (isMotionOff() || air.value || !perch.value) return;
+  pointer = event.clientX - perch.value.element.getBoundingClientRect().left;
   if (isFollowing) return;
-  isFollowing = true;
   begin(follow());
+  isFollowing = true;
 }
+const forgetPointer = () => (pointer = null);
+watch(
+  () => perch.value?.element,
+  (element, before) => {
+    before?.removeEventListener("pointermove", handlePointer);
+    before?.removeEventListener("pointerleave", forgetPointer);
+    pointer = null;
+    element?.addEventListener("pointermove", handlePointer);
+    element?.addEventListener("pointerleave", forgetPointer);
+  },
+);
 
 function* enjoy(): Act {
   yield* repeat("wash", 9, 180);
-  isFollowing = false;
   begin(pointer === null ? moodAct() : follow());
 }
-function pet() {
+function stroke() {
   if (isMotionOff()) return;
+  begin(enjoy());
   // The pointer is on it, and must not end this.
   isFollowing = true;
-  begin(enjoy());
 }
 
-watch([() => mood, () => settings.animations], () => {
-  isFollowing = false;
-  if (isThere.value) begin(isMotionOff() ? null : moodAct());
-});
-watch(isThere, (isThere) => {
-  isFollowing = false;
-  if (!isThere) clearTimeout(timer);
-  // In a chat where nothing happens it sleeps already.
-  else begin(isMotionOff() ? null : mood === "rests" ? sleep() : moodAct());
+function* dangle(): Act {
+  while (true) yield* repeat("hang", 2, 260);
+}
+
+/** Ends what a press began. Null when nothing is pressed. */
+let letGo: (() => void) | null = null;
+function handlePress(event: PointerEvent) {
+  if (event.button !== 0 || letGo) return;
+  const start = { x: event.clientX, y: event.clientY };
+  const move = (event: PointerEvent) => {
+    if (!store.isCarried && Math.hypot(event.clientX - start.x, event.clientY - start.y) < GRIP) return;
+    // By the scruff of its neck.
+    air.value = { x: event.clientX - SIZE / 2, y: event.clientY - 6 };
+    store.target = placeFor(air.value);
+    if (store.isCarried) return;
+    store.isCarried = true;
+    if (isMotionOff()) [pose.value, frame.value] = ["hang", 0];
+    else begin(dangle());
+  };
+  const end = () => {
+    letGo?.();
+    if (!air.value) return stroke();
+    const place = placeFor(air.value) ?? on.value;
+    if (!place) return;
+    // Beside the pointer, and not where it was there before.
+    const at = air.value.x - (cornerAt(place, 0)?.x ?? 0);
+    home.value = place;
+    if (isMotionOff()) {
+      land(place, at);
+      standStill();
+    } else begin(inOrder(() => leapTo(place, at), moodAct));
+  };
+  letGo = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    [store.isCarried, store.target, letGo] = [false, null, null];
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
+}
+
+/** Finds a place when its own is gone, and goes home when that is there again. */
+function settle(): void {
+  if (store.isCarried) return;
+  const isHere = on.value !== null && available.value.includes(on.value);
+  const from = whereNow();
+  const place = available.value.includes(home.value)
+    ? home.value
+    : isHere
+      ? on.value
+      : from
+        ? placeFor(from)
+        : (available.value[0] ?? null);
+  if (!place) {
+    stop();
+    on.value = air.value = null;
+  } else if (place !== on.value) {
+    if (!from || isMotionOff()) {
+      land(place, spots.get(place) ?? farthest(place));
+      if (isMotionOff()) standStill();
+      else begin(quietAct());
+    } else {
+      // One that sleeps goes on with it there.
+      const next = pose.value === "sleep" ? quietAct : moodAct;
+      begin(inOrder(() => (isHere ? travelTo(place) : leapTo(place)), next));
+    }
+  } else x.value = within(x.value, farthest());
+}
+let settling: ReturnType<typeof setTimeout> | undefined;
+// The next chat brings its own message box a moment later.
+watch(
+  [() => available.value.join(), home],
+  () => {
+    clearTimeout(settling);
+    settling = setTimeout(settle, 80);
+  },
+  { immediate: true },
+);
+watch(
+  () => perch.value?.room,
+  () => (x.value = within(x.value, perch.value ? farthest() : x.value)),
+);
+
+watch([() => mood, () => chat, () => settings.animations], ([, now], [, before]) => {
+  if (!on.value || store.isCarried) return;
+  if (isMotionOff()) {
+    // It does not stay in the air.
+    if (air.value) land(on.value, x.value);
+    standStill();
+  } else if (!air.value) begin(now === before ? moodAct() : quietAct());
 });
 
-const observer = new ResizeObserver(([entry]) => {
-  room.value = entry.contentRect.width;
-  if (isThere.value) x.value = Math.min(x.value, farthest());
-});
-onMounted(() => {
-  if (!strip.value) return;
-  room.value = strip.value.clientWidth;
-  x.value = Math.min(x.value, farthest());
-  observer.observe(strip.value);
-});
 onBeforeUnmount(() => {
-  observer.disconnect();
-  clearTimeout(timer);
-  place.x = x.value;
+  letGo?.();
+  clearTimeout(settling);
+  stop();
 });
-</script>
-
-<script lang="ts">
-/** It stays where it is when the user goes to another chat. */
-const place = { x: Number.POSITIVE_INFINITY };
 </script>
 
 <template>
-  <div ref="strip" class="strip" @pointermove="handlePointer" @pointerleave="pointer = null">
-    <!-- Not a stop for the keyboard, and it leaves the focus in the message box. -->
+  <!-- In its place it lies below the menus, and in the air above the views. -->
+  <Teleport v-if="air || perch" :to="air ? 'body' : perch!.element">
+    <!-- Not a stop for the keyboard, and it leaves the focus where it is. The settings have its places too. -->
     <button
-      v-if="isThere"
       type="button"
       class="cat"
+      :class="{ air }"
       tabindex="-1"
-      aria-label="Pet the cat"
+      aria-label="Cat"
       :style="look"
       @mousedown.prevent
-      @click="pet"
+      @pointerdown="handlePress"
     />
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.strip {
-  position: relative;
-  flex: 1 1 0;
-  min-width: 0;
-  /* As high as the line, so that the cat fits also when nothing else is in it. */
-  height: 28px;
-}
-
 .cat {
   position: absolute;
-  /* Its feet stand on the message box, which begins below the space of the line. */
-  bottom: calc(-1 * var(--space-1) - 2px);
+  bottom: calc(-1 * var(--drop));
   left: 0;
   width: 32px;
   height: 32px;
@@ -248,6 +445,16 @@ const place = { x: Number.POSITIVE_INFINITY };
   outline: none;
   background: url("../../assets/neko/neko.gif") no-repeat;
   image-rendering: pixelated;
+  cursor: grab;
+  touch-action: none;
   transition: transform 110ms linear;
+}
+
+.air {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 50;
+  cursor: grabbing;
+  transition: none;
 }
 </style>

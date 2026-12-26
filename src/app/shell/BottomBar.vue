@@ -5,6 +5,7 @@ import { SidebarLeft, SidebarRight } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import { baseName, useProjectStore } from "../../features/project/project-store";
 import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
+import CatPerch from "../../features/pet/CatPerch.vue";
 import { viewLabel, type ViewId } from "../views";
 import ViewSwitcher from "./ViewSwitcher.vue";
 
@@ -55,6 +56,7 @@ const place = computed(() => {
       <span class="view" :title="place.title">{{ place.label }}</span>
       <span v-if="place.isUnsaved" class="unsaved">Not saved</span>
     </div>
+    <CatPerch place="bar" :drop="6" />
     <ViewSwitcher v-model="activeView" />
     <span class="divider" aria-hidden="true" />
     <IconButton
@@ -81,12 +83,12 @@ const place = computed(() => {
   box-shadow: var(--shadow-panel);
 }
 
+/* Keeps the views at the right end, also without the room for the cat. */
 .location {
   display: flex;
-  flex: 1;
   gap: var(--space-2);
   min-width: 0;
-  margin: 0;
+  margin: 0 auto 0 0;
   overflow: hidden;
   font-size: var(--text-small);
   white-space: nowrap;

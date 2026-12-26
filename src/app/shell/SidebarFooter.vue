@@ -2,10 +2,12 @@
 import { shallowRef } from "vue";
 import { Archive } from "reicon-vue";
 import { shortcutLabel } from "../../lib/platform";
+import CatPerch from "../../features/pet/CatPerch.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useSidebarStore } from "../sidebar-store";
 import { GITHUB_VIEW, SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, isOwnView, type ViewId } from "../views";
 
+const { isOpen } = defineProps<{ isOpen: boolean }>();
 const activeView = defineModel<ViewId>("activeView", { required: true });
 const sidebar = useSidebarStore();
 
@@ -59,6 +61,7 @@ function toggle(view: ViewId) {
       :selected="sidebar.showArchived"
       @click="sidebar.showArchived = !sidebar.showArchived"
     />
+    <CatPerch v-if="isOpen" place="left" />
   </nav>
 </template>
 

@@ -71,7 +71,7 @@ defineExpose({
         <slot name="left-header" />
       </div>
       <div class="panel-body"><slot name="left" /></div>
-      <div class="panel-footer"><SidebarFooter v-model:active-view="activeView" /></div>
+      <div class="panel-footer"><SidebarFooter v-model:active-view="activeView" :is-open="leftOpen" /></div>
     </SidePanel>
 
     <main class="center">

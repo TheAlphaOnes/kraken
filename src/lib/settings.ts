@@ -14,6 +14,9 @@ export interface ChosenModel {
 export const SEARCH_ENGINES = ["duckduckgo", "google", "bing", "brave"] as const;
 export type SearchEngine = (typeof SEARCH_ENGINES)[number];
 
+export const CAT_PLACES = ["message", "bar", "left", "right"] as const;
+export type CatPlace = (typeof CAT_PLACES)[number];
+
 /** Where the agent of a chat works: the folder of the project, or a worktree that only this chat gets. */
 export type Place = "project" | "worktree";
 
@@ -66,8 +69,10 @@ export interface Settings {
   animations: boolean;
   /** Shows the animated kraken while the app opens. */
   splash: boolean;
-  /** A cat lives on the message box. */
+  /** A cat lives in the app. */
   cat: boolean;
+  /** Where it lives. The user can also carry it there. */
+  catPlace: CatPlace;
 }
 
 /** For the terminal and the editor. */
@@ -101,6 +106,7 @@ const DEFAULTS: Settings = {
   animations: true,
   splash: true,
   cat: true,
+  catPlace: "message",
 };
 
 const STORAGE_KEY = "kraken.settings";
@@ -144,6 +150,7 @@ function load(): Settings {
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     splash: asBoolean(saved.splash, DEFAULTS.splash),
     cat: asBoolean(saved.cat, DEFAULTS.cat),
+    catPlace: CAT_PLACES.find((place) => place === saved.catPlace) ?? DEFAULTS.catPlace,
   };
 }
 
