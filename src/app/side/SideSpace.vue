@@ -89,7 +89,7 @@ function enlarge() {
         <ChatView
           v-if="chat"
           :key="chat.id"
-          class="body"
+          class="fills"
           :chat="chat"
           is-aside
           :actions="chatActions"
@@ -101,18 +101,18 @@ function enlarge() {
         />
         <p v-else class="gone">This chat is no longer there.</p>
       </template>
-      <EditorView v-else-if="space.app === 'files' && file" class="body" :only="space.target" />
+      <EditorView v-else-if="space.app === 'files' && file" class="fills" :only="space.target" />
       <p v-else-if="space.app === 'files'" class="gone">This file is no longer there.</p>
       <template v-else-if="isSettled">
-        <TerminalView v-if="space.app === 'terminal'" :key="space.target" class="body" :only="Number(space.target)" />
+        <TerminalView v-if="space.app === 'terminal'" :key="space.target" class="fills" :only="Number(space.target)" />
         <WebView
           v-else-if="space.app === 'web'"
           :key="space.target"
-          class="body"
+          class="fills"
           :only="space.target"
           @manage="emit('view', 'settings')"
         />
-        <DiagramView v-else-if="space.app === 'draw'" :key="space.target" class="body" :only="space.target" />
+        <DiagramView v-else-if="space.app === 'draw'" :key="space.target" class="fills" :only="space.target" />
       </template>
     </template>
   </div>
@@ -130,7 +130,7 @@ function enlarge() {
       />
       <ChangesView
         v-if="isVisible"
-        class="body"
+        class="fills"
         :agent="active?.setup.agent"
         @open="emit('file', $event)"
         @send="emit('message', commentsAsContent($event))"
@@ -166,7 +166,8 @@ function enlarge() {
   --bg-panel: var(--bg-root);
 }
 
-.body {
+/* Not a name that a view has for a part of its own, because its rules would count here too. */
+.fills {
   flex: 1;
   height: auto;
   min-height: 0;
