@@ -45,7 +45,8 @@ const ROWS = {
   },
   goesOn: {
     title: "Continue after a limit",
-    description: "When your plan is used up, the agent goes on by itself as soon as it starts again.",
+    description:
+      "When your plan is used up, the agent goes on by itself as soon as it starts again. The app has to be open.",
   },
   notifiesOfAnswers: {
     title: "When an agent needs you",
