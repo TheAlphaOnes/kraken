@@ -5,6 +5,7 @@ import { useProjectStore } from "../../project/project-store";
 import {
   skillsApi,
   type Added,
+  type Audit,
   type ListedSkill,
   type ProjectSkill,
   type SkillDetails,
@@ -14,7 +15,7 @@ import {
 /** A skill that the user wants at hand in every project. */
 export interface Favorite extends SkillId {
   name: string;
-  /** The content that the user saw. Without it, or with another content, the page of the skill comes first. */
+  /** The content that the user saw or added. A failed check of it is not asked about again. */
   hash?: string;
 }
 
@@ -46,6 +47,13 @@ interface Replacing {
   taken: Extract<Added, { type: "taken" }>;
 }
 
+/** An add of a skill that did not pass a check, until the user answers. */
+interface Doubted {
+  skill: SkillId & { name: string };
+  details: SkillDetails;
+  failed: Audit[];
+}
+
 /** The skills of the open project, the favorites of the user, and what is popular. */
 export const useSkillsStore = defineStore("skills", () => {
   const projects = useProjectStore();
@@ -62,6 +70,7 @@ export const useSkillsStore = defineStore("skills", () => {
   /** The key of the skill that is being changed. */
   const busy = shallowRef<string | null>(null);
   const replacing = shallowRef<Replacing | null>(null);
+  const doubted = shallowRef<Doubted | null>(null);
   /** A skill that the user writes. Kept, so that a look at another view does not lose it. */
   const draft = reactive({ name: "", description: "", text: "" });
 
@@ -168,15 +177,19 @@ export const useSkillsStore = defineStore("skills", () => {
     if (starred) starred.hash = details.hash;
   }
 
-  /** With one click, when the user saw this content before. False when its page has to come first. */
-  async function addSeen(skill: Favorite): Promise<boolean> {
-    let isSeen = true;
-    await change(skill.skillId, async (project) => {
-      const details = await skillsApi.look(skill);
-      isSeen = details.hash === skill.hash;
-      if (isSeen) await put(project, skill, details, false);
+  /** With one click. Asks first only when a check failed for content that the user did not accept before. */
+  function addNow(skill: SkillId & { name: string }): Promise<void> {
+    return change(skill.skillId, async (project) => {
+      const [details, failed] = await Promise.all([skillsApi.look(skill), failedAudits(skill)]);
+      if (failed.length > 0 && details.hash !== favorite(skill)?.hash) doubted.value = { skill, details, failed };
+      else await put(project, skill, details, false);
     });
-    return isSeen;
+  }
+
+  /** None when the site does not answer, because a skill can be added without it. Its page tells why. */
+  async function failedAudits(skill: SkillId): Promise<Audit[]> {
+    const audits = await skillsApi.audits(skill).catch(() => []);
+    return audits.filter(({ status }) => status === "fail");
   }
 
   function remove(skill: ProjectSkill): Promise<void> {
@@ -201,6 +214,7 @@ export const useSkillsStore = defineStore("skills", () => {
     offline,
     busy,
     replacing,
+    doubted,
     draft,
     cost,
     refresh,
@@ -209,7 +223,7 @@ export const useSkillsStore = defineStore("skills", () => {
     favorite,
     toggleFavorite,
     add,
-    addSeen,
+    addNow,
     remove,
     make,
   };
