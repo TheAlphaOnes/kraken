@@ -78,6 +78,7 @@ watch([isOpen, scope], async ([isOpen, wanted]) => {
 
 .list {
   flex-basis: 100%;
+  min-width: 0; /* Else the longest line of a diff makes the whole chat wider. */
   margin: var(--space-1) 0 0;
   padding: 0;
   list-style: none;
