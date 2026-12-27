@@ -19,6 +19,7 @@ const SKILLS: &str = "skills";
 const SHARED_SKILLS: &str = ".agents/skills";
 pub const SKILL_FILE: &str = "SKILL.md";
 const IGNORED: &str = "# These can hold private things. Remove a line to share what it names.\nchats/\nnotes/\n";
+/// For drawings and notes. A chat grows with its use, and must still open.
 const LARGEST: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -87,7 +88,7 @@ pub fn list(root: &Path, shelf: Shelf) -> Result<Vec<Item>, String> {
 pub fn read(root: &Path, shelf: Shelf, name: &str) -> Result<TextFile, String> {
     let path = existing(root, shelf, name)?;
     let details = fs::metadata(&path).map_err(|error| describe("open", name, &error))?;
-    if details.len() > LARGEST {
+    if shelf != Shelf::Chats && details.len() > LARGEST {
         return Err(format!("“{name}” is too large to open."));
     }
     let text = fs::read_to_string(&path).map_err(|error| describe("open", name, &error))?;
@@ -293,6 +294,19 @@ mod tests {
         assert!(rename(&folder.0, Shelf::Drawings, "Other", "Plan").is_err());
         rename(&folder.0, Shelf::Drawings, "Other", "New").unwrap();
         assert_eq!(read(&folder.0, Shelf::Drawings, "New").unwrap().text, "2");
+    }
+
+    #[test]
+    fn opens_a_chat_of_any_size() {
+        let folder = Folder::new("large");
+        write(&folder.0, Shelf::Chats, "one", "", None).unwrap();
+        write(&folder.0, Shelf::Notes, "one", "", None).unwrap();
+        // Sparse, so it takes no room on the disk.
+        for path in [".kraken/chats/one.jsonl", ".kraken/notes/one.json"] {
+            File::options().write(true).open(folder.0.join(path)).unwrap().set_len(LARGEST + 1).unwrap();
+        }
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text.len() as u64, LARGEST + 1);
+        assert!(read(&folder.0, Shelf::Notes, "one").is_err());
     }
 
     #[test]
