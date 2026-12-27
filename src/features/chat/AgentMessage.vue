@@ -87,7 +87,11 @@ function reply() {
         @open="emit('openSubagent', $event)"
         @stop="emit('stopSubagent', $event)"
       />
-      <WorkBlock v-else :steps="block.steps" :is-running="isWorking && i === blocks.length - 1" />
+      <WorkBlock
+        v-else-if="block.type === 'work'"
+        :steps="block.steps"
+        :is-running="isWorking && i === blocks.length - 1"
+      />
     </template>
 
     <template v-for="approval in message.approvals" :key="approval.id">

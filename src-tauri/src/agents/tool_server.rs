@@ -163,9 +163,15 @@ fn about_others() -> String {
             "Runs other coding agents of the user, such as Codex or Claude, as your subagents. Use {} when the user asks \
              for another agent or for a model that is not yours. For all other subagents, use your own. \
              Call {} first to see the agents and their models. An agent that is done uses no memory. When more work is about \
-             the same topic, continue it, because it still knows what it read and did. Start a new one for a new topic.",
+             the same topic, continue it, because it still knows what it read and did. Start a new one for a new topic.\n\n\
+             You manage them yourself. When the plan changes, write to one with {}, also while it works or after it was stopped. \
+             Stop one that goes the wrong way with {}. Clear those that you need no more with {}. \
+             The user can write to them and stop them too, and a result tells you what the user wrote.",
             team::RUN,
-            team::LIST
+            team::LIST,
+            team::MESSAGE,
+            team::STOP,
+            team::CLEAR
         )
 }
 
@@ -177,8 +183,9 @@ fn tools(has_others: bool) -> Vec<Value> {
     tools
 }
 
-fn team_tools() -> [Value; 3] {
+fn team_tools() -> [Value; 6] {
     let text = |description: &str| json!({ "type": "string", "description": description });
+    let ids = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
     let task = json!({
         "type": "object",
         "properties": {
@@ -195,10 +202,13 @@ fn team_tools() -> [Value; 3] {
     [
         json!({
             "name": team::LIST,
-            "description": "Lists the other coding agents of the user, with the ids of their models.",
+            "description": "Lists the other coding agents of the user, with the ids of their models. With “own”, it lists your subagents of this chat instead, with their ids and whether they work.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "search": text("Only the models with these letters in their name.") },
+                "properties": {
+                    "search": text("Only the models with these letters in their name."),
+                    "own": { "type": "boolean" },
+                },
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": true },
@@ -209,12 +219,16 @@ fn team_tools() -> [Value; 3] {
                 "Gives tasks to other coding agents and returns their results. The tasks of one call run at the same time, \
                  in the project folder, so two of them must not edit the same files. When a result says that an agent \
                  still works, call {} for its result, because nothing else tells you when it is done. Agents go on after the end \
-                 of your reply, also when the user stops it, and you can still wait for them in a later one.",
+                 of your reply, also when the user stops it, and you can still wait for them in a later one. \
+                 With “background”, it returns their ids at once, so that you can do other work, write to them or stop them meanwhile.",
                 team::WAIT
             ),
             "inputSchema": {
                 "type": "object",
-                "properties": { "tasks": { "type": "array", "items": task, "minItems": 1, "maxItems": team::MOST_AT_WORK } },
+                "properties": {
+                    "tasks": { "type": "array", "items": task, "minItems": 1, "maxItems": team::MOST_AT_WORK },
+                    "background": { "type": "boolean" },
+                },
                 "required": ["tasks"],
                 "additionalProperties": false,
             },
@@ -224,29 +238,63 @@ fn team_tools() -> [Value; 3] {
             "description": "Waits for agents that still work, and returns their results.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Leave it out for all whose result you do not have yet." },
-                },
+                "properties": { "ids": ids("Leave it out for all whose result you do not have yet.") },
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": true },
+        }),
+        json!({
+            "name": team::MESSAGE,
+            "description": "Writes to one of these agents, such as new instructions or an answer. One that works reads it on the way. \
+                One that is done or was stopped goes on with it, and still knows its work.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": text("The id of the agent."), "message": text("Only what is new.") },
+                "required": ["id", "message"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
+            "name": team::STOP,
+            "description": "Stops agents that work. What they did stays, and they can go on later.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "ids": ids("Those to stop.") },
+                "required": ["ids"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
+            "name": team::CLEAR,
+            "description": "Takes agents that are done out of the list of the user. Their work stays in the chat, and they can still go on.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "ids": ids("Those to clear.") },
+                "required": ["ids"],
+                "additionalProperties": false,
+            },
         }),
     ]
 }
 
 fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<String, String> {
+    let ids = || list(arguments, "/ids").iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
     match tool {
+        team::LIST if arguments["own"] == true => Ok(team.own()),
         team::LIST => Ok(agents(team, text(arguments, "/search"))),
         team::RUN => {
             let tasks: Vec<Task> =
                 serde_json::from_value(arguments["tasks"].clone()).map_err(|error| format!("The tasks are not right: {error}"))?;
             let ids = team.run(tasks)?;
+            if arguments["background"] == true {
+                return Ok(format!("They work now. Their ids, in the order of the tasks: {}. Call {} for their results.", ids.join(", "), team::WAIT));
+            }
             Ok(report(&team.wait(&ids)?))
         }
-        team::WAIT => {
-            let ids: Vec<String> = list(arguments, "/ids").iter().filter_map(Value::as_str).map(str::to_owned).collect();
-            Ok(report(&team.wait(&ids)?))
-        }
+        team::WAIT => Ok(report(&team.wait(&ids())?)),
+        team::MESSAGE => team.message(text(arguments, "/id"), text(arguments, "/message")),
+        team::STOP => team.stop_own(&ids()),
+        team::CLEAR => team.clear(ids()),
         tool if app_tools::ALL.contains(&tool) => app_tools::call(team, tool, arguments),
         _ => Err(format!("There is no tool “{tool}”.")),
     }
@@ -305,14 +353,15 @@ fn report(findings: &[Finding]) -> String {
     if findings.is_empty() {
         return "No agent works, and you had all results.".to_owned();
     }
-    let texts = findings.iter().map(|Finding { id, title, outcome }| {
+    let texts = findings.iter().map(|Finding { id, title, outcome, user_words }| {
         let result = match outcome {
             Outcome::Working => format!("Still works. Call {} with this id.", team::WAIT),
             Outcome::Done(answer) if answer.trim().is_empty() => "Done, without a message.".to_owned(),
             Outcome::Done(answer) => answer.trim().to_owned(),
-            Outcome::Failed(message) => format!("Failed: {message}"),
+            Outcome::Failed(message) => format!("Failed: {message} Call {} to let it go on.", team::MESSAGE),
         };
-        format!("# {title} (id: {id})\n{result}")
+        let words: String = user_words.iter().map(|word| format!("The user wrote to it: {word}\n\n")).collect();
+        format!("# {title} (id: {id})\n{words}{result}")
     });
     texts.collect::<Vec<_>>().join("\n\n")
 }
@@ -342,7 +391,7 @@ mod tests {
         let question = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let answer = ask(bridge.port, &bridge.token, &question).unwrap();
         let names: Vec<_> = list(&answer, "/result/tools").iter().map(|tool| text(tool, "/name")).collect();
-        assert_eq!(names, [&app_tools::ALL[..], &[team::LIST, team::RUN, team::WAIT]].concat());
+        assert_eq!(names, [&app_tools::ALL[..], &team::ALL[..]].concat());
         let alone = Team::new(env::temp_dir(), false, Vec::new(), Duration::from_secs(1), Box::new(drop));
         let bridge_alone = server.bridge(&alone).unwrap();
         let answer = ask(bridge_alone.port, &bridge_alone.token, &question).unwrap();

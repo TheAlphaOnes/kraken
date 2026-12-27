@@ -17,6 +17,8 @@ export interface Prompt {
   mode: string | null;
   /** The mode asks nothing. */
   isRisky: boolean;
+  /** The agent draws the architecture before it builds. */
+  drawsFirst?: boolean;
 }
 
 export type LocalEvent =
@@ -160,6 +162,9 @@ export const agentApi = {
   takeBack: (id: number, later: number) => invoke<boolean>("agent_take_back", { id, later }),
   assign: (id: number, agent: string, title: string, earlier: string | undefined, prompt: Prompt) =>
     invoke<void>("agent_assign", { id, agent, title, earlier, prompt }),
+  /** `title` is what the user sees. False when the subagent does not work now. */
+  writeToSubagent: (id: number, subagent: string, title: string, prompt: Prompt) =>
+    invoke<boolean>("agent_write_to_subagent", { id, subagent, title, prompt }),
   appAnswer: (id: number, call: string, text: string, failed: boolean) =>
     invoke<void>("agent_app_answer", { id, call, text, failed }),
   answer: (id: number, approval: string, choice: Choice) => invoke<void>("agent_answer", { id, approval, choice }),

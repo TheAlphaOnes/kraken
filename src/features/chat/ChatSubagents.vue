@@ -24,21 +24,20 @@ watch(
 /** The last one first. */
 const subagents = computed(() => (chat ? chats.subagentsOf(chat).slice().reverse() : []));
 const byId = computed(() => new Map(subagents.value.map((subagent) => [subagent.id, subagent])));
-const shown = computed(() => byId.value.get(shownId.value ?? "") ?? null);
+const turns = computed(() => (chat && shownId.value ? chats.threadOf(chat, shownId.value) : []));
 const items = computed(() => subagents.value.map(({ id, task }) => ({ id, title: task })));
 const now = useClock(() => subagents.value.some(({ status }) => status === "running"));
 </script>
 
 <template>
   <SubagentView
-    v-if="chat && shown"
-    :key="shown.id"
-    :subagent="shown"
-    :chat-title="chat.title"
-    :provider="chat.setup.agent"
-    :problem="chats.error"
+    v-if="chat && turns.length > 0"
+    :key="turns[0].id"
+    class="beside"
+    data-beside="opened"
+    :chat="chat"
+    :turns="turns"
     @close="shownId = null"
-    @stop="chats.stopSubagent(chat.id, shown.id)"
   />
   <SessionList
     v-else
@@ -70,6 +69,11 @@ const now = useClock(() => subagents.value.some(({ status }) => status === "runn
 </template>
 
 <style scoped>
+/* The bottom bar is not here. */
+.beside {
+  --bottom-bar-clearance: calc(var(--space-2) + var(--space-1));
+}
+
 .logo {
   flex: none;
 }

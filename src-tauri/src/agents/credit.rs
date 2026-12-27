@@ -97,6 +97,7 @@ mod tests {
             effort: None,
             mode: None,
             is_risky: false,
+            draws_first: false,
         }
     }
 

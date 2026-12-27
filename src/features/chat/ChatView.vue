@@ -184,7 +184,7 @@ function isFree(event: KeyboardEvent): boolean {
 function handleEscape(event: KeyboardEvent) {
   if (event.repeat || !isFree(event)) return;
   // Without a view, another page is in the place of the chat.
-  if (subagent.value) pages.shownSubagent = null;
+  if (turns.value.length > 0) pages.shownSubagent = null;
   else if (!view.value) return;
   else if (isFinding.value) closeFind();
   else if (chat.isWorking) chats.stop(chat.id);
@@ -318,7 +318,12 @@ function removeWaiting(id: string) {
 }
 
 /** The subagent whose work is shown instead of the chat. */
-const subagent = computed(() => chats.subagentsOf(chat).find(({ id }) => id === pages.shownSubagent) ?? null);
+const turns = computed(() => (pages.shownSubagent ? chats.threadOf(chat, pages.shownSubagent) : []));
+// The left sidebar marks the last turn.
+watch(
+  () => turns.value[turns.value.length - 1]?.id,
+  (id) => id && (pages.shownSubagent = id),
+);
 
 function answer(approval: Approval, choice: Choice) {
   chats.answerApproval(chat.id, approval, choice);
@@ -376,13 +381,11 @@ function startNew() {
 
 <template>
   <SubagentView
-    v-if="subagent"
-    :subagent="subagent"
-    :chat-title="chat.title"
-    :provider="chat.setup.agent"
-    :problem="chats.error"
+    v-if="turns.length > 0"
+    :key="turns[0].id"
+    :chat="chat"
+    :turns="turns"
     @close="pages.shownSubagent = null"
-    @stop="chats.stopSubagent(chat.id, subagent.id)"
   />
   <SubagentsPage v-else-if="pages.isManagingSubagents" :chat="chat" @close="pages.isManagingSubagents = false" />
   <BrowserPage

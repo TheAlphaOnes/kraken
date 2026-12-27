@@ -26,6 +26,7 @@ import {
   hasRunning,
   hasRunningTool,
   isOfSubagent,
+  latestTurns,
   messageText,
   type AgentEvent,
   type AgentMessage,
@@ -33,6 +34,7 @@ import {
   type ChangedFiles,
   type Choice,
   type Message,
+  turnsOf,
   type Subagent,
   type UserMessage,
 } from "./conversation";
@@ -158,7 +160,16 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   function subagentsOf(chat: Chat): Subagent[] {
+    return latestTurns(turnsIn(chat));
+  }
+
+  function turnsIn(chat: Chat): Subagent[] {
     return chat.isLoaded ? chatSubagents(chat.messages) : chat.savedSubagents;
+  }
+
+  /** All that one subagent did, the first work first. `id` is that of any of its turns. */
+  function threadOf(chat: Chat, id: string): Subagent[] {
+    return turnsOf(turnsIn(chat), id);
   }
 
   /** Without those that left the list. One that works again is back. */
@@ -172,7 +183,9 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat) return;
     const finished = () => subagentsOf(chat).flatMap(({ id, status }) => (status === "running" ? [] : [id]));
-    chat.cleared = [...new Set([...chat.cleared, ...(subagents ?? finished())])];
+    // An agent can name an earlier turn, but the last one stands in the list.
+    const wanted = subagents?.map((one) => threadOf(chat, one).pop()?.id ?? one) ?? finished();
+    chat.cleared = [...new Set([...chat.cleared, ...wanted])];
   }
 
   function bringBackSubagents(id: string, subagents: string[]): void {
@@ -742,8 +755,10 @@ export const useChatsStore = defineStore("chats", () => {
   function listenerOf(chat: Chat, agent: Agent): Listener {
     return {
       retired: () =>
-        chatSubagents(chat.messages).flatMap(({ id, provider, session, status, model, effort }) =>
-          provider && session && status !== "running" ? [{ id, agent: provider, session, model, effort }] : [],
+        chatSubagents(chat.messages).flatMap(({ id, provider, session, task, status, model, effort }) =>
+          provider && session && status !== "running"
+            ? [{ id, agent: provider, session, title: task, model, effort }]
+            : [],
         ),
       tasks: (source, tasks) => {
         // An archived chat has no list any more.
@@ -784,6 +799,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Adds an event to the last reply, or to the earlier one whose subagent it is about. */
   function note(chat: Chat, { name }: Agent, event: AgentEvent): void {
+    if (event.type === "subagentsCleared") return clearSubagents(chat.id, event.ids);
     const id = "id" in event ? event.id : null;
     const isOwner = event.type.startsWith("subagent")
       ? hasRunning
@@ -1238,6 +1254,37 @@ export const useChatsStore = defineStore("chats", () => {
     error.value = null;
   }
 
+  /** The unsent words to each subagent, by the id of its first turn. They stay until the app closes. */
+  const wordsToSubagents = reactive(new Map<string, string>());
+
+  /**
+   * Writes to a subagent, at work or not. One that the agent of the chat runs inside itself can only be reached through
+   * it, so that gets the message: then this is false. Rejects when it does not work.
+   */
+  async function writeToSubagent(id: string, subagent: string, text: string): Promise<boolean> {
+    const chat = all.get(id);
+    const turns = chat ? threadOf(chat, subagent) : [];
+    const last = turns[turns.length - 1];
+    if (!chat || !last) throw new Error("This subagent is gone.");
+    if (!last.provider) {
+      send(id, {
+        content: [
+          `For your subagent “${last.task}”. Pass it on, or let it go on with this if it does not work now:\n\n${text}`,
+        ],
+        attachments: [],
+      });
+      return false;
+    }
+    const message: UserMessage = { id: crypto.randomUUID(), role: "user", content: [text], attachments: [] };
+    const connection = connections.get(id)?.connection;
+    if (last.status === "running" && (await connection?.writeToSubagent([message], last.id, text))) return true;
+    // It can have told its session, or its end, only now.
+    const { provider, session, model, effort } = threadOf(chat, last.id).pop() ?? last;
+    if (!provider || !session) throw new Error("It was stopped before it began, so there is nothing to go on with.");
+    await hand(chat, message, { agent: provider, session, model, effort });
+    return true;
+  }
+
   function hurry(id: string): void {
     hurried.add(id);
     stop(id);
@@ -1455,6 +1502,9 @@ export const useChatsStore = defineStore("chats", () => {
     archivedChats,
     setArchived,
     subagentsOf,
+    threadOf,
+    wordsToSubagents,
+    writeToSubagent,
     listedSubagents,
     clearSubagents,
     bringBackSubagents,

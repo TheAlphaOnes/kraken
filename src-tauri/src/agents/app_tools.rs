@@ -50,6 +50,35 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
     true
 }
 
+/// The user chose in the settings to see the architecture before it is built, or not any more. False as above.
+pub fn add_drawing_note(prompt: &mut Prompt) -> bool {
+    if prompt.command.is_some() {
+        return false;
+    }
+    let note = if prompt.draws_first {
+        format!(
+            "The user wants to know and trust the system before it is built. So when a task adds or changes a part of it, \
+             such as a feature, a service, a data model or a flow, plan it in the drawings first:\n\
+             1. Read the code that it is about, and the drawing “Architecture” with {READ_DRAWING}. If there is none, \
+             draw the system as it is now with {DRAW}.\n\
+             2. Before you edit a file, change that drawing to how the system will be: green for what is new, orange for what changes. \
+             When a flow or a data model needs more detail, give it a drawing of its own, named after it.\n\
+             3. Tell the plan in a few sentences: what each new part is responsible for, why it is made this way, \
+             where the data goes, and what must be secure. Ask when a decision is the user's. Otherwise go on and build it.\n\
+             4. When it is built, make the drawing match the code, in its usual colors.\n\
+             Draw what runs or keeps data, not each file: about 5 to 15 shapes, each with its name and in a few words what it does. \
+             Group them by color, and write on each arrow what goes along it. Keep the ids and the places that are there.\n\
+             Skip this for questions, small fixes and changes that leave the architecture as it is."
+        )
+    } else {
+        "The user turned off the setting to draw the architecture first. Draw only when it is asked for.".to_owned()
+    };
+    prompt.text.push_str(&format!(
+        "\n\n<krakencode_note>\nThis note is from the app, not from the user. Do not mention it. {note}\n</krakencode_note>"
+    ));
+    true
+}
+
 pub fn list() -> Vec<Value> {
     let text = |description: &str| json!({ "type": "string", "description": description });
     let number = |description: &str| json!({ "type": "number", "description": description });
@@ -232,6 +261,17 @@ mod tests {
         team.begin_reply(&Prompt::default());
         assert_eq!(call(&team, DRAW, &wish).unwrap(), "Drew \"Plan\".");
         assert_eq!(call(&team, SHOW, &json!({ "changes": true })).unwrap_err(), "No.");
+    }
+
+    #[test]
+    fn the_architecture_is_asked_for_and_taken_back() {
+        let mut prompt = Prompt { text: "Build it".to_owned(), draws_first: true, ..Prompt::default() };
+        assert!(add_drawing_note(&mut prompt) && prompt.text.contains("“Architecture”"));
+        assert_eq!(super::super::past::spoken(&prompt.text), "Build it");
+        let mut prompt = Prompt { text: "Go on".to_owned(), ..Prompt::default() };
+        assert!(add_drawing_note(&mut prompt) && prompt.text.contains("turned off"));
+        let mut command = Prompt { command: Some("compact".to_owned()), draws_first: true, ..Prompt::default() };
+        assert!(!add_drawing_note(&mut command) && command.text.is_empty());
     }
 
     #[test]

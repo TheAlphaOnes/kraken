@@ -20,7 +20,7 @@ export async function toPrompt(
   messages: readonly Message[],
   withHistory: boolean,
   home: string,
-): Promise<Omit<Prompt, "model" | "effort" | "mode" | "isRisky">> {
+): Promise<Omit<Prompt, "model" | "effort" | "mode" | "isRisky" | "drawsFirst">> {
   const last = messages[messages.length - 1];
   if (last?.role !== "user") throw new Error("There is no message to answer.");
 

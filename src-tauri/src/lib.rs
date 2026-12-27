@@ -203,6 +203,7 @@ pub fn run() {
             agents::agent_take_back,
             agents::agent_assign,
             agents::agent_stop_subagent,
+            agents::agent_write_to_subagent,
             agents::agent_stop_task,
             agents::agent_task_output,
             agents::agent_close,

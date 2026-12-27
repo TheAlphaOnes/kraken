@@ -180,6 +180,7 @@ function connect(
       effort,
       mode,
       isRisky,
+      drawsFirst: useSettingsStore().drawsArchitectureFirst,
     };
     if (signal.aborted) return;
     const { id, events } = session ?? (await open(others, resumed));
@@ -210,6 +211,20 @@ function connect(
     if (!session && !opening) isBlank = true;
     const { id } = session ?? (await open(others, earlier));
     await agentApi.assign(id, agent, title, known, prompt);
+  }
+
+  async function writeToSubagent(...[messages, subagent, shown]: Parameters<Connection["writeToSubagent"]>) {
+    if (!session) return false;
+    const { id } = session;
+    const prompt = await toPrompt(messages, false, home);
+    // It keeps its own setup.
+    return agentApi.writeToSubagent(id, subagent, shown, {
+      ...prompt,
+      model: null,
+      effort: null,
+      mode: null,
+      isRisky: false,
+    });
   }
 
   async function stopSubagent(subagent: string) {
@@ -268,5 +283,5 @@ function connect(
     }
   }
 
-  return { answer, steer, takeBack, assign, goOn, isAwake, stopSubagent, close };
+  return { answer, steer, takeBack, assign, writeToSubagent, goOn, isAwake, stopSubagent, close };
 }
