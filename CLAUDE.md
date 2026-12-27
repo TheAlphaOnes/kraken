@@ -134,6 +134,13 @@ The user's current request comes before these.
 - Everything from the page is untrusted: check paths, never build a shell string.
 - The security policy in `tauri.conf.json` applies to built apps only, so check new kinds of resources in a build.
 
+**Builds and releases**
+- Every macOS bundle must be signed, at least ad-hoc: `bundle.macOS.signingIdentity` stays `"-"` in `tauri.conf.json`. Without it the app has a broken signature, and macOS calls a downloaded copy "damaged".
+- Before installing or uploading a Mac build, run `codesign --verify --deep --strict --verbose=2` on the app inside `src-tauri/target/release/bundle/macos/` and on the copy inside the DMG. Never ship one that fails.
+- Ad-hoc signing clears "damaged" but not the unidentified-developer prompt. Only an Apple Developer ID and notarization remove that; do not claim a build opens with no prompt until it has them.
+- A hand-made release (when the macOS Actions job fails for lack of a runner) still uses `scripts/publish-release.sh` with all six installers and `docs/releases/v<version>.md`. Check the release lists every file before calling it published.
+- A release build must include the version shown at the bottom of Settings, and the version stays the same in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.lock`.
+
 ## Before you say it is done
 
 - `pnpm build` passes. If Rust changed, `cargo check` passes.
