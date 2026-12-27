@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef } from "vue";
+import { inject, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import type { IconComponent } from "reicon-vue";
 import { useCover } from "./covers";
+import { PANEL_HOST } from "./panel-host";
 
 export interface MenuItem {
   label: string;
@@ -63,6 +64,11 @@ function closeOutside(event: Event) {
 }
 const closeAlways = () => emit("close", false);
 
+// The sidebar that it was opened from waits for it, and takes it along when it closes.
+const host = inject(PANEL_HOST, null);
+const release = host?.hold();
+if (host) watch(host.isOpen, (isOpen) => !isOpen && closeAlways());
+
 onMounted(() => {
   if (menu.value) {
     const { offsetWidth, offsetHeight } = menu.value;
@@ -78,6 +84,7 @@ onMounted(() => {
   window.addEventListener("blur", closeAlways);
 });
 onBeforeUnmount(() => {
+  release?.();
   window.removeEventListener("pointerdown", closeOutside, { capture: true });
   window.removeEventListener("wheel", closeOutside, { capture: true });
   window.removeEventListener("resize", closeAlways);

@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from "vue";
+import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { VIEWS, type ViewId } from "../views";
 import BottomBar from "./BottomBar.vue";
 import SidebarFooter from "./SidebarFooter.vue";
 import SidePanel from "./SidePanel.vue";
 import { useSidePanel } from "./side-panel";
+import { usePanelMotion } from "./use-panel-motion";
 import { useWindowControls } from "./window-controls";
 
 const { chat, sizesPerChat } = defineProps<{
@@ -19,8 +20,15 @@ const activeView = defineModel<ViewId>("activeView", { required: true });
 
 const left = useSidePanel("left");
 const right = useSidePanel("right", () => (sizesPerChat ? chat : undefined));
-const { open: leftOpen, width: leftWidth } = left;
-const { open: rightOpen, width: rightWidth } = right;
+const { open: leftOpen, floating: leftFloating, docked: leftDocked, width: leftWidth } = left;
+const { open: rightOpen, floating: rightFloating, docked: rightDocked, width: rightWidth } = right;
+
+const leftPanel = useTemplateRef("leftPanel");
+const rightPanel = useTemplateRef("rightPanel");
+const { drag, drop } = usePanelMotion(useTemplateRef<HTMLElement>("center"), useTemplateRef<HTMLElement>("frame"), {
+  left: { ...left, element: () => leftPanel.value?.element },
+  right: { ...right, element: () => rightPanel.value?.element },
+});
 
 // The window buttons belong to the left sidebar, so they leave with it.
 useWindowControls(leftOpen);
@@ -56,7 +64,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut));
 
 defineExpose({
   showRight: () => {
-    if (!rightOpen.value) right.toggle();
+    if (!rightDocked.value) right.toggle();
   },
 });
 </script>
@@ -64,12 +72,17 @@ defineExpose({
 <template>
   <div class="shell" data-tauri-drag-region>
     <SidePanel
+      ref="leftPanel"
       side="left"
       label="Left sidebar"
+      :host="left.host"
       :open="leftOpen"
+      :floating="leftFloating"
       :width="leftWidth"
       @pointerenter="left.enter"
       @pointerleave="left.leave"
+      @drag="drag('left', $event)"
+      @drop="drop"
       @resize="left.resize"
       @reset-width="left.resetWidth"
     >
@@ -80,14 +93,15 @@ defineExpose({
       <div class="panel-footer"><SidebarFooter v-model:active-view="activeView" :is-open="leftOpen" /></div>
     </SidePanel>
 
-    <main class="center">
+    <div ref="frame" class="frame" />
+    <main ref="center" class="center">
       <slot />
       <div class="drag-strip" data-tauri-drag-region />
-      <div class="center-footer">
+      <div class="center-footer" data-glide="center">
         <BottomBar
           v-model:active-view="activeView"
-          :left-open="leftOpen"
-          :right-open="rightOpen"
+          :left-open="leftDocked"
+          :right-open="rightDocked"
           :shortcuts="shortcuts"
           :chat="chat"
           @toggle-left="left.toggle"
@@ -98,12 +112,17 @@ defineExpose({
     </main>
 
     <SidePanel
+      ref="rightPanel"
       side="right"
       label="Right sidebar"
+      :host="right.host"
       :open="rightOpen"
+      :floating="rightFloating"
       :width="rightWidth"
       @pointerenter="right.enter"
       @pointerleave="right.leave"
+      @drag="drag('right', $event)"
+      @drop="drop"
       @resize="right.resize"
       @reset-width="right.resetWidth"
     >
@@ -172,16 +191,31 @@ defineExpose({
   padding-inline: var(--space-2);
 }
 
+/* What is seen of the center, apart from the view, so that it can change its size for free. */
+.frame {
+  position: absolute;
+  inset-block: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-large);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
 .center {
   position: relative;
   flex: 1;
   container: center / inline-size;
   min-width: 0;
-  border: 1px solid var(--border-default);
+  /* The place of the line of the frame. */
+  border: 1px solid transparent;
   border-radius: var(--radius-large);
-  background: var(--bg-panel);
-  box-shadow: var(--shadow-panel);
   overflow: clip;
+}
+
+/* What stands in the middle moves within the frame, which is wider now. */
+.center.moving {
+  overflow: visible;
+  will-change: transform;
 }
 
 /* With the gap above it, keeps the window movable while a view fills the

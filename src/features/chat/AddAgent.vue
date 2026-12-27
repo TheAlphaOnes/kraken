@@ -145,7 +145,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", lookAgain));
 </script>
 
 <template>
-  <section class="scroll" aria-labelledby="add-agent-title" @keydown.esc="goBack">
+  <section class="scroll" data-glide="center" aria-labelledby="add-agent-title" @keydown.esc="goBack">
     <div class="page">
       <header class="header">
         <IconButton ref="back" class="back" :icon="ArrowLeft" label="Back" @click="goBack" />

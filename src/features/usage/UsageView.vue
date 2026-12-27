@@ -77,7 +77,7 @@ function share(tokens: number): string {
 
 <template>
   <OpenProject v-if="!openPath" />
-  <div v-else class="scroll">
+  <div v-else class="scroll" data-glide="center">
     <div class="page">
       <header class="header">
         <h1 class="heading">Usage</h1>

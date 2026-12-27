@@ -255,18 +255,20 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 
     <ViewStage :view="activeView">
       <template v-if="activeView === 'agent'">
-        <NewProject v-if="isBeginning" @close="isBeginning = false" @made="showNew" />
-        <CloneRepository v-else-if="isCloning" @close="isCloning = false" />
+        <NewProject v-if="isBeginning" data-glide="center" @close="isBeginning = false" @made="showNew" />
+        <CloneRepository v-else-if="isCloning" data-glide="center" @close="isCloning = false" />
         <WorktreesPage
           v-else-if="showsWorktrees && openPath"
           :key="openPath"
           :project="openPath"
+          data-glide="center"
           @close="showsWorktrees = false"
         />
         <MoveChat
           v-else-if="moving"
           :key="moving.id"
           :chat="moving"
+          data-glide="center"
           @close="sidebar.moving = null"
           @moved="showMoved(moving.id, $event)"
         />
@@ -285,7 +287,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
             <WelcomeBanner />
           </template>
         </ChatView>
-        <div v-else class="empty-agent">
+        <div v-else class="empty-agent" data-glide="center">
           <WelcomeBanner />
         </div>
       </template>
@@ -299,9 +301,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
       <WebView v-else-if="activeView === 'web'" @manage="activeView = 'settings'" />
-      <GithubView v-else-if="activeView === 'github'" @chat="showChat" />
+      <GithubView v-else-if="activeView === 'github'" data-glide="center" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
-      <ToolboxView v-else-if="activeView === 'toolbox'" @open="openFile" />
+      <ToolboxView v-else-if="activeView === 'toolbox'" data-glide="center" @open="openFile" />
       <SettingsView v-else />
     </ViewStage>
 
