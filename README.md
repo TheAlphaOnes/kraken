@@ -33,9 +33,38 @@ KrakenCode is built for that.
 
 ## How it works
 
-<p align="center">
-  <img src="docs/images/loop.svg" alt="The loop: design, build, know" width="100%" />
-</p>
+```mermaid
+flowchart LR
+  subgraph design["1 · Design — work out the system"]
+    graphs["Graph<br/>draw the architecture<br/>next to the code"]
+    notes["Scratchpad<br/>notes for the project<br/>beside the chat"]
+    context["Context you choose<br/>@ files, drawings, issues<br/>$ skills"]
+  end
+
+  subgraph build["2 · Build — hand it to the agents"]
+    agents["The agents you already use<br/>Claude, Codex and more<br/>in one window"]
+    worktrees["Worktrees<br/>a copy per chat, so that<br/>parallel work never collides"]
+    toolbox["One toolbox<br/>MCP servers and skills<br/>for every agent"]
+  end
+
+  subgraph know["3 · Know — see what changed"]
+    changes["Changes<br/>review each diff<br/>comment · commit"]
+    github["Git and GitHub<br/>commits · pull requests<br/>checks · issues"]
+    trust["Trust and permissions<br/>a mode per chat, trust<br/>before an agent starts"]
+  end
+
+  graphs ~~~ agents ~~~ changes
+  notes -->|"the design"| worktrees -->|"the changes"| github
+  context ~~~ toolbox ~~~ trust
+  trust -.->|"what you understood starts the next change"| context
+
+  classDef design fill:#2a2140,stroke:#7950f2,color:#e8ebf5
+  classDef build fill:#1c2a3a,stroke:#1971c2,color:#e8ebf5
+  classDef know fill:#1c2a20,stroke:#2f9e44,color:#e8ebf5
+  class graphs,notes,context design
+  class agents,worktrees,toolbox build
+  class changes,github,trust know
+```
 
 **1. Design.** Work out the system first, in the same place where it will be built. Draw it, write it down, question it, and let agents help you think.
 
