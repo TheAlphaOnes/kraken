@@ -5,9 +5,11 @@ import IconButton from "../../ui/IconButton.vue";
 import ImageViewer from "../../ui/ImageViewer.vue";
 import type { Attachment } from "./conversation";
 
-const { attachments, removable = false } = defineProps<{
+const { attachments, removable = false, large = false } = defineProps<{
   attachments: Attachment[];
   removable?: boolean;
+  /** In a sent message, pictures keep their shape instead of a small square crop. */
+  large?: boolean;
 }>();
 
 const emit = defineEmits<{ remove: [id: string] }>();
@@ -17,7 +19,7 @@ const enlarged = shallowRef<{ name: string; source: string } | null>(null);
 </script>
 
 <template>
-  <ul class="attachments" aria-label="Attachments">
+  <ul class="attachments" :class="{ large }" aria-label="Attachments">
     <li
       v-for="item in attachments"
       :key="item.id"
@@ -90,6 +92,27 @@ const enlarged = shallowRef<{ name: string; source: string } | null>(null);
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.large {
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.large .enlarge {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--border-default);
+}
+
+.large .thumbnail {
+  width: auto;
+  height: auto;
+  max-width: min(100%, 340px);
+  max-height: 220px;
+  object-fit: contain;
 }
 
 .remove {

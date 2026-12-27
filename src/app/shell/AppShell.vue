@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from "vue";
-import banner from "../../assets/brand/kraken.png";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { VIEWS, type ViewId } from "../views";
 import BottomBar from "./BottomBar.vue";
@@ -108,9 +107,6 @@ defineExpose({
       @resize="right.resize"
       @reset-width="right.resetWidth"
     >
-      <div class="ghost" aria-hidden="true">
-        <img :src="banner" alt="" draggable="false" />
-      </div>
       <div class="panel-apps"><slot name="right" :is-open="rightOpen" /></div>
     </SidePanel>
 
@@ -169,26 +165,6 @@ defineExpose({
 .panel-apps {
   flex: 1;
   min-height: 0;
-}
-
-/* The bottom-right tentacles, faint behind the panel's content. */
-.ghost {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-  -webkit-mask-image: radial-gradient(110% 100% at 100% 100%, #000 25%, transparent 70%);
-  mask-image: radial-gradient(110% 100% at 100% 100%, #000 25%, transparent 70%);
-}
-
-.ghost img {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 100%;
-  max-width: none;
-  opacity: 0.24;
 }
 
 /* The shell already keeps this distance below, so both edges are as close. */
