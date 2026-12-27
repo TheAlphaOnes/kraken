@@ -7,6 +7,7 @@ import { useThemesStore } from "./features/themes/themes-store";
 import { watchLeaving } from "./lib/leaving";
 import { useSettingsStore } from "./lib/settings";
 import { markScrolling } from "./lib/scrolling";
+import { hideSystemMenu } from "./lib/system-menu";
 import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
@@ -17,6 +18,7 @@ const app = createApp(App).use(createPinia());
 useThemesStore().start();
 useSettingsStore();
 markScrolling();
+hideSystemMenu();
 watchLeaving();
 // The message box takes its text when it is made.
 void useDraftStore()

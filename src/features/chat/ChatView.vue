@@ -307,8 +307,14 @@ function stopEditing() {
 
 /** Back in the message box. What was there waits in its place. */
 function editWaiting(message: Question) {
-  chats.replaceWaiting(chat.id, message.id, composer.value?.take() ?? null);
-  composer.value?.restore(message);
+  void chats.takeBack(chat.id, message.id, () => {
+    chats.replaceWaiting(chat.id, message.id, composer.value?.take() ?? null);
+    composer.value?.restore(message);
+  });
+}
+
+function removeWaiting(id: string) {
+  void chats.takeBack(chat.id, id, () => chats.replaceWaiting(chat.id, id, null));
 }
 
 /** The subagent whose work is shown instead of the chat. */
@@ -474,7 +480,7 @@ function startNew() {
         @send="chats.sendNow(chat.id, $event)"
         @move-up="chats.moveWaitingUp(chat.id, $event)"
         @edit="editWaiting"
-        @remove="chats.replaceWaiting(chat.id, $event, null)"
+        @remove="removeWaiting"
       />
       <div class="facts">
         <WorkspaceRow
