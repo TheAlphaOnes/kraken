@@ -8,7 +8,8 @@ const {
   selected = false,
   small = false,
 } = defineProps<{
-  icon: IconComponent;
+  /** A slot can stand in its place, for an icon that is not from reicon. */
+  icon?: IconComponent;
   label: string;
   shortcut?: string;
   /** Brightens the icon. The parent draws the highlight behind it. */
@@ -25,7 +26,9 @@ const {
     :aria-label="label"
     :title="shortcut ? `${label} (${shortcut})` : label"
   >
-    <component :is="icon" :size="small ? 14 : 18" aria-hidden="true" />
+    <slot>
+      <component v-if="icon" :is="icon" :size="small ? 14 : 18" aria-hidden="true" />
+    </slot>
   </button>
 </template>
 
