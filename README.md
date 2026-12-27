@@ -99,9 +99,44 @@ To build the app for your own use, run `pnpm tauri build`.
 
 Tauri 2 and Rust run the agents, the terminal, Git and the files. Vue 3.5 and TypeScript draw the app.
 
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="KrakenCode architecture: the Vue window, the Tauri and Rust core, and what runs on your machine" width="100%" />
-</p>
+```mermaid
+flowchart LR
+  subgraph window["Vue 3.5 · TypeScript — the window"]
+    direction TB
+    views["Views<br/>Agent · Editor · Changes<br/>Graph · Terminal · Web<br/>GitHub · Toolbox"]
+    sidebars["Sidebars<br/>Sessions on the left<br/>Spaces on the right"]
+    chat["Chat<br/>messages · steps · plans<br/>approvals · drafts<br/>subagents · tasks"]
+  end
+
+  subgraph core["Tauri 2 · Rust — the core"]
+    direction TB
+    agents["Agents<br/>one driver per agent<br/>ACP · subagents · tasks"]
+    project["Project<br/>files · Git · GitHub<br/>worktrees · trust"]
+    servers["Servers<br/>MCP relay<br/>keychain vault"]
+    terminal["Terminal<br/>Ghostty VT engine<br/>frames to the webview"]
+  end
+
+  subgraph machine["On your machine — what it runs"]
+    direction TB
+    clis["Agent CLIs<br/>Claude · Codex<br/>OpenCode · Antigravity<br/>Cursor · Grok<br/>Sarvam"]
+    git["Git & gh<br/>the user's own programs<br/>never sees a token"]
+    mcp["MCP servers<br/>stdio or streamable HTTP<br/>keys in the system keychain"]
+    shell["Your shell<br/>zsh, bash, fish<br/>background tasks too"]
+  end
+
+  window -->|"invoke · events"| core
+  agents -->|"stdio · ACP"| clis
+  project -->|"git · gh"| git
+  servers -->|"relay"| mcp
+  terminal -->|"pty"| shell
+
+  classDef vue fill:#2a2140,stroke:#7950f2,color:#e8ebf5
+  classDef rust fill:#1c2a3a,stroke:#1971c2,color:#e8ebf5
+  classDef host fill:#1c2a20,stroke:#2f9e44,color:#e8ebf5
+  class views,sidebars,chat vue
+  class agents,project,servers,terminal rust
+  class clis,git,mcp,shell host
+```
 
 ```
 src/
