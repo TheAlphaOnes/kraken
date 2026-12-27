@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
 import { ChevronDown, Magnifier } from "reicon-vue";
+import { version } from "../../../package.json";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
@@ -387,6 +388,7 @@ function restart() {
       </div>
       <footer v-else class="footer">
         <button type="button" class="reset" @click="confirmingReset = true">Reset all settings</button>
+        <span class="version">Version {{ version }}</span>
       </footer>
     </div>
 
@@ -506,8 +508,18 @@ function restart() {
 }
 
 .footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
   padding-top: var(--space-4);
   border-top: 1px solid var(--border-default);
+}
+
+.version {
+  color: var(--text-tertiary);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
 }
 
 .reset {
