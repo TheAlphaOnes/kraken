@@ -663,6 +663,9 @@ function startNew() {
 /* As wide as the bottom bar, and as far above it as the bar is from the edge. */
 .footer {
   position: relative;
+  /* Not the whole view: with each new width, the engine looks at all that is in a container again,
+     and in a long chat that takes several frames. */
+  container: center / inline-size;
   width: 100%;
   max-width: calc(var(--composer-width) + 2 * var(--space-3));
   margin-inline: auto;

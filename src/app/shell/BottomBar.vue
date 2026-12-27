@@ -139,7 +139,7 @@ const place = computed(() => {
 }
 
 /* Below this width the highlighted view already says where you are. */
-@container center (max-width: 480px) {
+@container center (max-width: 456px) {
   .project,
   .separator,
   .view {

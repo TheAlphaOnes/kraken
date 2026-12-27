@@ -493,7 +493,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   pointer-events: none;
 }
 
-@container center (max-width: 420px) {
+@container center (max-width: 396px) {
   /* The agent says more than the effort, which gives way first. */
   .model {
     flex: none;

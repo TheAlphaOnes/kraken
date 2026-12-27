@@ -225,7 +225,6 @@ async function handleKey(event: KeyboardEvent) {
 
 .page {
   position: relative;
-  container: center / inline-size;
   flex: none;
   width: 100%;
   min-width: 0;

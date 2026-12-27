@@ -131,7 +131,7 @@ const all = computed(() => news.value.map(({ chat, state }) => `${chat.title}: $
   transform: translateX(-6px);
 }
 
-@container center (max-width: 480px) {
+@container center (max-width: 456px) {
   .title {
     display: none;
   }

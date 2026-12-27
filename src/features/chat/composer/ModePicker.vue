@@ -190,7 +190,7 @@ defineExpose({ show });
 }
 
 /* In the sidebar, the icon and the title have to do, and the menu is as wide as the message box. */
-@container center (max-width: 420px) {
+@container center (max-width: 396px) {
   .chosen {
     display: none;
   }

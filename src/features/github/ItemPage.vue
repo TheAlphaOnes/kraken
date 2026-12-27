@@ -183,6 +183,7 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
 
 <style scoped>
 .scroll {
+  container: center / inline-size;
   margin-top: var(--space-4);
   outline: none;
   overflow-y: auto;
