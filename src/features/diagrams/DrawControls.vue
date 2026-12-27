@@ -94,6 +94,7 @@ const tools = computed<{ id: string; tool: ToolId; label: string; isOn: boolean 
   const tool = activeTool.value;
   return [
     { id: "select", tool: "selection", label: "Select (V)", isOn: tool === "selection" },
+    { id: "hand", tool: "hand", label: "Move the canvas (H)", isOn: tool === "hand" },
     { id: "shape", tool: shape.value, label: "Shapes", isOn: isShape(tool) },
     { id: "line", tool: line.value, label: "Arrows and lines", isOn: tool === "arrow" || tool === "line" },
     { id: "pen", tool: "freedraw", label: "Pen (P)", isOn: tool === "freedraw" },
@@ -265,7 +266,6 @@ const menuItems = computed<MenuItem[]>(() => {
   ];
   return [
     ...(selectedElements.value.length > 0 ? ofSelection : []),
-    { label: "Move the canvas", icon: Hand, shortcut: "H", run: () => editor.setActiveTool("hand") },
     { label: "Add a picture", icon: Image, run: () => editor.openImagePicker() },
     {
       label: toolLocked.value ? "Put the tool down after use" : "Keep the tool after use",
@@ -500,6 +500,7 @@ function keepFocus(event: MouseEvent) {
           @click="editor.setActiveTool(tool)"
         >
           <Cursor v-if="id === 'select'" :size="18" aria-hidden="true" />
+          <Hand v-else-if="id === 'hand'" :size="18" aria-hidden="true" />
           <template v-else-if="id === 'shape'">
             <Stickynote v-if="shape === 'stickynote'" :size="18" aria-hidden="true" />
             <DrawMark v-else :name="shape" />
@@ -723,14 +724,14 @@ function keepFocus(event: MouseEvent) {
   position: relative;
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 /* Slides to the chosen tool. */
 .marker {
   position: absolute;
   inset: 0 auto 0 0;
-  width: calc(100% / 6);
+  width: calc(100% / 7);
   border-radius: 12px;
   background: var(--bg-selected);
   transform: translateX(calc(var(--index) * 100%));

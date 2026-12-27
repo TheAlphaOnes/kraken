@@ -70,9 +70,9 @@ const nameOf = (message: UserMessage) =>
           :label="isWorking ? 'Stop the reply and send now' : 'Send now'"
           @click="emit('send', message.id)"
         />
-        <template v-if="!isGiven(message)">
+        <template v-if="canTakeBack || !isGiven(message)">
           <IconButton small :icon="Edit" label="Edit" @click="emit('edit', message)" />
-          <IconButton small :icon="X" label="Remove" @click="emit('remove', message.id)" />
+          <IconButton small :icon="X" label="Do not send" @click="emit('remove', message.id)" />
         </template>
       </div>
       <span class="text" :title="nameOf(message)">{{ nameOf(message) }}</span>

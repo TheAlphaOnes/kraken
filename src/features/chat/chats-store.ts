@@ -712,8 +712,8 @@ export const useChatsStore = defineStore("chats", () => {
   const resting = new Set<string>();
   /** Chats whose reply takes no more messages, so they wait for its end. */
   const closed = new Set<string>();
-  /** The message of each chat that goes to a subagent as soon as the agent gives it back. */
-  const wantedBack = new Map<string, { waiting: string; to: Assignee }>();
+  /** The message of each chat that the user wants back from its agent, and what happens with it then. */
+  const wantedBack = new Map<string, { waiting: string; use: () => void }>();
   /** Keeps the messages in order, because a large file takes a moment to read. */
   let steering: Promise<unknown> = Promise.resolve();
   /** Who answers in each chat, the last used at the end. */
@@ -1002,7 +1002,7 @@ export const useChatsStore = defineStore("chats", () => {
           continue;
         }
         if (event.type === "takenBack") {
-          giveWanted(chat);
+          useWanted(chat);
           continue;
         }
         if (event.type === "steered") {
@@ -1010,7 +1010,7 @@ export const useChatsStore = defineStore("chats", () => {
           if (!read) continue;
           if (wantedBack.get(chat.id)?.waiting === read.id) {
             wantedBack.delete(chat.id);
-            error.value = `${agent} had already read the message, so it was not given to a subagent.`;
+            error.value = `${agent} had already read the message.`;
           }
           const part = message;
           if (part.parts.length === 0 && part.approvals.length === 0) {
@@ -1062,7 +1062,7 @@ export const useChatsStore = defineStore("chats", () => {
       message.endedAt = Date.now();
       for (const part of [...earlier, message]) endReply(part, message.endedAt);
       chat.steering = [];
-      giveWanted(chat);
+      useWanted(chat);
       closed.delete(chat.id);
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
@@ -1162,16 +1162,23 @@ export const useChatsStore = defineStore("chats", () => {
     chat.steering = chat.steering.filter((other) => other !== next.id);
   }
 
-  /** Gives a waiting message to a subagent. One that the agent already has is asked back first. */
-  async function assign(id: string, waiting: string, to: Assignee): Promise<void> {
+  function assign(id: string, waiting: string, to: Assignee): void {
+    void takeBack(id, waiting, () => {
+      const chat = all.get(id);
+      if (chat) void give(chat, waiting, to);
+    });
+  }
+
+  /** Calls `use` when the waiting message is free. One that the agent already has is asked back first. */
+  async function takeBack(id: string, waiting: string, use: () => void): Promise<void> {
     const chat = all.get(id);
     if (!chat || wantedBack.has(id)) return;
-    if (!chat.steering.includes(waiting)) return give(chat, waiting, to);
-    wantedBack.set(id, { waiting, to });
+    if (!chat.steering.includes(waiting)) return use();
+    wantedBack.set(id, { waiting, use });
     // Until then it is not known which of them the agent has.
     await steering;
     const index = chat.steering.indexOf(waiting);
-    if (index < 0) return giveWanted(chat);
+    if (index < 0) return useWanted(chat);
     try {
       // When it is too late, the reply tells that it was read.
       await connections.get(id)?.connection.takeBack(chat.steering.length - 1 - index);
@@ -1181,12 +1188,13 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }
 
-  function giveWanted(chat: Chat): void {
+  function useWanted(chat: Chat): void {
     const wanted = wantedBack.get(chat.id);
     if (!wanted) return;
     wantedBack.delete(chat.id);
     chat.steering = chat.steering.filter((id) => id !== wanted.waiting);
-    void give(chat, wanted.waiting, wanted.to);
+    // Not when it was read after all.
+    if (chat.queue.some(({ id }) => id === wanted.waiting)) wanted.use();
   }
 
   /** The message leaves the queue at once, so that the agent of the chat does not get it too. */
@@ -1477,6 +1485,7 @@ export const useChatsStore = defineStore("chats", () => {
     sendInstead,
     sendNow,
     assign,
+    takeBack,
     assignDraft,
     replaceWaiting,
     moveWaitingUp,
