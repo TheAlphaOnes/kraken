@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, readonly, shallowRef, watch } from "vue";
+import type { PanelHost } from "../../ui/panel-host";
 
 export type PanelSide = "left" | "right";
 
@@ -57,8 +58,11 @@ export function useSidePanel(side: PanelSide, chat: () => string | undefined = (
 
   // A close that just happened should not be undone by a pointer that is still at the edge.
   let closedAt = 0;
-  // Whether the panel is open only because the pointer reached its edge.
-  let hovered = false;
+  /** Above the center, because it opened only for a pointer at its edge. Stays so until it has left. */
+  const floating = shallowRef(false);
+  const docked = computed(() => open.value && !floating.value);
+  let isInside = false;
+  let holds = 0;
   let leaveTimer: number | undefined;
 
   function clearLeave() {
@@ -68,37 +72,68 @@ export function useSidePanel(side: PanelSide, chat: () => string | undefined = (
 
   function close() {
     open.value = false;
-    hovered = false;
     closedAt = Date.now();
   }
 
-  onScopeDispose(clearLeave);
+  function enter() {
+    isInside = true;
+    clearLeave();
+  }
 
-  watch([open, shared, own], () => {
+  function leave() {
+    isInside = false;
+    if (!open.value || docked.value || holds > 0) return;
+    clearLeave();
+    leaveTimer = window.setTimeout(close, LEAVE_DELAY);
+  }
+
+  // Only the next move tells whether the pointer is over the panel, because a menu could lie above it.
+  const lookAgain = () => {
+    if (!isInside) leave();
+  };
+
+  const host: PanelHost = {
+    isOpen: readonly(open),
+    hold: () => {
+      holds += 1;
+      clearLeave();
+      return () => {
+        holds -= 1;
+        if (holds === 0) window.addEventListener("pointermove", lookAgain, { once: true });
+      };
+    },
+  };
+
+  onScopeDispose(() => {
+    clearLeave();
+    window.removeEventListener("pointermove", lookAgain);
+  });
+
+  watch([docked, shared, own], () => {
     const widths = Object.fromEntries(own.value);
-    localStorage.setItem(key, JSON.stringify({ open: open.value, width: shared.value, widths }));
+    localStorage.setItem(key, JSON.stringify({ open: docked.value, width: shared.value, widths }));
   });
 
   return {
     open: readonly(open),
+    floating: readonly(floating),
+    docked,
     width,
+    host,
     show: () => {
       if (Date.now() - closedAt < 250) return;
       clearLeave();
-      if (!open.value) hovered = true;
+      if (!open.value) floating.value = true;
       open.value = true;
     },
-    enter: clearLeave,
-    leave: () => {
-      if (!hovered || !open.value) return;
-      clearLeave();
-      leaveTimer = window.setTimeout(close, LEAVE_DELAY);
-    },
+    enter,
+    leave,
+    /** One that floats gets a place of its own. */
     toggle: () => {
       clearLeave();
-      hovered = false;
-      open.value = !open.value;
-      if (!open.value) closedAt = Date.now();
+      if (docked.value) return close();
+      floating.value = false;
+      open.value = true;
     },
     resize: (next: number) => setWidth(clampPanelWidth(side, next)),
     resetWidth: () => setWidth(DEFAULT_WIDTH[side]),

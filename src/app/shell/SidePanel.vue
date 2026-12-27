@@ -1,17 +1,24 @@
 <script setup lang="ts">
-import { shallowRef, useTemplateRef, watch } from "vue";
-import { GLIDE, glide } from "../../ui/motion";
-import { useCssMotionValue } from "../../ui/motion-css";
+import { provide, shallowRef, useTemplateRef } from "vue";
+import { useCover } from "../../ui/covers";
+import { PANEL_HOST, type PanelHost } from "../../ui/panel-host";
 import { PANEL_LIMITS, clampPanelWidth, type PanelSide } from "./side-panel";
 
-const { side, open, width, label } = defineProps<{
+/** `use-panel-motion.ts` gives it its width and its place. */
+const { side, open, floating, width, label, host } = defineProps<{
   side: PanelSide;
   open: boolean;
+  /** Above the center instead of beside it. */
+  floating: boolean;
   width: number;
   label: string;
+  host: PanelHost;
 }>();
 
 const emit = defineEmits<{
+  /** While the pointer moves. */
+  drag: [width: number];
+  drop: [];
   resize: [width: number];
   resetWidth: [];
 }>();
@@ -19,29 +26,10 @@ const emit = defineEmits<{
 const KEYBOARD_STEP = 16;
 
 const panel = useTemplateRef<HTMLElement>("panel");
+defineExpose({ element: panel });
+provide(PANEL_HOST, host);
+useCover(panel);
 const resizing = shallowRef(false);
-
-// The space and the content move at different speeds, so opening feels layered.
-const space = useCssMotionValue(panel, "--space-open", open ? 1 : 0);
-const reveal = useCssMotionValue(panel, "--content-open", open ? 1 : 0);
-
-watch(
-  () => open,
-  (isOpen) => {
-    const target = isOpen ? 1 : 0;
-    glide(space, target, GLIDE.standard);
-    glide(reveal, target, isOpen ? GLIDE.slow : GLIDE.quick);
-  },
-);
-
-const shownWidth = useCssMotionValue(panel, "--panel-width", width);
-// Another chat has another width. After a drag it is already there.
-watch(
-  () => width,
-  (next) => {
-    if (next !== shownWidth.get()) glide(shownWidth, next, GLIDE.standard);
-  },
-);
 
 let drag: { startX: number; startWidth: number; width: number } | null = null;
 
@@ -60,15 +48,16 @@ function fitToWindow(next: number): number {
   return Math.min(clampPanelWidth(side, next), Math.round(window.innerWidth * PANEL_LIMITS[side].share));
 }
 
-// Writes the width straight to the element, so a drag does not re-render Vue.
 function moveDrag(event: PointerEvent) {
   if (!drag) return;
   drag.width = fitToWindow(drag.startWidth + (event.clientX - drag.startX) * direction());
-  shownWidth.jump(drag.width);
+  emit("drag", drag.width);
 }
 
 function endDrag() {
   if (!drag) return;
+  // First, so that it is already there when the new width comes back.
+  emit("drop");
   if (drag.width !== drag.startWidth) emit("resize", drag.width);
   drag = null;
   resizing.value = false;
@@ -83,14 +72,7 @@ function resizeByKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <aside
-    ref="panel"
-    class="side-panel"
-    :class="[side, { closed: !open, resizing }]"
-    :style="{ '--most': `${PANEL_LIMITS[side].share * 100}vw` }"
-    :aria-label="label"
-    :inert="!open"
-  >
+  <aside ref="panel" class="side-panel" :class="[side, { floating, resizing }]" :aria-label="label" :inert="!open">
     <div class="content">
       <slot />
     </div>
@@ -113,37 +95,43 @@ function resizeByKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* Opaque, because it slides over the center. */
 .side-panel {
-  --resolved-width: min(var(--panel-width) * 1px, var(--most));
-  --closed-width: var(--space-2);
-  position: relative;
-  flex: none;
-  width: calc(
-    var(--closed-width) + (var(--resolved-width) - var(--closed-width)) * var(--space-open)
-  );
+  position: absolute;
+  inset-block: 0;
+  z-index: 25;
+  padding-block: var(--space-2);
+  background: var(--bg-root);
+  will-change: transform;
+}
+
+.left {
+  left: 0;
+}
+
+.right {
+  right: 0;
+}
+
+.floating {
+  box-shadow: var(--shadow-overlay);
+}
+
+.floating.left {
+  border-radius: 0 var(--radius-large) var(--radius-large) 0;
+}
+
+.floating.right {
+  border-radius: var(--radius-large) 0 0 var(--radius-large);
 }
 
 .content {
-  --hidden-offset: calc((1 - var(--content-open)) * var(--space-6));
-  position: absolute;
-  inset-block: 0;
   display: flex;
   flex-direction: column;
-  width: var(--resolved-width);
+  height: 100%;
   overflow: hidden;
-  opacity: var(--content-open);
-  /* Keeps a panel's own background layers inside it. */
-  isolation: isolate;
-}
-
-.left .content {
-  right: 0;
-  transform: translateX(calc(-1 * var(--hidden-offset)));
-}
-
-.right .content {
-  left: 0;
-  transform: translateX(var(--hidden-offset));
+  /* What changes in it lays out nothing else, and its own background layers stay in it. */
+  contain: strict;
 }
 
 .resizer {
@@ -161,16 +149,6 @@ function resizeByKey(event: KeyboardEvent) {
 
 .right .resizer {
   left: calc(var(--space-3) / -2);
-}
-
-/* A closed panel is only the gap. Its content must not stick out and become
-   scrollable overflow of the shell. */
-.closed {
-  overflow: clip;
-}
-
-.closed .resizer {
-  display: none;
 }
 
 .resizer::after {

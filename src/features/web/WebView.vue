@@ -153,7 +153,7 @@ function follow() {
   if (isAsking || !room.value) return;
   const page = active.value;
   const box = room.value.getBoundingClientRect();
-  const isWanted = isShown.value && page?.url && !page.problem && box.width > 0 && !isCovered(box);
+  const isWanted = isShown.value && page?.url && !page.problem && box.width > 0 && !isCovered(box, room.value);
   const next = isWanted ? [page.id, box.x, box.y, box.width, box.height].join(" ") : "";
   // The view slides in. The page comes when it is there, and then stays with it.
   const isStill = next === last;

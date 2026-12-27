@@ -132,7 +132,7 @@ onMounted(() => {
         @click="send(GO_ON)"
       />
     </header>
-    <div ref="scroller" class="scroller" @scroll.passive="onScroll">
+    <div ref="scroller" class="scroller" data-glide="center" @scroll.passive="onScroll">
       <div ref="content" class="messages" role="log" :aria-busy="isRunning">
         <template v-for="{ turn, task, blocks, isRunning: isWorking } in shown" :key="turn.id">
           <div>
@@ -161,7 +161,7 @@ onMounted(() => {
       </div>
     </div>
     <p v-if="problem ?? chats.error" class="problem" role="alert">{{ problem ?? chats.error }}</p>
-    <form v-if="canGoOn" class="box" @submit.prevent="send(text)">
+    <form v-if="canGoOn" class="box" data-glide="center" @submit.prevent="send(text)">
       <div class="grow" :data-text="text">
         <textarea
           ref="field"

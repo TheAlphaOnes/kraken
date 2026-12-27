@@ -12,8 +12,10 @@ export function useCover(element: Readonly<Ref<HTMLElement | null>>) {
   onBeforeUnmount(() => own && covers.delete(own));
 }
 
-export function isCovered(place: DOMRect): boolean {
+/** `element` is what asks. What it is in does not cover it. */
+export function isCovered(place: DOMRect, element: HTMLElement): boolean {
   return [...covers].some((cover) => {
+    if (cover.contains(element)) return false;
     // A modal also dims what is beside it.
     if (cover instanceof HTMLDialogElement) return cover.open;
     const { left, right, top, bottom } = cover.getBoundingClientRect();

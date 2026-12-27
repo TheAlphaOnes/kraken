@@ -387,7 +387,12 @@ function startNew() {
     :turns="turns"
     @close="pages.shownSubagent = null"
   />
-  <SubagentsPage v-else-if="pages.isManagingSubagents" :chat="chat" @close="pages.isManagingSubagents = false" />
+  <SubagentsPage
+    v-else-if="pages.isManagingSubagents"
+    data-glide="center"
+    :chat="chat"
+    @close="pages.isManagingSubagents = false"
+  />
   <BrowserPage
     v-else-if="chat.browser && pages.isBrowserShown"
     :port="chat.browser"
@@ -397,6 +402,7 @@ function startNew() {
   />
   <EarlierSessions
     v-else-if="pages.isResuming && chat.messages.length === 0"
+    data-glide="center"
     :project="chat.project"
     @close="pages.isResuming = false"
   />
@@ -410,14 +416,22 @@ function startNew() {
         {{ chat.isNaming ? "Finding a name…" : chat.title }}
       </h1>
       <CatPerch place="title" />
-      <span class="buttons">
+      <span class="buttons" data-glide="end">
         <IconButton :icon="Magnifier" label="Find in this chat" :shortcut="shortcutLabel('F')" @click="openFind()" />
         <IconButton :icon="Add" label="New chat" @click="startNew" />
       </span>
     </header>
-    <FindInChat v-if="isFinding" ref="finder" class="finder" :content="content" @go="leave" @close="closeFind" />
+    <FindInChat
+      v-if="isFinding"
+      ref="finder"
+      class="finder"
+      data-glide="end"
+      :content="content"
+      @go="leave"
+      @close="closeFind"
+    />
     <MessageMarks :messages="chat.messages" :start="start" :scroller="scroller" :content="content" @go="goTo" />
-    <div ref="scroller" class="scroller" @scroll.passive="(onScroll(), showEarlier())">
+    <div ref="scroller" class="scroller" data-glide="center" @scroll.passive="(onScroll(), showEarlier())">
       <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
         <slot name="empty" />
       </div>
@@ -449,7 +463,7 @@ function startNew() {
       </div>
     </div>
 
-    <div class="footer">
+    <div class="footer" data-glide="center">
       <div class="above">
         <!-- It comes up from the message box, and goes back with the scroll. -->
         <AnimatePresence>

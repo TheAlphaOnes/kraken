@@ -210,7 +210,7 @@ function restart() {
 
 <template>
   <AddAgent v-if="isAddingAgent" @close="closeAddAgent" />
-  <div v-show="!isAddingAgent" class="scroll">
+  <div v-show="!isAddingAgent" class="scroll" data-glide="center">
     <div class="page">
       <header class="header">
         <h1 class="heading">Settings</h1>
