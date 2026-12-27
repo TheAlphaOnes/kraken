@@ -17,6 +17,10 @@
   <a href="#contributing">Contributing</a>
 </p>
 
+<p align="center">
+  <img src="docs/images/chat.png" alt="KrakenCode: a chat with an agent, sessions on the left, the scratchpad on the right" width="100%" />
+</p>
+
 ---
 
 ## Why
@@ -33,6 +37,10 @@ KrakenCode is built for that.
 
 ## How it works
 
+<p align="center">
+  <img src="docs/images/loop.svg" alt="The loop: design, build, know" width="100%" />
+</p>
+
 **1. Design.** Work out the system first, in the same place where it will be built. Draw it, write it down, question it, and let agents help you think.
 
 **2. Build.** Hand the design to the agents. They take over the implementation and bring to life the system that you decided on.
@@ -47,6 +55,10 @@ KrakenCode is built for that.
 - **Scratchpad.** Notes for each project, always beside the chat.
 - **Context that you choose.** Bring files, drawings and issues into a message with `@`, and skills with `$`.
 
+<p align="center">
+  <img src="docs/images/graph.png" alt="The Graph view: an architecture drawing next to the code" width="100%" />
+</p>
+
 ### Build it
 
 - **The agents you already use.** Claude, Codex, OpenCode, Antigravity, Cursor, Grok Build and Sarvam Code, in one window. Or add any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com).
@@ -54,6 +66,10 @@ KrakenCode is built for that.
 - **Worktrees.** Give a chat its own copy of the project, so that parallel work never collides.
 - **Steer while it runs.** Correct Claude, Codex or Antigravity in the middle of a reply. For the others, your message waits its turn.
 - **One toolbox.** Set up MCP servers once for all agents, and add skills to a project from a searchable catalog.
+
+<p align="center">
+  <img src="docs/images/editor.png" alt="The Editor view: a file open with the project tree in the right sidebar" width="100%" />
+</p>
 
 ### Know it
 
@@ -63,9 +79,17 @@ KrakenCode is built for that.
 - **Trust.** No agent starts in a folder before you say that you trust it.
 - **Usage.** Tokens per day, agent and model, and how close you are to the limits of your plan.
 
+<p align="center">
+  <img src="docs/images/changes.png" alt="The Changes view: a diff with line comments and a commit box" width="100%" />
+</p>
+
 ### And the rest of your desk
 
 An editor with tabs and search. A fast terminal on Ghostty's engine, where you can also watch what agents run in the background. A web view with separate profiles. A browser that agents can use to test what they build, while you watch. Themes, including your own.
+
+<p align="center">
+  <img src="docs/images/terminal.png" alt="The Terminal view: a shell running tests and a build" width="100%" />
+</p>
 
 ## Yours stays yours
 
@@ -94,6 +118,10 @@ To build the app for your own use, run `pnpm tauri build`.
 ## Under the hood
 
 Tauri 2 and Rust run the agents, the terminal, Git and the files. Vue 3.5 and TypeScript draw the app.
+
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="KrakenCode architecture: the Vue window, the Tauri and Rust core, and what runs on your machine" width="100%" />
+</p>
 
 ```
 src/

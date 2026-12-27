@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" role="img" aria-labelledby="title desc">
+  <title id="title">KrakenCode architecture</title>
+  <desc id="desc">Three layers: the Vue window, the Tauri and Rust core, and what runs on your machine.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#8487a3" />
+    </marker>
+    <style>
+      .bg { fill: #0a0d18; }
+      .panel { fill: #1c1c2a; stroke: rgba(157,161,211,0.18); stroke-width: 1; }
+      .box { fill: #252637; stroke: rgba(157,161,211,0.22); stroke-width: 1; }
+      .h { fill: #e8ebf5; font: 600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+      .sub { fill: #a6a9c2; font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+      .muted { fill: #8487a3; font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+      .mono { fill: #a6a9c2; font: 500 11px "JetBrains Mono", ui-monospace, Menlo, monospace; }
+      .accent { fill: #f07ba6; }
+      .line { stroke: #8487a3; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+      .label { fill: #8487a3; font: 500 11px "JetBrains Mono", ui-monospace, Menlo, monospace; }
+    </style>
+  </defs>
+
+  <rect class="bg" width="1200" height="820" />
+
+  <text x="48" y="52" class="h" style="font-size: 22px;">KrakenCode architecture</text>
+  <text x="48" y="76" class="sub">One harness, three layers. The window talks to Rust, and Rust runs the programs on your machine.</text>
+
+  <!-- Tier 1: Vue -->
+  <rect class="panel" x="48" y="104" width="1104" height="150" rx="16" />
+  <text x="72" y="134" class="h">Vue 3.5 · TypeScript</text>
+  <text x="250" y="134" class="muted">the window</text>
+
+  <rect class="box" x="72" y="150" width="320" height="80" rx="10" />
+  <text x="92" y="178" class="h">Views</text>
+  <text x="92" y="200" class="sub">Agent · Editor · Changes · Graph</text>
+  <text x="92" y="218" class="sub">Terminal · Web · GitHub · Toolbox</text>
+
+  <rect class="box" x="420" y="150" width="320" height="80" rx="10" />
+  <text x="440" y="178" class="h">Sidebars</text>
+  <text x="440" y="200" class="sub">Sessions on the left</text>
+  <text x="440" y="218" class="sub">Spaces on the right</text>
+
+  <rect class="box" x="768" y="150" width="360" height="80" rx="10" />
+  <text x="788" y="178" class="h">Chat</text>
+  <text x="788" y="200" class="sub">messages · steps · plans · approvals</text>
+  <text x="788" y="218" class="sub">drafts · subagents · background tasks</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line class="line" x1="600" y1="254" x2="600" y2="296" />
+  <text x="614" y="280" class="label">invoke · events</text>
+
+  <!-- Tier 2: Rust -->
+  <rect class="panel" x="48" y="300" width="1104" height="170" rx="16" />
+  <text x="72" y="330" class="h">Tauri 2 · Rust</text>
+  <text x="196" y="330" class="muted">the core</text>
+
+  <rect class="box" x="72" y="350" width="250" height="100" rx="10" />
+  <text x="92" y="378" class="h">Agents</text>
+  <text x="92" y="400" class="sub">one driver per agent</text>
+  <text x="92" y="418" class="sub">ACP · subagents · tasks</text>
+
+  <rect class="box" x="342" y="350" width="250" height="100" rx="10" />
+  <text x="362" y="378" class="h">Project</text>
+  <text x="362" y="400" class="sub">files · Git · GitHub</text>
+  <text x="362" y="418" class="sub">worktrees · trust</text>
+
+  <rect class="box" x="612" y="350" width="250" height="100" rx="10" />
+  <text x="632" y="378" class="h">Servers</text>
+  <text x="632" y="400" class="sub">MCP relay</text>
+  <text x="632" y="418" class="sub">keychain vault</text>
+
+  <rect class="box" x="882" y="350" width="246" height="100" rx="10" />
+  <text x="902" y="378" class="h">Terminal</text>
+  <text x="902" y="400" class="sub">Ghostty VT engine</text>
+  <text x="902" y="418" class="sub">frames to the webview</text>
+
+  <!-- Arrows 2 -> 3 -->
+  <line class="line" x1="197" y1="454" x2="197" y2="516" />
+  <text x="211" y="490" class="label">stdio · ACP</text>
+
+  <line class="line" x1="467" y1="454" x2="467" y2="516" />
+  <text x="481" y="490" class="label">git · gh</text>
+
+  <line class="line" x1="737" y1="454" x2="737" y2="516" />
+  <text x="751" y="490" class="label">relay</text>
+
+  <line class="line" x1="1005" y1="454" x2="1005" y2="516" />
+  <text x="1019" y="490" class="label">pty</text>
+
+  <!-- Tier 3: On your machine -->
+  <rect class="panel" x="48" y="520" width="1104" height="150" rx="16" />
+  <text x="72" y="550" class="h">On your machine</text>
+  <text x="240" y="550" class="muted">what it runs</text>
+
+  <rect class="box" x="72" y="570" width="250" height="80" rx="10" />
+  <text x="92" y="598" class="h">Agent CLIs</text>
+  <text x="92" y="620" class="sub">Claude · Codex · OpenCode</text>
+  <text x="92" y="638" class="sub">Antigravity · Cursor · Grok · Sarvam</text>
+
+  <rect class="box" x="342" y="570" width="250" height="80" rx="10" />
+  <text x="362" y="598" class="h">Git &amp; gh</text>
+  <text x="362" y="620" class="sub">the user's own programs</text>
+  <text x="362" y="638" class="sub">KrakenCode never sees a token</text>
+
+  <rect class="box" x="612" y="570" width="250" height="80" rx="10" />
+  <text x="632" y="598" class="h">MCP servers</text>
+  <text x="632" y="620" class="sub">stdio or streamable HTTP</text>
+  <text x="632" y="638" class="sub">keys in the system keychain</text>
+
+  <rect class="box" x="882" y="570" width="246" height="80" rx="10" />
+  <text x="902" y="598" class="h">Your shell</text>
+  <text x="902" y="620" class="sub">zsh, bash, fish</text>
+  <text x="902" y="638" class="sub">background tasks too</text>
+
+  <text x="48" y="712" class="muted">Chats, drawings and notes live in the project's <tspan class="mono">.kraken</tspan> folder, ignored by Git by default.</text>
+  <text x="48" y="734" class="muted">Each chat has its own permission mode, and no agent starts in a folder before you trust it.</text>
+  <text x="48" y="756" class="muted">The agent programs run with your own login. KrakenCode never sees or stores it.</text>
+</svg>
