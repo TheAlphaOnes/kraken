@@ -204,7 +204,6 @@ defineExpose({
 .center {
   position: relative;
   flex: 1;
-  container: center / inline-size;
   min-width: 0;
   /* The place of the line of the frame. */
   border: 1px solid transparent;
@@ -229,6 +228,7 @@ defineExpose({
 
 .center-footer {
   position: absolute;
+  container: center / inline-size;
   inset: auto 0 0;
   z-index: 20;
   display: flex;

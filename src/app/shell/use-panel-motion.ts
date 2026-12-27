@@ -18,7 +18,7 @@ interface PanelState {
 
 /**
  * Moves the side panels, and the center out of their way. A new width of the center
- * lays out the whole view, which takes several frames in a long chat. So that happens
+ * lays out the whole view, which can take longer than a frame in a long chat. So that happens
  * once, before or after the movement, and between them things only slide:
  * the empty frame has the real edges, and the view in it keeps the smaller of the two widths.
  */
@@ -154,7 +154,7 @@ export function usePanelMotion(
     cancelAnimationFrame(request);
     if (isLaidOut) go();
     // After the frame with the new layout, so that its time does not come off the movement.
-    else request = requestAnimationFrame(() => (request = requestAnimationFrame(go)));
+    else request = requestAnimationFrame(go);
   }
 
   /** Follows the pointer. The view comes after it, when it rests. */

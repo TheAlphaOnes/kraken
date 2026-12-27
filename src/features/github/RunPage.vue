@@ -202,6 +202,7 @@ const facts = computed(() => {
 
 <style scoped>
 .scroll {
+  container: center / inline-size;
   margin-top: var(--space-4);
   outline: none;
   overflow-y: auto;

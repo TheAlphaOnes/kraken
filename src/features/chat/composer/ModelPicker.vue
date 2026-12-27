@@ -204,7 +204,7 @@ defineExpose({ show });
 }
 
 /* In the sidebar, the logos have to do, so that the names of the models have the room. */
-@container center (max-width: 420px) {
+@container center (max-width: 396px) {
   .panes {
     grid-template-columns: auto minmax(0, 1fr);
   }

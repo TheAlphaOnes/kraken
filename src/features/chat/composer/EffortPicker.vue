@@ -186,7 +186,7 @@ defineExpose({ show });
 }
 
 /* In the sidebar, the menu is as wide as the message box, so that it is never cut off. */
-@container center (max-width: 420px) {
+@container center (max-width: 396px) {
   .picker {
     position: static;
   }

@@ -145,7 +145,7 @@ watch(isOpen, (isShown) => (isWriting.value = isShown));
 
 .menu {
   right: 0;
-  width: min(360px, 100cqw - 2 * var(--space-6));
+  width: min(360px, 100cqw - var(--space-6));
   transform-origin: bottom right;
 }
 

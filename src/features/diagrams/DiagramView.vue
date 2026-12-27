@@ -201,6 +201,7 @@ function matchAppBackground(editor: OpenDrawEditor) {
 <style scoped>
 .diagram-view {
   position: relative;
+  container: center / inline-size;
   height: 100%;
 }
 
