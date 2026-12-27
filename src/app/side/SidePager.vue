@@ -19,8 +19,18 @@ const emit = defineEmits<{ move: []; settle: [id: string]; menu: [id: string, do
 
 const staying = computed(() => pages.filter(({ isLeaving }) => !isLeaving));
 
-/** Without a new place for this long, a swipe has ended. */
+/** Without another movement for this long, the fingers rest or have left. */
 const REST = 90;
+
+interface Swipe {
+  /** Another direction, or something in the page scrolls with it. */
+  isElsewhere: boolean;
+  /** It has chosen its page. What still comes is only its momentum. */
+  isOver: boolean;
+  from: number;
+  left: number;
+  step: number;
+}
 
 const id = useId();
 const track = useTemplateRef<HTMLElement>("track");
@@ -39,11 +49,16 @@ place.on("change", (left) => {
 
 let isGliding = false;
 let goal = 0;
-/** The page that a swipe chose. It is already on its way. */
-let swiped: string | null = null;
+let swipe: Swipe | null = null;
 let timer: number | undefined;
 
 const pageAt = (index: number) => track.value?.children[index] as HTMLElement | undefined;
+
+/** Keeps the chosen page in front when something else moved the row, such as a new width. */
+function align() {
+  if (isGliding || (swipe && !swipe.isElsewhere && !swipe.isOver) || !track.value) return;
+  track.value.scrollLeft = indexOf(current.value) * track.value.clientWidth;
+}
 
 /** Puts every page back in its place, with the chosen one in front. */
 function finish() {
@@ -52,7 +67,6 @@ function finish() {
   place.stop();
   pages.forEach((_, i) => (pageAt(i)!.hidden = false));
   track.value.scrollLeft = indexOf(current.value) * track.value.clientWidth;
-  track.value.style.scrollSnapType = "";
   settle();
 }
 
@@ -64,7 +78,7 @@ function settle() {
 function goTo(next: string, from: string) {
   const element = track.value;
   if (!element) return;
-  window.clearTimeout(timer);
+  if (swipe) swipe.isOver = true;
   const width = element.clientWidth;
   const to = indexOf(next);
   emit("move");
@@ -83,7 +97,6 @@ function goTo(next: string, from: string) {
   if (Math.abs(end - start) < 0.5) return finish();
   goal = end;
   isGliding = true;
-  element.style.scrollSnapType = "none";
   element.scrollLeft = start;
   place.jump(start);
   glide(place, end, GLIDE.slow);
@@ -96,8 +109,11 @@ watch(
     if (next === before) {
       // Another one came or went, so this one has a new place.
       if (isGliding) finish();
-      else if (track.value) track.value.scrollLeft = indexOf(next) * track.value.clientWidth;
-    } else if (next === swiped) swiped = null;
+      else {
+        swipe = null;
+        align();
+      }
+    }
     // With the pages of another project, there is no way between the two.
     else if (indexOf(before) >= 0) goTo(next, before);
     else if (ids !== idsBefore) {
@@ -108,29 +124,68 @@ watch(
   { flush: "post" },
 );
 
-/** The fingers move the pages, and the engine brings them to rest. */
-function follow() {
-  const element = track.value;
-  if (isGliding || !element?.clientWidth) return;
-  const at = Math.max(0, Math.min(pages.length - 1, element.scrollLeft / element.clientWidth));
-  const nearest = pages[Math.round(at)].id;
-  const isAligned = Math.abs(at - Math.round(at)) < 0.01;
-  window.clearTimeout(timer);
-  // The engine also tells about a place that it kept, such as after a new width.
-  if (isAligned && nearest === current.value && visible.value.size === 1) return;
-  emit("move");
-  visible.value = new Set([pages[Math.floor(at)].id, pages[Math.min(pages.length - 1, Math.ceil(at))].id]);
-  if (nearest !== current.value) {
-    swiped = nearest;
-    current.value = nearest;
+/** Whether something between the pointer and the row, such as a wide table, scrolls that way itself. */
+function scrollsInside(target: EventTarget | null, step: number): boolean {
+  for (let at = target as Element | null; at && at !== track.value; at = at.parentElement) {
+    const room = at.scrollWidth - at.clientWidth;
+    if (room < 1 || !/auto|scroll/.test(getComputedStyle(at).overflowX)) continue;
+    if (step < 0 ? at.scrollLeft > 0 : at.scrollLeft < room - 1) return true;
   }
-  // Fingers that rest between two pages have not decided yet.
-  if (isAligned) timer = window.setTimeout(settle, REST);
+  return false;
 }
 
-const resizes = new ResizeObserver(() => {
-  if (!isGliding && track.value) track.value.scrollLeft = indexOf(current.value) * track.value.clientWidth;
-});
+/**
+ * The fingers move the pages, one page for each swipe. Not with scroll snap: WebKit crashes
+ * when pages come or go while it snaps, and the whole app then loads again.
+ */
+function follow(event: WheelEvent) {
+  const element = track.value;
+  const { deltaX: step, deltaY } = event;
+  if (!element?.clientWidth || event.defaultPrevented || event.ctrlKey || (!step && !deltaY)) return;
+  window.clearTimeout(timer);
+  timer = window.setTimeout(rest, REST);
+  // Momentum only gets slower, so a faster step or another direction is the next swipe.
+  const isNext =
+    swipe?.isOver && step !== 0 && (step * swipe.step < 0 || Math.abs(step) > 2 * Math.abs(swipe.step) + 8);
+  if (!swipe || isNext) {
+    const isElsewhere = Math.abs(step) <= Math.abs(deltaY) || scrollsInside(event.target, step);
+    if (!isElsewhere && isGliding) {
+      if (pages.some((_, i) => pageAt(i)!.hidden)) finish();
+      isGliding = false;
+      place.stop();
+    }
+    swipe = { isElsewhere, isOver: false, from: indexOf(current.value), left: element.scrollLeft, step };
+  }
+  if (swipe.isElsewhere) return;
+  if (step) swipe.step = step;
+  if (swipe.isOver) return;
+  const { from } = swipe;
+  const width = element.clientWidth;
+  const [first, last] = [Math.max(0, from - 1), Math.min(pages.length - 1, from + 1)];
+  swipe.left = Math.max(first * width, Math.min(last * width, swipe.left + step));
+  const at = swipe.left / width;
+  if (at === from && visible.value.size === 1) return;
+  emit("move");
+  visible.value = new Set([pages[Math.floor(at)].id, pages[Math.ceil(at)].id]);
+  element.scrollLeft = swipe.left;
+  if (Math.abs(at - from) < 0.5) return;
+  swipe.isOver = true;
+  current.value = pages[at > from ? last : first].id;
+}
+
+/** A swipe that chose no other page goes back. */
+function rest() {
+  const isUndecided = swipe && !swipe.isElsewhere && !swipe.isOver;
+  swipe = null;
+  if (isUndecided && track.value) {
+    const { scrollLeft, clientWidth } = track.value;
+    const index = indexOf(current.value);
+    const beside = scrollLeft < index * clientWidth ? index - 1 : index + 1;
+    goTo(current.value, pages[beside]?.id ?? current.value);
+  }
+}
+
+const resizes = new ResizeObserver(align);
 onMounted(() => {
   if (track.value) resizes.observe(track.value);
   settle();
@@ -155,7 +210,7 @@ async function handleKey(event: KeyboardEvent) {
 
 <template>
   <div class="pager">
-    <div ref="track" class="track" @scroll.passive="follow">
+    <div ref="track" class="track" @wheel.passive="follow" @scroll.passive="align">
       <div
         v-for="page in pages"
         :id="`${id}-${page.id}`"
@@ -213,14 +268,7 @@ async function handleKey(event: KeyboardEvent) {
   display: flex;
   flex: 1;
   min-height: 0;
-  overflow: auto hidden;
-  overscroll-behavior-x: none;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-}
-
-.track::-webkit-scrollbar {
-  display: none;
+  overflow: hidden;
 }
 
 .page {
@@ -229,8 +277,6 @@ async function handleKey(event: KeyboardEvent) {
   width: 100%;
   min-width: 0;
   height: 100%;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
   overflow: hidden;
 }
 
