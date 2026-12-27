@@ -2,7 +2,7 @@
 //! They go on after the reply that started them, and end with the chat. They can start none themselves.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
@@ -17,13 +17,17 @@ use super::{
     bridge::{self, Bridge},
     driver::Driver,
     process::GRACE,
-    protocol::{Approval, Choice, Event, Listing, Prompt, ToolKind},
+    protocol::{Approval, Author, Choice, Event, Listing, Prompt, ToolKind},
     session::{Report, Session},
 };
 
 pub const LIST: &str = "list_agents";
 pub const RUN: &str = "run_agents";
 pub const WAIT: &str = "wait_for_agents";
+pub const MESSAGE: &str = "message_agent";
+pub const STOP: &str = "stop_agents";
+pub const CLEAR: &str = "clear_agents";
+pub const ALL: [&str; 6] = [LIST, RUN, WAIT, MESSAGE, STOP, CLEAR];
 /// For agents that can be told how long a tool may take. Their own limit is a bit longer.
 pub const LONG_TOOL_TIME: Duration = Duration::from_secs(60 * 60);
 pub const MOST_AT_WORK: usize = 8;
@@ -35,7 +39,7 @@ pub fn is_own_tool(name: &str) -> bool {
 
 /// One that works with other agents. Their rows in the chat already show what it does.
 fn is_team_tool(name: &str) -> bool {
-    is_one_of(name, &[LIST, RUN, WAIT])
+    is_one_of(name, &ALL)
 }
 
 /// How agents write the name of a tool: "krakencode: run_agents", "mcp__krakencode__run_agents",
@@ -83,6 +87,8 @@ pub struct Retired {
     /// The id of its agent.
     pub agent: String,
     pub session: String,
+    #[serde(default)]
+    pub title: String,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Missing for one from before the agent of the chat started.
@@ -104,6 +110,17 @@ pub struct Finding {
     pub id: String,
     pub title: String,
     pub outcome: Outcome,
+    /// What the user wrote to it meanwhile. The agent of the chat did not see that.
+    pub user_words: Vec<String>,
+}
+
+/// A message to a child that works.
+#[derive(Clone)]
+struct Word {
+    /// As the user sees it.
+    shown: String,
+    prompt: Prompt,
+    by: Author,
 }
 
 pub struct Team {
@@ -149,6 +166,16 @@ struct State {
 }
 
 impl State {
+    /// The child that works in this session now. A session that goes on has a new id each time.
+    fn at_work_as(&self, id: &str) -> Option<String> {
+        let is_at_work = |child: &Child| child.outcome == Outcome::Working;
+        if self.children.get(id).is_some_and(is_at_work) {
+            return Some(id.to_owned());
+        }
+        let session = &self.retired.get(id)?.session;
+        self.children.iter().find(|(_, child)| is_at_work(child) && child.retires.session == *session).map(|(id, _)| id.clone())
+    }
+
     /// One that is done and can go on.
     fn resting(&self, id: &str) -> Result<Retired, String> {
         let works = |session: &str| {
@@ -182,6 +209,13 @@ struct Child {
     has_used_tool: bool,
     approvals: HashSet<String>,
     outcome: Outcome,
+    /// Its mode, for the next turn of the same program.
+    mode: Option<String>,
+    /// Given to it in the middle of its turn, and not read yet.
+    sent: VecDeque<Word>,
+    /// For its next turn, because it could not take them.
+    waiting: VecDeque<Word>,
+    user_words: Vec<String>,
     /// The agent of the chat knows the outcome.
     is_told: bool,
     /// The user gave it the work, and the agent of the chat knows nothing of it.
@@ -301,6 +335,110 @@ impl Team {
         state.children.contains_key(id)
     }
 
+    /// Writes to a child that works. It reads that in the middle of its turn, or in one more turn.
+    /// False when it does not work, so that its session has to go on instead.
+    pub fn write_to(&self, id: &str, shown: String, prompt: Prompt, by: Author) -> Result<bool, String> {
+        let word = Word { shown, prompt, by };
+        let (id, session) = {
+            let mut state = self.state();
+            let Some(id) = state.at_work_as(id) else { return Ok(false) };
+            let Some(child) = state.children.get_mut(&id) else { return Ok(false) };
+            let Some(session) = child.session.clone() else {
+                // It still starts.
+                child.waiting.push_back(word);
+                return Ok(true);
+            };
+            (id, session)
+        };
+        let mut is_there = false;
+        let prompt = word.prompt.clone();
+        // Without the lock, because the child reports while it holds its own. `then` runs before it can end its turn.
+        session.steer_then(&prompt, |is_taken| {
+            let mut state = self.state();
+            let Some(child) = state.children.get_mut(&id).filter(|child| child.outcome == Outcome::Working) else { return };
+            is_there = true;
+            if is_taken { child.sent.push_back(word) } else { child.waiting.push_back(word) }
+        })?;
+        Ok(is_there)
+    }
+
+    /// The agent of the chat writes to one of its children, at work or done.
+    pub fn message(self: &Arc<Self>, id: &str, text: &str) -> Result<String, String> {
+        if text.trim().is_empty() {
+            return Err("There is no message.".to_owned());
+        }
+        if !self.state().is_replying {
+            return Err("The reply is over.".to_owned());
+        }
+        let prompt = Prompt { text: text.to_owned(), ..Prompt::default() };
+        if self.write_to(id, text.to_owned(), prompt, Author::Agent)? {
+            return Ok(format!("It works, and reads this as soon as it can. Call {WAIT} for its result."));
+        }
+        let title = text.trim().lines().next().unwrap_or_default().chars().take(LONGEST_TITLE).collect();
+        let task =
+            Task { agent: String::new(), earlier: Some(id.to_owned()), title, task: text.to_owned(), model: None, effort: None };
+        let ids = self.run(vec![task])?;
+        Ok(format!("It did not work any more, and goes on with this under the id “{}”. Call {WAIT} for its result.", ids.join(", ")))
+    }
+
+    /// For the agent of the chat, which must not end what the user asked for.
+    pub fn stop_own(&self, ids: &[String]) -> Result<String, String> {
+        let mut state = self.state();
+        let found = ids.iter().map(|id| {
+            let id = state.at_work_as(id).ok_or_else(|| format!("“{id}” does not work."))?;
+            if state.children[&id].is_of_user { Err(format!("The user gave “{id}” its work, so only the user stops it.")) } else { Ok(id) }
+        });
+        let found = found.collect::<Result<Vec<_>, _>>()?;
+        if found.is_empty() {
+            return Err("Name at least one id.".to_owned());
+        }
+        for id in &found {
+            self.end(&mut state, id, Outcome::Failed("The agent of the chat stopped it.".to_owned()));
+            if let Some(child) = state.children.get_mut(id) {
+                child.is_told = true;
+            }
+        }
+        Ok(format!("Stopped. Each one still knows its work, and goes on when you call {MESSAGE}."))
+    }
+
+    /// Takes those that are done out of the list of the user. They can still go on.
+    pub fn clear(&self, ids: Vec<String>) -> Result<String, String> {
+        let state = self.state();
+        if let Some(id) = ids.iter().find(|id| state.at_work_as(id).is_some()) {
+            return Err(format!("“{id}” still works. Stop it first, or wait for it."));
+        }
+        if let Some(id) = ids.iter().find(|id| !state.children.contains_key(*id) && !state.retired.contains_key(*id)) {
+            return Err(format!("There is no agent with the id “{id}”."));
+        }
+        (self.report)(Event::SubagentsCleared { ids });
+        Ok("They are out of the list of the user.".to_owned())
+    }
+
+    /// The subagents of the chat, one line each. The last work of a session stands for it.
+    pub fn own(&self) -> String {
+        let state = self.state();
+        let mut lines = BTreeMap::new();
+        for one in state.retired.values() {
+            lines.insert(one.id.clone(), (one, "done, can go on"));
+        }
+        for (id, child) in &state.children {
+            let status = match child.outcome {
+                Outcome::Working => "works",
+                Outcome::Done(_) => "done, can go on",
+                Outcome::Failed(_) if child.retires.session.is_empty() => "failed",
+                Outcome::Failed(_) => "stopped or failed, can go on",
+            };
+            lines.insert(id.clone(), (&child.retires, status));
+        }
+        let mut seen = HashSet::new();
+        let lines = lines.values().rev().filter(|(one, _)| one.session.is_empty() || seen.insert(&one.session));
+        let lines: Vec<_> = lines
+            .take(MOST_LISTED)
+            .map(|(one, status)| format!("- {} (id: {}, agent: {}): {status}", one.title, one.id, one.agent))
+            .collect();
+        if lines.is_empty() { "You have no subagents here yet.".to_owned() } else { lines.join("\n") }
+    }
+
     fn end_reply(&self, state: &mut State) {
         state.is_replying = false;
         state.ends += 1;
@@ -402,11 +540,20 @@ impl Team {
             let prompt = Prompt { text, model, effort, mode, is_risky: state.is_risky, ..Prompt::default() };
             let earlier = earlier.map(|earlier| earlier.session);
             let work = Work { title: title.clone(), prompt, earlier, knows_mode: false };
+            let session = work.earlier.clone();
             let id = self.add(&mut state, member.clone(), work, false);
             (self.report)(Event::SubagentStart { id: id.clone(), agent: member.name, task: title, provider: Some(member.id) });
+            self.tell_session(&id, session);
             id
         });
         Ok(ids.collect())
+    }
+
+    /// At once for one that goes on, so that the page shows its work as one thread.
+    fn tell_session(&self, id: &str, session: Option<String>) {
+        if let Some(session) = session {
+            (self.report)(Event::SubagentSession { id: id.to_owned(), session });
+        }
     }
 
     /// The caller reports it while it still has the lock, so that nothing of the child comes before.
@@ -421,6 +568,7 @@ impl Team {
                     id: id.clone(),
                     agent: member.id.clone(),
                     session: work.earlier.clone().unwrap_or_default(),
+                    title: work.title.clone(),
                     model: work.prompt.model.clone(),
                     effort: work.prompt.effort.clone(),
                     ended: None,
@@ -431,6 +579,10 @@ impl Team {
                 has_used_tool: false,
                 approvals: HashSet::new(),
                 outcome: Outcome::Working,
+                mode: None,
+                sent: VecDeque::new(),
+                waiting: VecDeque::new(),
+                user_words: Vec::new(),
                 is_told: false,
                 is_of_user,
             },
@@ -464,8 +616,10 @@ impl Team {
             return Err(format!("{MOST_AT_WORK} subagents work already. Wait until one is done, or stop one."));
         }
         let (agent, provider, task) = (member.name.clone(), member.id.clone(), work.title.clone());
+        let session = work.earlier.clone();
         let id = self.add(&mut state, member, work, true);
-        (self.report)(Event::SubagentAssigned { id, agent, task, provider });
+        (self.report)(Event::SubagentAssigned { id: id.clone(), agent, task, provider });
+        self.tell_session(&id, session);
         Ok(())
     }
 
@@ -479,7 +633,8 @@ impl Team {
             .filter_map(|child| {
                 let (Outcome::Done(result) | Outcome::Failed(result)) = &child.outcome else { return None };
                 child.is_told = true;
-                Some(format!("The task for {}:\n{}\n\nIts last message:\n{}", child.agent, child.title, result.trim()))
+                let words: String = child.user_words.drain(..).map(|word| format!("\n\nThen the user wrote to it:\n{word}")).collect();
+                Some(format!("The task for {}:\n{}{words}\n\nIts last message:\n{}", child.agent, child.title, result.trim()))
             })
             .collect();
         (!news.is_empty()).then(|| {
@@ -514,14 +669,17 @@ impl Team {
         };
         let session = Session::open(member, &self.root, self.credits, earlier.as_deref(), &self.bridges(member), Box::new(report))?;
         match self.state().children.get_mut(id) {
-            Some(child) if child.outcome == Outcome::Working => child.session = Some(session.clone()),
+            Some(child) if child.outcome == Outcome::Working => {
+                child.session = Some(session.clone());
+                child.mode.clone_from(&mode);
+            }
             _ => return Ok(()), // Stopped while it started.
         }
         session.prompt(Prompt { mode, ..prompt })
     }
 
     /// An event of a child.
-    fn hear(&self, id: &str, event: Event) {
+    fn hear(self: &Arc<Self>, id: &str, event: Event) {
         let mut state = self.state();
         let Some(child) = state.children.get_mut(id).filter(|child| child.outcome == Outcome::Working) else { return };
         let work = match event {
@@ -548,6 +706,14 @@ impl Team {
                 child.approvals.remove(&approval);
                 return (self.report)(Event::ApprovalEnd { id: approval });
             }
+            Event::Steered => {
+                if let Some(word) = child.sent.pop_front() {
+                    self.note(id, child, word);
+                }
+                return;
+            }
+            Event::NotSteered => return child.waiting.extend(child.sent.pop_front()),
+            Event::Done if !(child.sent.is_empty() && child.waiting.is_empty()) => return self.go_on(id, child),
             Event::Done => {
                 let answer = std::mem::take(&mut child.answer);
                 return self.end(&mut state, id, Outcome::Done(answer));
@@ -566,9 +732,9 @@ impl Team {
             Event::Woke
             | Event::Plan { .. }
             | Event::Resting
-            | Event::Steered
-            | Event::NotSteered
             | Event::TakenBack
+            | Event::Message { .. }
+            | Event::SubagentsCleared { .. }
             | Event::Browser { .. }
             | Event::AppCall { .. }
             | Event::Context { .. }
@@ -583,11 +749,42 @@ impl Team {
         (self.report)(Event::SubagentWork { id: id.to_owned(), work: Box::new(work) });
     }
 
+    /// The child reads it now. What it says from here on answers that.
+    fn note(&self, id: &str, child: &mut Child, Word { shown, by, .. }: Word) {
+        child.has_used_tool = true;
+        if by == Author::User {
+            child.user_words.push(shown.clone());
+        }
+        (self.report)(Event::SubagentWork { id: id.to_owned(), work: Box::new(Event::Message { text: shown, by }) });
+    }
+
+    /// Its turn is over, and the same program goes on with what it did not read.
+    fn go_on(self: &Arc<Self>, id: &str, child: &mut Child) {
+        let words: Vec<_> = child.sent.drain(..).chain(child.waiting.drain(..)).collect();
+        let mut prompt =
+            Prompt { model: child.retires.model.clone(), effort: child.retires.effort.clone(), mode: child.mode.clone(), ..Prompt::default() };
+        for word in words {
+            prompt.text = [prompt.text.as_str(), word.prompt.text.as_str()].join("\n\n").trim().to_owned();
+            prompt.images.extend(word.prompt.images.iter().cloned());
+            prompt.skills.extend(word.prompt.skills.iter().cloned());
+            self.note(id, child, word);
+        }
+        let (team, id, session) = (self.clone(), id.to_owned(), child.session.clone());
+        // Not here, because the child holds its own lock while it reports.
+        thread::spawn(move || {
+            if let Some(Err(message)) = session.map(|session| session.prompt(prompt)) {
+                team.end(&mut team.state(), &id, Outcome::Failed(message));
+            }
+        });
+    }
+
     fn end(&self, state: &mut State, id: &str, outcome: Outcome) {
         let Some(child) = state.children.get_mut(id).filter(|child| child.outcome == Outcome::Working) else { return };
         let failed = matches!(outcome, Outcome::Failed(_));
         if let Outcome::Failed(message) = &outcome {
-            let work = Box::new(Event::Text { text: format!("\n\n{message}") });
+            let unread: String =
+                child.sent.drain(..).chain(child.waiting.drain(..)).map(|word| format!("\n\nIt did not read this: “{}”", word.shown)).collect();
+            let work = Box::new(Event::Text { text: format!("\n\n{message}{unread}") });
             (self.report)(Event::SubagentWork { id: id.to_owned(), work });
         }
         child.outcome = outcome;
@@ -634,7 +831,8 @@ impl Team {
         Ok(children
             .map(|(id, child)| {
                 child.is_told = child.outcome != Outcome::Working;
-                Finding { id: id.clone(), title: child.title.clone(), outcome: child.outcome.clone() }
+                let user_words = if child.is_told { std::mem::take(&mut child.user_words) } else { Vec::new() };
+                Finding { id: id.clone(), title: child.title.clone(), outcome: child.outcome.clone(), user_words }
             })
             .collect())
     }
@@ -647,6 +845,9 @@ fn setup_of(listing: &Listing, (model, effort): (Option<String>, Option<String>)
     let effort = effort.or_else(|| used?.default_effort.clone());
     (model.or_else(|| Some(used?.id.clone())), effort)
 }
+
+const LONGEST_TITLE: usize = 80;
+const MOST_LISTED: usize = 20;
 
 const LAST_WORD: &str = "Only your last message is passed on, so put the whole result in it.";
 
@@ -675,7 +876,7 @@ mod tests {
     }
 
     fn retired(id: &str, session: &str) -> Retired {
-        Retired { id: id.into(), agent: "claude".into(), session: session.into(), model: Some("m".into()), effort: None, ended: None }
+        Retired { id: id.into(), agent: "claude".into(), session: session.into(), title: "Before".into(), model: Some("m".into()), effort: None, ended: None }
     }
 
     #[test]
@@ -712,12 +913,8 @@ mod tests {
         assert!(team.wait(&ids).unwrap_err().contains("continue"));
     }
 
-    #[test]
-    fn children_go_on_after_a_stop() {
-        let (sender, events) = std::sync::mpsc::channel();
-        let report = Box::new(move |event| drop(sender.send(event)));
-        let team = Team::new(std::env::temp_dir(), false, Vec::new(), Duration::from_secs(5), report);
-        let child = || Child {
+    fn child() -> Child {
+        Child {
             agent: "Codex".into(),
             retires: retired("", ""),
             title: "Look".into(),
@@ -726,9 +923,68 @@ mod tests {
             has_used_tool: false,
             approvals: HashSet::new(),
             outcome: Outcome::Working,
+            mode: None,
+            sent: VecDeque::new(),
+            waiting: VecDeque::new(),
+            user_words: Vec::new(),
             is_told: false,
             is_of_user: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_child_at_work_reads_what_is_written_to_it() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let team = Team::new(std::env::temp_dir(), false, Vec::new(), Duration::from_secs(5), report);
+        let write = |id: &str, text: &str| team.write_to(id, text.into(), Prompt { text: text.into(), ..Prompt::default() }, Author::User);
+        assert_eq!(write("team-a", "Hi"), Ok(false));
+        team.begin_reply(&Prompt::default());
+        let mut one = child();
+        one.retires = retired("team-a", "S");
+        team.state().children.insert("team-a".into(), one);
+        team.state().retired.insert("old".into(), retired("old", "S"));
+        assert_eq!(write("old", "Also the tests"), Ok(true), "an earlier id leads to the same session");
+        assert!(team.clear(vec!["old".into()]).unwrap_err().contains("still works"));
+        assert_eq!(team.own(), "- Before (id: team-a, agent: claude): works");
+
+        // It was busy, so it gets one more turn, and the result is the answer to that.
+        team.hear("team-a", Event::Text { text: "First.".into() });
+        team.hear("team-a", Event::Done);
+        let said = Event::Message { text: "Also the tests".into(), by: Author::User };
+        assert_eq!(events.try_iter().last(), Some(Event::SubagentWork { id: "team-a".into(), work: Box::new(said) }));
+        team.hear("team-a", Event::Text { text: "Second.".into() });
+        team.hear("team-a", Event::Done);
+        let found = team.wait(&["team-a".to_owned()]).unwrap();
+        assert_eq!(found[0].outcome, Outcome::Done("Second.".into()));
+        assert_eq!(found[0].user_words, ["Also the tests"]);
+        assert_eq!(write("old", "More"), Ok(false), "its session has to go on");
+        team.clear(vec!["old".into(), "team-a".into()]).unwrap();
+        assert!(matches!(events.try_iter().last(), Some(Event::SubagentsCleared { ids }) if ids.len() == 2));
+    }
+
+    #[test]
+    fn the_agent_stops_only_its_own() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let team = Team::new(std::env::temp_dir(), false, Vec::new(), Duration::from_secs(5), report);
+        let mut one = child();
+        one.waiting.push_back(Word { shown: "And this".into(), prompt: Prompt::default(), by: Author::User });
+        team.state().children.extend([("team-a".to_owned(), one), ("team-b".to_owned(), Child { is_of_user: true, ..child() })]);
+        assert!(team.stop_own(&["team-b".into()]).unwrap_err().contains("only the user"));
+        assert!(team.stop_own(&["nobody".into()]).is_err() && team.stop_own(&[]).is_err());
+        team.stop_own(&["team-a".into()]).unwrap();
+        let events: Vec<_> = events.try_iter().collect();
+        let Event::SubagentWork { work, .. } = &events[0] else { panic!("{events:?}") };
+        assert!(matches!(&**work, Event::Text { text } if text.contains("did not read this: “And this”")));
+        assert_eq!(events[1], Event::SubagentEnd { id: "team-a".into(), failed: true });
+    }
+
+    #[test]
+    fn children_go_on_after_a_stop() {
+        let (sender, events) = std::sync::mpsc::channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let team = Team::new(std::env::temp_dir(), false, Vec::new(), Duration::from_secs(5), report);
         team.begin_reply(&Prompt::default());
         team.state().children.extend([("team-a".to_owned(), child()), ("team-b".to_owned(), child())]);
         let waiting = team.clone();

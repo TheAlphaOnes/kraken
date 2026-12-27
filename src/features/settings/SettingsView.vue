@@ -68,6 +68,11 @@ const ROWS = {
     description:
       "When your plan is used up, the agent goes on by itself as soon as it starts again. The app has to be open.",
   },
+  architecture: {
+    title: "Draw the architecture first",
+    description:
+      "Before agents build or change a part of your project, they plan it in the drawing “Architecture”. When it is built, the drawing matches the code.",
+  },
   sidebar: {
     title: "Own sidebar size for each chat",
     description: "Each chat remembers how wide its right sidebar is. Turn off to have one size everywhere.",
@@ -135,6 +140,7 @@ const shown = computed(() => ({
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
   place: showsRow("place", "Chat"),
+  architecture: showsRow("architecture", "Chat"),
   goesOn: showsRow("goesOn", "Chat"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
@@ -273,7 +279,7 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send || shown.place || shown.goesOn || shown.sidebar" class="section">
+      <section v-if="shown.send || shown.place || shown.architecture || shown.goesOn || shown.sidebar" class="section">
         <h2 class="section-title">Chat</h2>
         <div class="rows">
           <SettingRow v-if="shown.send" v-bind="ROWS.send">
@@ -281,6 +287,9 @@ function restart() {
           </SettingRow>
           <SettingRow v-if="shown.place" v-bind="ROWS.place">
             <ChoiceGroup v-model="settings.chatPlace" :options="PLACES" :label="ROWS.place.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.architecture" v-bind="ROWS.architecture">
+            <Switch v-model="settings.drawsArchitectureFirst" :aria-label="ROWS.architecture.title" />
           </SettingRow>
           <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
             <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />

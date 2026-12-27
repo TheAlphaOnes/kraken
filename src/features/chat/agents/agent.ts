@@ -118,6 +118,7 @@ export interface RetiredSubagent {
   /** The id of its agent. */
   agent: string;
   session: string;
+  title: string;
   model?: string;
   effort?: string;
 }
@@ -166,6 +167,8 @@ export interface Connection {
   takeBack: (later: number) => Promise<boolean>;
   /** Gives the last message to a subagent, also between two replies. Rejects when that cannot start. */
   assign: (messages: readonly Message[], assignment: Assignment) => Promise<void>;
+  /** Gives the last message to a subagent of another agent that works. False when it does not work now. */
+  writeToSubagent: (messages: readonly Message[], subagent: string, shown: string) => Promise<boolean>;
   /** The reply that the agent began by itself. */
   goOn: (signal: AbortSignal) => AsyncIterable<AgentEvent>;
   /** Such a reply waits to be read. */

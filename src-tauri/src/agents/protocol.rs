@@ -43,6 +43,10 @@ pub enum Event {
     /// Where its agent keeps what was said, so that it can go on with more work.
     SubagentSession { id: String, session: String },
     SubagentEnd { id: String, failed: bool },
+    /// The agent of the chat needs these no more, so they leave the list.
+    SubagentsCleared { ids: Vec<String> },
+    /// Only as the work of a subagent: somebody wrote to it, and it reads that now.
+    Message { text: String, by: Author },
     /// What a subagent does: its text, its thinking and its tools.
     SubagentWork { id: String, work: Box<Event> },
     /// The to-do list of the agent of the chat, always whole.
@@ -81,6 +85,14 @@ pub enum Event {
     Failed { message: String },
     /// The program is gone. Nothing more can be sent to it.
     Exited { message: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Author {
+    User,
+    /// The agent of the chat.
+    Agent,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -241,7 +253,7 @@ impl Choice {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
     pub text: String,
@@ -259,6 +271,9 @@ pub struct Prompt {
     /// The mode asks nothing, so a subagent of another agent may work like that too.
     #[serde(default)]
     pub is_risky: bool,
+    /// The user wants to see the architecture in the drawings before it is built.
+    #[serde(default)]
+    pub draws_first: bool,
 }
 
 impl Prompt {
@@ -277,7 +292,7 @@ impl Prompt {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Image {
     pub media_type: String,

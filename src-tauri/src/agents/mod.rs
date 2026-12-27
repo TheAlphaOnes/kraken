@@ -361,6 +361,12 @@ pub fn agent_assign(
     running.team.assign(member, Work { title, prompt, earlier, knows_mode })
 }
 
+/// Writes to a subagent of another agent that works. False when it does not, so that `agent_assign` lets it go on.
+#[tauri::command]
+pub fn agent_write_to_subagent(agents: State<'_, Agents>, id: u32, subagent: String, title: String, prompt: Prompt) -> Result<bool, String> {
+    agents.get(id)?.team.write_to(&subagent, title, prompt, protocol::Author::User)
+}
+
 #[tauri::command]
 pub fn agent_answer(
     agents: State<'_, Agents>,

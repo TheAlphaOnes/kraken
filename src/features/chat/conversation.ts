@@ -56,7 +56,14 @@ export interface ThinkingPart extends Timed {
 }
 
 export type Step = ThinkingPart | ToolPart;
-export type Part = { type: "text"; text: string } | Step | SubagentsPart;
+export type Part = { type: "text"; text: string } | Step | SubagentsPart | WrittenPart;
+
+/** Somebody wrote to a subagent while it worked, and it read that here. */
+export interface WrittenPart {
+  type: "message";
+  by: "user" | "agent";
+  text: string;
+}
 
 export interface Subagent extends Timed {
   id: string;
@@ -208,6 +215,10 @@ export type AgentEvent =
   | { type: "subagentEnd"; id: string; failed?: boolean }
   /** Text, thinking or a tool of a subagent. */
   | { type: "subagentWork"; id: string; work: AgentEvent }
+  /** The agent needs these no more, so they leave the list. */
+  | { type: "subagentsCleared"; ids: string[] }
+  /** Only as the work of a subagent, which reads it now. */
+  | WrittenPart
   | ({ type: "approval" } & Approval)
   /** The agent no longer needs the answer. */
   | { type: "approvalEnd"; id: string }
@@ -321,6 +332,9 @@ function applyWork(parts: Part[], event: AgentEvent, now: number): boolean {
           startedAt: now,
         });
       return true;
+    case "message":
+      parts.push(event);
+      return true;
     case "toolStart": {
       const known = parts.find((part) => part.type === "tool" && part.id === event.id);
       if (known?.type === "tool") {
@@ -360,6 +374,26 @@ export function closeApproval(message: AgentMessage, id: string): void {
 export function chatSubagents(messages: readonly Message[]): Subagent[] {
   const all = messages.flatMap((message) => (message.role === "agent" ? subagentsOf(message) : []));
   return [...new Map(all.map((subagent) => [subagent.id, subagent])).values()];
+}
+
+/** One that goes on has a new id each time, but the same session. */
+const threadKey = ({ id, provider, session }: Subagent) => (provider && session) || id;
+
+/** Each subagent once, as it is now, under the name of its first work. */
+export function latestTurns(all: readonly Subagent[]): Subagent[] {
+  const threads = new Map<string, Subagent>();
+  for (const turn of all) {
+    const key = threadKey(turn);
+    const first = threads.get(key);
+    threads.set(key, first ? { ...turn, task: first.task } : turn);
+  }
+  return [...threads.values()];
+}
+
+/** All that one subagent did, by the id of any of its turns. */
+export function turnsOf(all: readonly Subagent[], id: string): Subagent[] {
+  const one = all.find((turn) => turn.id === id);
+  return one ? all.filter((turn) => threadKey(turn) === threadKey(one)) : [];
 }
 
 function subagentsOf(message: AgentMessage): Subagent[] {
@@ -413,7 +447,7 @@ export function toBlocks(parts: readonly Part[]): Block[] {
   const blocks: Block[] = [];
   for (const part of parts) {
     const last = blocks[blocks.length - 1];
-    if (part.type === "text" || part.type === "subagents") blocks.push(part);
+    if (part.type === "text" || part.type === "subagents" || part.type === "message") blocks.push(part);
     else if (last?.type === "work") last.steps.push(part);
     else blocks.push({ type: "work", steps: [part] });
   }

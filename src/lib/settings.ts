@@ -36,6 +36,8 @@ export interface Settings {
   chatSendKey: "enter" | "modEnter";
   /** An agent that reached a limit goes on by itself when that starts again. */
   goesOnAfterLimits: boolean;
+  /** Agents draw the architecture before they build, and keep the drawing up to date. */
+  drawsArchitectureFirst: boolean;
   /** Each chat has a right sidebar of its own width. Off, all have the same. */
   sizesSidebarPerChat: boolean;
   /** Where new chats work. */
@@ -90,6 +92,7 @@ const DEFAULTS: Settings = {
   editorRendersMarkdown: false,
   chatSendKey: "enter",
   goesOnAfterLimits: true,
+  drawsArchitectureFirst: true,
   sizesSidebarPerChat: true,
   chatPlace: "project",
   projectPlaces: {},
@@ -133,6 +136,7 @@ function load(): Settings {
     editorRendersMarkdown: asBoolean(saved.editorRendersMarkdown, DEFAULTS.editorRendersMarkdown),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
     goesOnAfterLimits: asBoolean(saved.goesOnAfterLimits, DEFAULTS.goesOnAfterLimits),
+    drawsArchitectureFirst: asBoolean(saved.drawsArchitectureFirst, DEFAULTS.drawsArchitectureFirst),
     sizesSidebarPerChat: asBoolean(saved.sizesSidebarPerChat, DEFAULTS.sizesSidebarPerChat),
     chatPlace: isPlace(saved.chatPlace) ? saved.chatPlace : DEFAULTS.chatPlace,
     projectPlaces: Object.fromEntries(

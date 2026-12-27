@@ -29,6 +29,9 @@ pub struct Session {
     credit: Mutex<Option<Credit>>,
     /// The same for the tools of the app. It has whether the agent gets a browser too.
     app: Mutex<Option<bool>>,
+    has_app: bool,
+    /// Whether it was told to draw the architecture first.
+    draws_first: Mutex<bool>,
     name: String,
 }
 
@@ -57,7 +60,7 @@ impl Session {
         let app = bridges.iter().any(Bridge::is_own).then(|| bridges.iter().any(|bridge| bridge.name == crate::servers::BROWSER));
         let report: Arc<dyn Fn(Event) + Send + Sync> = report.into();
         let tasks = Tasks::new(process.id(), mark, driver.task_logs.and_then(|logs| logs(driver)), report.clone());
-        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), name: driver.name.clone() });
+        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), has_app: app.is_some(), draws_first: Mutex::default(), name: driver.name.clone() });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));
@@ -73,6 +76,10 @@ impl Session {
         if app.is_some_and(|has_browser| app_tools::add_note(&mut prompt, has_browser)) {
             *app = None;
         }
+        let mut draws_first = self.draws_first.lock().map_err(|error| error.to_string())?;
+        if self.has_app && prompt.draws_first != *draws_first && app_tools::add_drawing_note(&mut prompt) {
+            *draws_first = prompt.draws_first;
+        }
         self.with(|protocol, out| protocol.prompt(prompt, out))
     }
 
@@ -81,6 +88,11 @@ impl Session {
         let mut is_taken = false;
         self.with(|protocol, out| is_taken = protocol.steer(prompt, out))?;
         Ok(is_taken)
+    }
+
+    /// The same, and `then` hears it before anything else happens in the reply.
+    pub fn steer_then(&self, prompt: &Prompt, then: impl FnOnce(bool)) -> Result<(), String> {
+        self.with(|protocol, out| then(protocol.steer(prompt, out)))
     }
 
     /// Whether the agent can give back a message that it did not read yet.
@@ -204,6 +216,8 @@ mod tests {
     /// With `KRAKEN_BACK=1` it is asked back one second later, and must not be read.
     /// `KRAKEN_ASSIGN=codex` gives work of the user to that agent, and more to the same session when it is done.
     /// `KRAKEN_APP=1` offers the tools of the app, with its note. Here they do nothing and only answer.
+    /// `KRAKEN_WRITE=0` with `KRAKEN_ASSIGN` writes to that subagent after so many seconds, while it works.
+    /// `KRAKEN_DRAW=1` also asks to draw the architecture first.
     /// `KRAKEN_CREDIT=1` names KrakenCode in the commits, as the setting does.
     /// The bridge is the program of the app, so build that first.
     #[test]
@@ -236,6 +250,7 @@ mod tests {
             text: std::env::var("KRAKEN_PROMPT").unwrap_or_else(|_| usual.to_owned()),
             model: std::env::var("KRAKEN_MODEL").ok(),
             effort: std::env::var("KRAKEN_EFFORT").ok(),
+            draws_first: std::env::var("KRAKEN_DRAW").is_ok(),
             ..Prompt::default()
         };
         if has_app {
@@ -258,6 +273,18 @@ mod tests {
         };
         if assignee.is_some() {
             assign("Remember the word PLUM. Answer only with OK.", None);
+        }
+        let write = std::env::var("KRAKEN_WRITE").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs_f32);
+        if let Some(wait) = write {
+            let team = team.clone();
+            thread::spawn(move || {
+                thread::sleep(wait);
+                let text = "Now answer with the word PEAR instead.".to_owned();
+                let prompt = Prompt { text: text.clone(), ..Prompt::default() };
+                let own = team.own();
+                let id = own.split("(id: ").nth(1).and_then(|rest| rest.split(',').next()).expect("a subagent");
+                println!("--- written {:?}", team.write_to(id, text, prompt, super::super::protocol::Author::User));
+            });
         }
         let mut subagents = std::collections::HashSet::new();
         let follow = |subagents: &mut std::collections::HashSet<String>, event: &Event| match event {
@@ -340,6 +367,7 @@ mod tests {
                 }
                 answers.push(news);
             }
+            assert!(write.is_none() || answers[0].contains("PEAR"), "it read what was written to it");
             assert!(answers[1].contains("PLUM"), "it goes on with the same session");
         }
         let Some(stay) = stay else { return };
