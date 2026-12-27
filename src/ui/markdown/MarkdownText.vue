@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, type FunctionalComponent } from "vue";
+import { computed, inject, type FunctionalComponent } from "vue";
+import { PICTURE_LOCAL } from "./local-links";
 import { createSplitter, renderBlock, renderPage, type PageActions, type References } from "./render";
 
 const { source, page, isWriting } = defineProps<{
@@ -10,6 +11,8 @@ const { source, page, isWriting } = defineProps<{
   isWriting?: boolean;
 }>();
 
+/** A chat provides this, so that a picture that a reply names shows in the thread. */
+const picture = inject(PICTURE_LOCAL, null) ?? undefined;
 const split = createSplitter();
 const blocks = computed(() => (page ? { sources: [], references: {} } : split(source)));
 /** Those that come later appear softly. The earlier ones are there when a chat opens. */
@@ -21,7 +24,7 @@ interface BlockProps {
   isWriting: boolean;
 }
 const Block: FunctionalComponent<BlockProps> = (props) => {
-  const nodes = renderBlock(props.source, props.references, props.isWriting);
+  const nodes = renderBlock(props.source, props.references, props.isWriting, picture);
   // A single node takes the class of its block.
   return nodes.length > 1 ? nodes : (nodes[0] ?? null);
 };
@@ -99,6 +102,15 @@ const Page: FunctionalComponent = () => page && renderPage(source, page);
 
 .page {
   gap: var(--space-4);
+}
+
+/* A picture in a reply stays smaller than a whole file page, so it does not push the answer away. */
+.markdown:not(.page) :deep(img.picture) {
+  width: auto;
+  height: auto;
+  max-width: min(100%, 30rem);
+  max-height: 30rem;
+  object-fit: contain;
 }
 
 /* A file has more levels than a message, and its first line is its title. */

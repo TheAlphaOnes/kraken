@@ -146,8 +146,14 @@ function renderLink(href: string, children: VNodeChild[], page?: PageActions): V
 }
 
 /** One of the web is not loaded by itself, because that would tell its server about the user. */
-function renderPicture(source: string, name: string, page?: PageActions): VNodeChild {
-  if (page && isLocal(source)) return h(LocalPicture, { source, name, load: page.picture });
+function renderPicture(
+  source: string,
+  name: string,
+  page?: PageActions,
+  picture?: (address: string) => Promise<string>,
+): VNodeChild {
+  const load = page?.picture ?? picture;
+  if (load && isLocal(source)) return h(LocalPicture, { source, name, load });
   return h(ExternalLink, { href: source }, () => name || source);
 }
 
@@ -219,16 +225,25 @@ function complete(source: string): string {
   });
 }
 
-export function renderBlock(source: string, references: References, isWriting: boolean): VNodeChild[] {
+export function renderBlock(
+  source: string,
+  references: References,
+  isWriting: boolean,
+  picture?: (address: string) => Promise<string>,
+): VNodeChild[] {
   const text = isWriting ? complete(source) : source;
   const tokens = parser.parse(text, { references: { ...references } });
   markTokens(tokens, text);
-  return renderTokens(tokens);
+  return renderTokens(tokens, undefined, picture);
 }
 
 const VOID_TAGS = new Set(["hr", "br"]);
 
-function renderTokens(tokens: Token[], page?: PageActions): VNodeChild[] {
+function renderTokens(
+  tokens: Token[],
+  page?: PageActions,
+  picture?: (address: string) => Promise<string>,
+): VNodeChild[] {
   const root: VNodeChild[] = [];
   const stack: { token: Token; children: VNodeChild[] }[] = [];
   const push = (node: VNodeChild) => (stack[stack.length - 1]?.children ?? root).push(node);
@@ -240,7 +255,7 @@ function renderTokens(tokens: Token[], page?: PageActions): VNodeChild[] {
       const open = stack.pop();
       if (open) push(renderElement(open.token, open.children, page));
     } else {
-      push(renderLeaf(token, page));
+      push(renderLeaf(token, page, picture));
     }
   }
   return root;
@@ -307,10 +322,14 @@ function renderPath(path: string): VNodeChild {
   return h("code", [end ? h("span", { class: "folder" }, path.slice(0, end)) : null, path.slice(end)]);
 }
 
-function renderLeaf(token: Token, page?: PageActions): VNodeChild {
+function renderLeaf(
+  token: Token,
+  page?: PageActions,
+  picture?: (address: string) => Promise<string>,
+): VNodeChild {
   switch (token.type) {
     case "inline":
-      return renderTokens(token.children ?? [], page);
+      return renderTokens(token.children ?? [], page, picture);
     case "html_inline":
       // The words between other tags are tokens of their own.
       return page && /^<(br|img)\b/i.test(token.content) ? renderHtml(token.content, page) : null;
@@ -328,7 +347,7 @@ function renderLeaf(token: Token, page?: PageActions): VNodeChild {
     case "softbreak":
       return "\n";
     case "image":
-      return renderPicture(String(token.attrGet("src") ?? ""), token.content, page);
+      return renderPicture(String(token.attrGet("src") ?? ""), token.content, page, picture);
     default:
       return VOID_TAGS.has(token.tag) ? h(token.tag) : token.content;
   }

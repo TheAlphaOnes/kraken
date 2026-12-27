@@ -22,7 +22,7 @@ const isWhole = shallowRef(false);
 <template>
   <article class="user" aria-label="You">
     <QuotedReply v-if="message.replyTo" class="reply" :reply="message.replyTo" />
-    <AttachmentList v-if="message.attachments.length > 0" :attachments="message.attachments" />
+    <AttachmentList v-if="message.attachments.length > 0" :attachments="message.attachments" large />
     <p v-if="message.command || message.content.length > 0" :class="['text', { folded: isLong && !isWhole }]">
       <span v-if="message.command" class="chip">/{{ message.command }}</span
       >{{ message.command ? " " : ""

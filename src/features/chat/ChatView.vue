@@ -5,6 +5,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  provide,
   shallowReactive,
   shallowRef,
   useTemplateRef,
@@ -15,9 +16,11 @@ import { Add, ArrowDown, Globe, Magnifier } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import { isBeside } from "../../ui/beside";
+import { PICTURE_LOCAL } from "../../ui/markdown/local-links";
 import { GLIDE, isMotionOff } from "../../ui/motion";
 import IconButton from "../../ui/IconButton.vue";
 import CatPerch from "../pet/CatPerch.vue";
+import { filesOf } from "../project/api";
 import type { Touched } from "../project/git-api";
 import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
@@ -78,6 +81,35 @@ const emit = defineEmits<{ openUsage: []; openChanges: []; openTask: [key: strin
 const { project, folder, doubts } = storeToRefs(useProjectStore());
 /** The branch, the changes and the trust that the app knows are those of the open chat. */
 const isInFolder = computed(() => (chat.worktree ?? chat.project) === folder.value);
+
+/** The path in the folder where the chat works, from a picture address. Null outside it. */
+function picturePath(address: string, root: string): string | null {
+  const [raw = ""] = address.split(/[?#]/);
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    // A name with a percent sign that is not a code.
+  }
+  const inside = decoded.startsWith(`${root}/`) ? decoded.slice(root.length + 1) : decoded.replace(/^\/+/, "");
+  const parts: string[] = [];
+  for (const part of inside.split("/")) {
+    if (part === "..") {
+      if (parts.pop() === undefined) return null;
+    } else if (part && part !== ".") {
+      parts.push(part);
+    }
+  }
+  return parts.join("/");
+}
+
+provide(PICTURE_LOCAL, async (address) => {
+  const root = chat.worktree ?? chat.project;
+  const path = picturePath(address, root);
+  if (!path) throw new Error("This picture is not in the project.");
+  return filesOf(root).picture(path);
+});
+
 const chats = useChatsStore();
 /** What stands in the place of the messages. The left sidebar opens these too, but only in the center. */
 const pages = isAside
