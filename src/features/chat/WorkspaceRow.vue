@@ -114,6 +114,12 @@ function leaveNeighbor() {
 const machine = computed(() => machines.machineOf(chat.worktree));
 const farNotes = computed(() => machines.notes.get(chat.worktree ?? "") ?? []);
 const farProblem = computed(() => (machine.value ? machines.problems.get(chat.worktree ?? "") : undefined));
+/** The reply that failed can already say why. */
+const farReason = computed(() => {
+  const last = chat.messages[chat.messages.length - 1];
+  const isTold = last?.role === "agent" && farProblem.value && last.error?.includes(farProblem.value);
+  return isTold ? "" : farProblem.value;
+});
 const isTrying = shallowRef(false);
 /** Something can have changed there while the app was closed. */
 async function bring() {
@@ -156,7 +162,7 @@ function chooseBranch(branch: string) {
       <IconButton small :icon="X" label="Hide" @click="worktrees.notes.delete(chat.worktree!)" />
     </div>
     <div v-if="farProblem" class="notes neighbor" role="alert">
-      <p>{{ machine }} cannot be reached. The files here are from the last time. {{ farProblem }}</p>
+      <p>{{ machine }} cannot be reached. The files here are from the last time. {{ farReason }}</p>
       <span class="ways">
         <button type="button" class="quiet way" :disabled="isTrying" @click="bring">
           {{ isTrying ? "Trying…" : "Try again" }}

@@ -94,11 +94,15 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
       <form class="part" @submit.prevent="add">
         <h2 class="title">Any other computer</h2>
-        <p class="note">Install hop there and run this on it. Then paste the code that it shows.</p>
-        <div class="line">
-          <code class="command">{{ SHARE }}</code>
-          <CopyButton :text="SHARE" label="Copy the command" />
+        <p class="note">Run these two there: one gets hop, the other shows a code. Then paste the code here.</p>
+        <div v-for="command in [INSTALL, SHARE]" :key="command" class="line">
+          <code class="command">{{ command }}</code>
+          <CopyButton :text="command" label="Copy the command" />
         </div>
+        <p class="note">
+          On Windows,
+          <ExternalLink href="https://github.com/TheAlphaOnes/hop#install">install it another way</ExternalLink>.
+        </p>
         <div class="line">
           <input
             v-model="code"

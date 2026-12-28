@@ -22,7 +22,7 @@ pub struct Door(Option<Child>);
 impl Door {
     /// Returns the bridges as the agent there has to start them.
     pub fn open(place: &Place, bridges: &[Bridge]) -> Result<(Self, Vec<Bridge>), String> {
-        let mut child = hop::script(&place.machine, DOOR, &[])?
+        let mut child = hop::script_in(&place.machine, &place.folder(), DOOR, &[])?
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
