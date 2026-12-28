@@ -34,7 +34,17 @@ export const useLimitsStore = defineStore("limits", () => {
     if (!project || before?.isLoading || (!isUrgent && before && Date.now() - before.askedAt < FRESH)) return;
     known[id] = { limits: before?.limits, isLoading: true, askedAt: Date.now() };
     try {
-      known[id] = { limits: await agentApi.limits(project, id), isLoading: false, askedAt: Date.now() };
+      const limits = await agentApi.limits(project, id);
+      // A limit that only the error of a reply told, such as that of free models, is not in the answer.
+      const told = (known[id].limits?.windows ?? []).filter(
+        ({ id, isReached, resetsAt }) =>
+          isReached && resetsAt && resetsAt > Date.now() && !limits?.windows.some((window) => window.id === id),
+      );
+      known[id] = {
+        limits: limits && { ...limits, windows: [...limits.windows, ...told] },
+        isLoading: false,
+        askedAt: Date.now(),
+      };
     } catch (reason) {
       known[id] = { limits: known[id].limits, error: String(reason), isLoading: false, askedAt: Date.now() };
     }

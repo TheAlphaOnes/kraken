@@ -58,6 +58,7 @@ pub fn read(message: &Value) -> Option<Incoming<'_>> {
 fn error_text(error: &Value) -> String {
     [text(error, "/data/message"), text(error, "/data/details"), text(error, "/message")]
         .into_iter()
+        .map(|text| text.strip_prefix("Internal error: ").unwrap_or(text))
         .find(|text| !text.is_empty())
         .unwrap_or("The agent reported an error without a reason.")
         .to_owned()
