@@ -21,7 +21,6 @@ import { GLIDE, isMotionOff } from "../../ui/motion";
 import IconButton from "../../ui/IconButton.vue";
 import CatPerch from "../pet/CatPerch.vue";
 import { filesOf } from "../project/api";
-import type { Touched } from "../project/git-api";
 import { baseName, useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
@@ -52,6 +51,7 @@ import { useStickToBottom } from "./use-stick-to-bottom";
 import SubagentsPage from "./SubagentsPage.vue";
 import SubagentView from "./SubagentView.vue";
 import TrustQuestion from "./TrustQuestion.vue";
+import { NOTHING, type Undo } from "./undo";
 import UserMessage from "./UserMessage.vue";
 import IdleRuleNote from "./IdleRuleNote.vue";
 import WaitingMessages from "./WaitingMessages.vue";
@@ -270,13 +270,20 @@ async function send(draft: Draft) {
   const whole = await chats.hold(chat.id, () => read(draft));
   if (chat.editing && !chat.isWorking) {
     try {
-      await chats.sendInstead(chat.id, chat.editing.id, whole, filesToUndo.value);
+      isReplacing.value = true;
+      await chats.sendInstead(chat.id, chat.editing.id, whole, undo.value);
     } catch (reason) {
-      editProblem.value = `The message was not sent, because its files could not be undone. ${reason}`;
-      composer.value?.restore({ ...whole, id: "", role: "user" });
+      editProblem.value = `The message was not sent. ${reason instanceof Error ? reason.message : reason}`;
+      const back = { ...whole, id: "", role: "user" as const };
+      // The user can be in another chat by now, and then this view is gone.
+      if (composer.value) composer.value.restore(back);
+      else drafts.restore(chat.id, back);
+      refusals.value++;
       return;
+    } finally {
+      isReplacing.value = false;
     }
-    filesToUndo.value = [];
+    undo.value = NOTHING;
   } else {
     chat.editing = undefined;
     chats.send(chat.id, whole);
@@ -285,13 +292,16 @@ async function send(draft: Draft) {
   follow();
 }
 
-const filesToUndo = shallowRef<Touched[]>([]);
+const undo = shallowRef<Undo>(NOTHING);
 const editProblem = shallowRef("");
+const isReplacing = shallowRef(false);
+/** After one, the note looks at the files again. */
+const refusals = shallowRef(0);
 
 /** Back in the message box. What was there comes back when the user stops. */
 function edit(message: Question) {
   const before = chat.editing ? chat.editing.before : (composer.value?.take() ?? null);
-  filesToUndo.value = [];
+  undo.value = NOTHING;
   chat.editing = { id: message.id, before };
   composer.value?.restore(message);
 }
@@ -299,7 +309,7 @@ function edit(message: Question) {
 function stopEditing() {
   const before = chat.editing?.before;
   chat.editing = undefined;
-  filesToUndo.value = [];
+  undo.value = NOTHING;
   editProblem.value = "";
   composer.value?.take();
   if (before) composer.value?.restore({ ...before, id: "", role: "user" });
@@ -560,8 +570,9 @@ function startNew() {
         <p v-if="editProblem" class="notice problem" role="alert">{{ editProblem }}</p>
         <EditingNote
           v-if="chat.editing"
-          :key="chat.editing.id"
-          v-model="filesToUndo"
+          :key="`${chat.editing.id} ${refusals}`"
+          v-model="undo"
+          :is-replacing="isReplacing"
           :chat="chat"
           :from="chat.editing.id"
           @cancel="stopEditing"
