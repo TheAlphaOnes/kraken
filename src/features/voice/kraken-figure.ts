@@ -1,7 +1,11 @@
-/** The kraken that hears the user, as a field of dots. It only knows numbers, `VoiceKraken.vue` draws them. */
+/**
+ * The Kraken of the logo, as a field of dots that hears the user. The drawing itself is never
+ * redrawn here, only bent: each dot looks up the place of the logo that has moved to it.
+ * It only knows numbers, `VoiceKraken.vue` draws them.
+ */
 
-export const ROWS = 20;
-/** One for each tentacle of a side, from low to high tones. */
+export const ROWS = 48;
+/** One for each pair of arms, from low to high tones. */
 export const BANDS = 4;
 
 export type Mood = "opens" | "hears" | "writes";
@@ -16,6 +20,12 @@ export interface Scene {
   pointer: { x: number; y: number } | null;
 }
 
+/** How much of each place the logo covers, from 0 to 1. A square of `size` by `size`. */
+export interface Drawing {
+  size: number;
+  cover: Float32Array;
+}
+
 interface Bubble {
   x: number;
   y: number;
@@ -24,42 +34,71 @@ interface Bubble {
   phase: number;
 }
 
-/** How far each tentacle reaches, how it waves, and where it ends. */
-const TENTACLES = [
-  { reach: 0.62, waves: 1.3, speed: 2.1, phase: 0.4, end: 0.86 },
-  { reach: 1, waves: 2.4, speed: 2.7, phase: 2.2, end: 0.58 },
-  { reach: 0.82, waves: 2, speed: 3.3, phase: 4.1, end: 0.3 },
-  { reach: 0.42, waves: 1.2, speed: 3.9, phase: 5.3, end: 0.14 },
-] as const;
-const HEAD = { width: 9.5, height: 7 };
-/** The last part of a tentacle rolls up. */
-const CURL = 0.8;
+// All places of the logo are in the units of `gem.svg`.
+const LOGO_SIZE = 1024;
+/** What of it is drawn, with a little room for the arms. */
+const TOP = 158;
+const BOTTOM = 838;
+const LEFT = 60;
+const RIGHT = 965;
+const UNIT = (BOTTOM - TOP) / ROWS;
+/** Where the arms meet. It stands in the middle. */
+const HUB = { x: 510, y: 570 };
+/** The head keeps its shape: all that is this close to the line from its top to its eyes. */
+const HEAD = { top: 300, bottom: 480, radius: 92 };
+/** They slant down to the middle. In the logo they are finer than a dot, so here they are drawn again, a little larger. */
+const EYES = [
+  { x: 467, y: 450, side: 1 },
+  { x: 553, y: 450, side: -1 },
+];
+const SOCKET = { width: 62, height: 50 };
+const EYE = { width: 30, height: 18, slant: 0.55 };
+
+/** Where the end of each arm is, and the tones that it follows. */
+const ARMS = [
+  { x: 358, y: 283, band: 3, speed: 2.9, phase: 0.4 },
+  { x: 732, y: 302, band: 3, speed: 3.1, phase: 2.6 },
+  { x: 817, y: 434, band: 0, speed: 1.9, phase: 4.4 },
+  { x: 756, y: 663, band: 1, speed: 2.3, phase: 1.2 },
+  { x: 612, y: 748, band: 2, speed: 2.7, phase: 3.3 },
+  { x: 455, y: 712, band: 2, speed: 2.6, phase: 5.6 },
+  { x: 238, y: 675, band: 1, speed: 2.2, phase: 2 },
+  { x: 165, y: 422, band: 0, speed: 2, phase: 0 },
+]
+  .map((arm) => ({ ...arm, angle: Math.atan2(arm.y - HUB.y, arm.x - HUB.x) }))
+  .sort((a, b) => a.angle - b.angle);
+const TURN = Math.PI * 2;
+/** How far the end of an arm swims. Much more would tear the drawing. */
+const SWIM = { quiet: 9, loud: 36 };
 const MOST_BUBBLES = 40;
 
 const mix = (from: number, to: number, share: number) => from + (to - from) * share;
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
+const smooth = (share: number) => share * share * (3 - 2 * share);
 
 export class Kraken {
   /** How bright each dot is, row by row. */
   dots = new Float32Array(0);
   columns = 0;
+  /** Nothing but bubbles is there without it. */
+  drawing: Drawing | null = null;
   private bands: number[] = Array(BANDS).fill(0);
   /** It comes up from below. */
   private risen = 0;
   /** How far it has pulled its arms in, to think. */
   private folded = 0;
   private reach = 0;
-  private look = { x: 0, y: 0 };
+  private look = 0;
   private bubbles: Bubble[] = [];
 
-  /** Bubbles from its mouth, or from a place in dots. */
-  blow(count: number, at = { x: this.columns / 2, y: ROWS * 0.55 }): void {
+  /** Bubbles from between its arms, or from a place in dots. */
+  blow(count: number, at = { x: this.columns / 2, y: ROWS * 0.6 }): void {
     for (let i = 0; i < count; i++)
       this.bubbles.push({
-        x: at.x + (Math.random() - 0.5) * 14,
-        y: at.y + (Math.random() - 0.5) * 4,
-        speed: 5 + Math.random() * 8,
-        size: 0.5 + Math.random() * 0.9,
+        x: at.x + (Math.random() - 0.5) * 70,
+        y: at.y + (Math.random() - 0.5) * 8,
+        speed: 10 + Math.random() * 16,
+        size: 0.6 + Math.random() * 1.2,
         phase: Math.random() * 7,
       });
     this.bubbles.splice(0, this.bubbles.length - MOST_BUBBLES);
@@ -76,91 +115,112 @@ export class Kraken {
       mix(value, target, 1 - Math.exp(-passed / seconds));
     // Up at once with the voice, and slowly down.
     this.bands = this.bands.map((band, i) => follow(band, bands[i], bands[i] > band ? 0.05 : 0.24));
-    this.risen = follow(this.risen, 1, 0.16);
     this.folded = follow(this.folded, mood === "writes" ? 1 : 0, 0.2);
     this.reach = follow(this.reach, pointer ? 1 : 0, 0.12);
+    const toward = pointer ? clamp((pointer.x - columns / 2) / 80 + 0.5) * 2 - 1 : Math.sin(time * 0.6) * 0.5;
+    this.look = follow(this.look, toward, 0.14);
 
-    const loud = Math.max(...this.bands);
-    const x = columns / 2;
-    const y = 8 + Math.sin(time * 1.4) * 0.6 - loud * 1.2 + (1 - this.risen) * ROWS;
-    const eyes = pointer ? { x: clamp((pointer.x - x) / 40 + 0.5) * 3 - 1.5, y: pointer.y > y + 2 ? 0.6 : -0.6 } : null;
-    this.look.x = follow(this.look.x, eyes?.x ?? Math.sin(time * 0.6) * 0.8, 0.1);
-    this.look.y = follow(this.look.y, eyes?.y ?? 0, 0.1);
-
-    for (const side of [-1, 1]) for (let i = 0; i < BANDS; i++) this.drawTentacle(x, y, side, i, time, pointer);
     this.drawBubbles(passed, time);
-    this.drawHead(x, y, loud, time);
+    if (!this.drawing) return;
+    this.risen = follow(this.risen, 1, 0.16);
+    this.drawLogo(this.drawing, time, pointer);
   }
 
-  /** A round dot of any size at any place, so that the figure moves smoothly between the dots. */
-  private stamp(x: number, y: number, radius: number, light: number): void {
-    for (let row = Math.max(0, Math.ceil(y - radius - 1)); row <= Math.min(ROWS - 1, y + radius + 1); row++)
-      for (
-        let column = Math.max(0, Math.ceil(x - radius - 1));
-        column <= Math.min(this.columns - 1, x + radius + 1);
-        column++
-      ) {
-        const amount = clamp(radius + 0.6 - Math.hypot(column - x, row - y)) * light;
+  private drawLogo(drawing: Drawing, time: number, pointer: Scene["pointer"]): void {
+    const middle = this.columns / 2;
+    const loud = Math.max(...this.bands);
+    const rise = Math.sin(time * 1.4) * 5 + loud * 6 - (1 - this.risen) * (BOTTOM - TOP);
+    const hand = pointer && { x: HUB.x + (pointer.x - middle) * UNIT, y: TOP + pointer.y * UNIT };
+    // Closed for a moment now and then, and while it thinks.
+    const isBlinking = this.folded > 0.5 || time % 4.2 < 0.14;
+    const first = Math.max(0, Math.floor(middle + (LEFT - HUB.x) / UNIT));
+    const last = Math.min(this.columns - 1, Math.ceil(middle + (RIGHT - HUB.x) / UNIT));
+
+    for (let row = 0; row < ROWS; row++)
+      for (let column = first; column <= last; column++) {
+        let x = HUB.x + (column - middle) * UNIT;
+        let y = TOP + (row + 0.5) * UNIT + rise;
+        // The head leans to where it looks.
+        x -= this.look * 16 * clamp((HUB.y - y) / 300);
+
+        const fromHead = Math.hypot(x - HUB.x, y - Math.max(HEAD.top, Math.min(HEAD.bottom, y))) - HEAD.radius;
+        const free = smooth(clamp(fromHead / 110));
+        const far = Math.hypot(x - HUB.x, y - HUB.y);
+        const out = free * clamp(far / 330);
+        let light = 1;
+        if (free > 0) {
+          const { swing, band } = this.armsAt(Math.atan2(y - HUB.y, x - HUB.x), far, time);
+          // Across the arm, and longer with its tone. Pulled in while it thinks.
+          const across = (swing * out) / Math.max(far, 1);
+          const along = 1 - out * (band * 0.07 - this.folded * 0.16);
+          const [dx, dy] = [x - HUB.x, y - HUB.y];
+          x = HUB.x + dx * along + dy * across;
+          y = HUB.y + dy * along - dx * across;
+          if (hand) {
+            const pull = 0.4 * this.reach * out * Math.exp(-((x - hand.x) ** 2 + (y - hand.y) ** 2) / 120 ** 2);
+            x -= (hand.x - x) * pull;
+            y -= (hand.y - y) * pull;
+          }
+          // While it thinks, light runs from the head to the tips.
+          const pulse = this.folded * Math.max(0, Math.cos(far / 60 - time * 7)) ** 3;
+          light = mix(1, Math.max(mix(0.6, 1, band), pulse), free);
+        }
+
+        let cover = coverAt(drawing, x, y);
+        for (const eye of EYES) {
+          const [dx, dy] = [x - eye.x, y - eye.y];
+          if (Math.hypot(dx / SOCKET.width, dy / SOCKET.height) > 1) continue;
+          const isOpen =
+            Math.hypot(dx / EYE.width, (dy - dx * eye.side * EYE.slant) / (EYE.height * (1 + loud * 0.3))) < 1;
+          cover = isOpen && !isBlinking ? 0 : 1;
+        }
+        // Sharper than the soft edge of the small drawing.
+        const amount = clamp((cover - 0.3) * 2.5) * light;
         const at = row * this.columns + column;
-        if (amount > this.dots[at]) this.dots[at] = amount;
+        // The figure stands before its bubbles.
+        if (amount > this.dots[at] || cover > 0.3) this.dots[at] = amount;
       }
   }
 
-  private drawTentacle(x: number, y: number, side: number, i: number, time: number, pointer: Scene["pointer"]): void {
-    const { reach, waves, speed, phase, end } = TENTACLES[i];
-    const band = this.bands[i];
-    const room = this.columns / 2 - 8;
-    const length = room * reach * mix(mix(0.62, 1, band), 0.42, this.folded);
-    const height = mix(0.9 + band * 5.5, 1.5, this.folded);
-    // Fewer where there is little room, or it would only be a tangle.
-    const bends = waves * Math.min(1, 0.3 + length / 60);
-    const steps = Math.ceil(length * 1.6);
-    for (let step = 0; step <= steps; step++) {
-      const u = step / steps;
-      const wave = Math.sin(u * bends * Math.PI * 2 - time * mix(speed, 4.5, this.folded) + phase + side * 0.5);
-      let px = x + side * (3 + i + u * length);
-      let py = mix(y + 5, ROWS * end + (1 - this.risen) * ROWS, Math.min(1, u * 2.5) ** 0.7);
-      py += wave * height * Math.min(1, u * 3);
-      if (u > CURL) {
-        const turn = ((u - CURL) / (1 - CURL)) * 4.4;
-        px -= side * 2.4 * (1 - Math.cos(turn));
-        py -= 2.4 * Math.sin(turn) * (i % 2 ? 1 : -1);
-      }
-      if (pointer) py += (pointer.y - py) * 0.75 * this.reach * Math.exp(-(((px - pointer.x) / 13) ** 2));
-      // While it thinks, light runs from the head to the tips.
-      const pulse = this.folded * Math.max(0, Math.cos(u * 5 - time * 8)) ** 4;
-      const light = Math.max(mix(0.5, 1, band) * mix(1, 0.7, u), pulse);
-      this.stamp(px, Math.min(ROWS - 0.6 + (1 - this.risen) * ROWS, Math.max(0.2, py)), mix(1.5, 0.35, u), light);
-    }
+  /** How the arms move in this direction. Between two of them, both count, so that nothing tears. */
+  private armsAt(angle: number, far: number, time: number) {
+    let next = ARMS.findIndex((arm) => arm.angle > angle);
+    if (next < 0) next = 0;
+    const [a, b] = [ARMS[(next + ARMS.length - 1) % ARMS.length], ARMS[next]];
+    const between = (b.angle - a.angle + TURN) % TURN;
+    const share = smooth(clamp(((angle - a.angle + TURN) % TURN) / between));
+    const swing = ({ band, speed, phase }: (typeof ARMS)[number]) =>
+      Math.sin(time * mix(speed, 4, this.folded) - far / 95 + phase) *
+      mix(SWIM.quiet, SWIM.loud, this.bands[band] * (1 - this.folded));
+    return { swing: mix(swing(a), swing(b), share), band: mix(this.bands[a.band], this.bands[b.band], share) };
   }
 
   private drawBubbles(passed: number, time: number): void {
     for (const bubble of this.bubbles) {
       bubble.y -= bubble.speed * passed;
-      this.stamp(bubble.x + Math.sin(time * 3 + bubble.phase) * 1.2, bubble.y, bubble.size, clamp(bubble.y / 6) * 0.8);
+      this.stamp(bubble.x + Math.sin(time * 3 + bubble.phase) * 2, bubble.y, bubble.size, clamp(bubble.y / 12) * 0.8);
     }
     this.bubbles = this.bubbles.filter(({ y }) => y > 0);
   }
 
-  private drawHead(x: number, y: number, loud: number, time: number): void {
-    const width = HEAD.width + loud * 1.6;
-    const height = HEAD.height + loud * 0.8;
-    // Closed for a moment now and then, and while it thinks.
-    const open = this.folded > 0.5 || time % 4.2 < 0.14 ? 0.5 : 2 + loud * 0.6;
-    // On whole dots, or they would blur.
-    const eyes = [-4, 4].map((side) => Math.round(x + side + this.look.x));
-    const eyeRow = Math.round(y + 1 + this.look.y);
-    for (let row = Math.max(0, Math.floor(y - height - 1)); row < Math.min(ROWS, y + height + 1); row++)
-      for (let column = Math.floor(x - width - 1); column <= x + width + 1; column++) {
-        if (column < 0 || column >= this.columns) continue;
-        const [dx, dy] = [column - x, row - y];
-        // Round above, and narrower where the arms begin.
-        const wide = width * (dy > 0 ? 1 - (dy / height) * 0.35 : 1);
-        const far = Math.hypot(dx / wide, dy / height);
-        // One dark dot around it, so that it stands before its arms.
-        if (far > 1 + 1.3 / width) continue;
-        const eye = eyes.some((eye) => Math.hypot((column - eye) / 1.6, (row - eyeRow) / open) < 1);
-        this.dots[row * this.columns + column] = eye ? 0 : clamp((1 - far) * 9);
+  /** A round dot of any size at any place, so that it moves smoothly between the dots. */
+  private stamp(x: number, y: number, radius: number, light: number): void {
+    const end = { row: Math.min(ROWS - 1, y + radius + 1), column: Math.min(this.columns - 1, x + radius + 1) };
+    for (let row = Math.max(0, Math.ceil(y - radius - 1)); row <= end.row; row++)
+      for (let column = Math.max(0, Math.ceil(x - radius - 1)); column <= end.column; column++) {
+        const amount = clamp(radius + 0.6 - Math.hypot(column - x, row - y)) * light;
+        const at = row * this.columns + column;
+        if (amount > this.dots[at]) this.dots[at] = amount;
       }
   }
+}
+
+function coverAt({ size, cover }: Drawing, x: number, y: number): number {
+  const across = (x / LOGO_SIZE) * size - 0.5;
+  const down = (y / LOGO_SIZE) * size - 0.5;
+  const [column, row] = [Math.floor(across), Math.floor(down)];
+  if (column < 0 || row < 0 || column >= size - 1 || row >= size - 1) return 0;
+  const at = row * size + column;
+  const share = across - column;
+  return mix(mix(cover[at], cover[at + 1], share), mix(cover[at + size], cover[at + size + 1], share), down - row);
 }
