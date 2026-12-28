@@ -3,7 +3,7 @@ import { defineStore } from "pinia";
 import { effectScope, shallowRef, watch, type ShallowRef } from "vue";
 import { beforeLeaving } from "../../../lib/leaving";
 import { readValue, writeValue } from "../../../lib/local-store";
-import { attachmentFromFile, releasePreview } from "../attachments";
+import { attachmentFromFile, releasePreview, withPreview } from "../attachments";
 import type { Attachment, Reply, UserMessage } from "../conversation";
 import { toDocument } from "./content";
 
@@ -50,7 +50,9 @@ export const useDraftStore = defineStore("draft", () => {
         const draft = draftOf(chatId);
         draft.document.value = document;
         draft.attachments.value = attachments.map((kept) =>
-          kept.file ? { ...attachmentFromFile(kept.file), id: kept.id, name: kept.name, path: kept.path } : kept,
+          kept.file
+            ? { ...attachmentFromFile(kept.file), id: kept.id, name: kept.name, path: kept.path }
+            : withPreview(kept),
         );
         draft.replyTo.value = replyTo;
         if (project) projects.set(chatId, project);
