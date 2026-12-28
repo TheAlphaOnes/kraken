@@ -144,6 +144,10 @@ pub struct Team {
     servers: OnceLock<Bridges>,
     /// Those of the session of the agent of the chat.
     tasks: OnceLock<Arc<Tasks>>,
+    /// That of the agent of the chat.
+    session: OnceLock<Weak<Session>>,
+    /// Held while a prompt or a stop goes to that agent, so that neither overtakes the other.
+    sending: Mutex<()>,
 }
 
 /// The ways of one agent to the servers of the user.
@@ -245,6 +249,8 @@ impl Team {
             calls: Mutex::default(),
             servers: OnceLock::new(),
             tasks: OnceLock::new(),
+            session: OnceLock::new(),
+            sending: Mutex::default(),
         })
     }
 
@@ -253,7 +259,21 @@ impl Team {
         let _ = self.servers.set(servers);
     }
 
-    /// Before the first reply. They do not keep the session alive.
+    /// The session of the agent of the chat, before its first reply. Neither keeps it alive.
+    pub fn attach(&self, session: &Arc<Session>) {
+        self.use_tasks(session.tasks());
+        let _ = self.session.set(Arc::downgrade(session));
+    }
+
+    pub(super) fn session(&self) -> Option<Arc<Session>> {
+        self.session.get().and_then(Weak::upgrade)
+    }
+
+    /// Never taken while another lock is held.
+    pub fn sending(&self) -> MutexGuard<'_, ()> {
+        self.sending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn use_tasks(&self, tasks: Arc<Tasks>) {
         let _ = self.tasks.set(tasks);
     }
@@ -317,6 +337,8 @@ impl Team {
 
     pub fn begin_reply(&self, prompt: &Prompt) {
         let mut state = self.state();
+        let is_replying = state.is_replying;
+        state.gate.begin(prompt, is_replying);
         state.is_replying = true;
         state.is_risky = prompt.is_risky;
         state.is_planning = prompt.mode.as_deref() == Some(PLAN);
@@ -325,7 +347,7 @@ impl Team {
     }
 
     /// An event of the agent of the chat.
-    pub fn pass_on(&self, event: Event) {
+    pub fn pass_on(self: &Arc<Self>, event: Event) {
         // A task can start while the lock is held, and tells the list at once.
         if let Event::Tasks { .. } = event {
             return (self.report)(event);
@@ -337,14 +359,29 @@ impl Team {
                 return;
             }
             Event::ToolStart { id, .. } | Event::ToolEnd { id, .. } if state.hidden_tools.contains(id) => return,
-            Event::Done | Event::Failed { .. } => self.end_reply(&mut state),
+            Event::Done | Event::Failed { .. } => {
+                let failed = state.gate.end_turn(matches!(event, Event::Failed { .. }));
+                if let Some(tasks) = self.tasks.get().filter(|_| !failed.is_empty()) {
+                    tasks.untell(&failed);
+                }
+                self.end_reply(&mut state);
+            }
             Event::Exited { .. } => self.end_children(&mut state),
             // It works by itself, in the way that the last message allowed.
-            Event::Woke => state.is_replying = true,
+            Event::Woke => {
+                state.gate.turns += 1;
+                state.is_replying = true;
+            }
             _ => {}
         }
+        let is_free = matches!(event, Event::Done | Event::Failed { .. }) && state.gate.can_go_on();
         // Still with the lock, so that nothing of a child comes after the end.
         (self.report)(event);
+        if is_free {
+            let team = self.clone();
+            // Not here, because the session holds its lock while it reports.
+            thread::spawn(move || team.go_on());
+        }
     }
 
     /// The user wrote to the agent, which must not go on waiting before it reads that.
@@ -355,7 +392,12 @@ impl Team {
 
     /// The user stopped the reply. The children go on.
     pub fn stop(&self) {
-        self.end_reply(&mut self.state());
+        let mut state = self.state();
+        // A message that still waited gets an end of its own.
+        if state.gate.stop() {
+            (self.report)(Event::Done);
+        }
+        self.end_reply(&mut state);
     }
 
     /// False when there is no such child.
@@ -472,7 +514,7 @@ impl Team {
     /// The chat is closed, so that no command of the app starts any more.
     pub fn close(&self) {
         let mut state = self.state();
-        state.gate.is_closed = true;
+        state.gate.close();
         self.end_reply(&mut state);
     }
 
@@ -490,7 +532,7 @@ impl Team {
                 child.outcome = Outcome::Failed("It was stopped.".to_owned());
             }
         }
-        state.gate.is_closed = true;
+        state.gate.close();
         self.end_reply(state);
     }
 
@@ -755,7 +797,7 @@ impl Team {
                 return;
             }
             Event::NotSteered => return child.waiting.extend(child.sent.pop_front()),
-            Event::Done if !(child.sent.is_empty() && child.waiting.is_empty()) => return self.go_on(id, child),
+            Event::Done if !(child.sent.is_empty() && child.waiting.is_empty()) => return self.one_more_turn(id, child),
             Event::Done => {
                 let answer = std::mem::take(&mut child.answer);
                 return self.end(&mut state, id, Outcome::Done(answer));
@@ -801,7 +843,7 @@ impl Team {
     }
 
     /// Its turn is over, and the same program goes on with what it did not read.
-    fn go_on(self: &Arc<Self>, id: &str, child: &mut Child) {
+    fn one_more_turn(self: &Arc<Self>, id: &str, child: &mut Child) {
         let words: Vec<_> = child.sent.drain(..).chain(child.waiting.drain(..)).collect();
         let mut prompt =
             Prompt { model: child.retires.model.clone(), effort: child.retires.effort.clone(), mode: child.mode.clone(), ..Prompt::default() };

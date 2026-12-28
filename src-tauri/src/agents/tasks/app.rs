@@ -30,6 +30,18 @@ pub(super) struct App {
     pub leader: u32,
     pub command: String,
     pub exit: Option<ExitStatus>,
+    /// The agent has seen how it ended.
+    pub is_read: bool,
+    /// It was told in a message.
+    pub is_told: bool,
+}
+
+/// A task that ended without the agent knowing.
+pub struct End {
+    pub id: String,
+    pub title: String,
+    pub exit: Option<String>,
+    pub lines: String,
 }
 
 /// A task of the app, as the agent reads it.
@@ -49,8 +61,14 @@ pub(super) fn session_mark(mark: &str) -> String {
 }
 
 impl Tasks {
-    /// Runs one line with the shell of the user. Nothing is ever typed into it.
-    pub fn run(self: &Arc<Self>, command: &str, title: &str, folder: &Path) -> Result<String, String> {
+    /// Runs one line with the shell of the user. Nothing is ever typed into it. `ended` is called when it is over.
+    pub fn run(
+        self: &Arc<Self>,
+        command: &str,
+        title: &str,
+        folder: &Path,
+        ended: impl FnOnce() + Send + 'static,
+    ) -> Result<String, String> {
         // The terminal would use the home folder instead.
         if !folder.is_dir() {
             return Err(format!("The folder {} is not there.", folder.display()));
@@ -89,14 +107,17 @@ impl Tasks {
                 shown.job = job;
                 // Its output is here, so no file is looked for.
                 shown.looks = MOST_LOOKS;
-                shown.app = Some(App { leader, command: command.to_owned(), exit: None });
+                shown.app = Some(App { leader, command: command.to_owned(), exit: None, is_read: false, is_told: false });
             }
             state.has_run_app = true;
             Ok((id, leader, master, reader, child))
         })?;
         let read = keep(Arc::downgrade(self), id.clone(), reader);
         let (tasks, waited) = (self.clone(), id.clone());
-        thread::spawn(move || tasks.wait_for(&waited, leader, master, child, &read));
+        thread::spawn(move || {
+            tasks.wait_for(&waited, leader, master, child, &read);
+            ended();
+        });
         Ok(id)
     }
 
@@ -155,7 +176,12 @@ impl Tasks {
 
     /// Only a task of the app, so that an agent reads no others.
     pub fn read(&self, id: &str) -> Result<Look, String> {
-        let state = self.state();
+        let mut state = self.state();
+        let shown = state.shown.iter_mut().find(|shown| shown.task.id == id);
+        let is_over = shown.as_ref().is_some_and(|shown| !shown.is_open());
+        if let Some(app) = shown.and_then(|shown| shown.app.as_mut()) {
+            app.is_read |= is_over;
+        }
         let shown = state.shown.iter().find(|shown| shown.task.id == id);
         let Some((shown, app)) = shown.and_then(|shown| Some((shown, shown.app.as_ref()?))) else {
             return Err(format!("There is no task with the id “{id}” in this chat, or it ended long ago."));
@@ -169,14 +195,37 @@ impl Tasks {
             lines: last_lines(&shown.output),
         })
     }
+
+    /// Those that the agent has not read, and that nobody stopped. Tells each once.
+    pub fn take_ends(&self) -> Vec<End> {
+        let mut state = self.state();
+        let ended = state.shown.iter_mut().filter(|shown| !shown.is_open() && shown.task.status != Status::Stopped);
+        ended
+            .filter_map(|shown| {
+                let app = shown.app.as_mut().filter(|app| !app.is_read && !app.is_told)?;
+                app.is_told = true;
+                let (id, title) = (shown.task.id.clone(), shown.task.title.clone());
+                Some(End { id, title, exit: app.exit.as_ref().map(describe), lines: last_lines(&shown.output) })
+            })
+            .collect()
+    }
+
+    /// The message with them did not reach the agent.
+    pub fn untell(&self, ids: &[String]) {
+        for shown in self.state().shown.iter_mut().filter(|shown| ids.contains(&shown.task.id)) {
+            if let Some(app) = &mut shown.app {
+                app.is_told = false;
+            }
+        }
+    }
 }
 
-pub(super) fn describe(exit: &ExitStatus) -> String {
+fn describe(exit: &ExitStatus) -> String {
     if exit.success() { "exit code 0".to_owned() } else { exit.to_string().replace("Exited with code", "exit code") }
 }
 
 /// Without the codes for colors, which the terminal of the user gets.
-pub(super) fn last_lines(output: &Printed) -> String {
+fn last_lines(output: &Printed) -> String {
     let start = output.text.len().saturating_sub(MOST_BYTES);
     let text = processes::readable(&output.text[output.text.ceil_char_boundary(start)..]);
     let skipped = text.lines().count().saturating_sub(MOST_LINES);
@@ -273,7 +322,7 @@ mod tests {
     #[test]
     fn a_task_of_the_app_is_listed_once() {
         let tasks = Tasks::new(u32::MAX, "once".to_owned(), None, Arc::new(|_| {}));
-        let id = tasks.run("sleep 20 & sleep 20", "", &std::env::temp_dir()).unwrap();
+        let id = tasks.run("sleep 20 & sleep 20", "", &std::env::temp_dir(), || {}).unwrap();
         for later in [0, 10_000, 20_000] {
             let machine = processes::Machine::look().unwrap();
             tasks.change(|state| state.look(&machine, now() + later));

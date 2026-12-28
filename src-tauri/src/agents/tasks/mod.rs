@@ -631,7 +631,9 @@ impl State {
         self.shown.retain(|shown| shown.app.is_some() || !is_old(shown));
         let mut extra = self.shown.iter().filter(|shown| shown.is_gone).count().saturating_sub(MOST_KEPT);
         self.shown.retain(|shown| {
-            let is_dropped = shown.is_gone && extra > 0;
+            // The agent still has to hear of the others.
+            let is_heard = shown.task.status == Status::Stopped || shown.app.as_ref().is_some_and(|app| app.is_read || app.is_told);
+            let is_dropped = shown.is_gone && is_heard && extra > 0;
             extra -= usize::from(is_dropped);
             !is_dropped
         });
