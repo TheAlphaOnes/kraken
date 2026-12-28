@@ -1,5 +1,5 @@
 import { defineStore, storeToRefs } from "pinia";
-import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
+import { computed, reactive, shallowReactive, shallowRef, toRaw, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { notify, showCount } from "../../lib/notify";
 import { useSettingsStore } from "../../lib/settings";
@@ -17,11 +17,11 @@ import {
   readMessages,
   replaceHeader,
   storeFiles,
-  toText,
   writeChat,
   type AgentSession,
   type IdleRule,
 } from "./chat-file";
+import { saveLines, type LastSave } from "./chat-save";
 import { useDraftStore } from "./composer/draft-store";
 import { recalledMessages } from "./recall";
 import { useWorktreesStore } from "./worktrees-store";
@@ -127,6 +127,8 @@ export interface Context {
 const SAVE_DELAY = 2000;
 /** And rests this many times as long as a save takes. */
 const SAVE_REST = 50;
+/** And writes no more than this to the disk, on average. A save writes the whole file. */
+const BYTES_PER_MS = 2000;
 /** Agents that wait for a next message. Each one is a running program. */
 const MOST_WAITING = 3;
 
@@ -256,8 +258,8 @@ export const useChatsStore = defineStore("chats", () => {
 
   const filesOf = (project: string) => krakenOf(project, "chats");
   const timers = new Map<string, number>();
-  /** How long the last save took. A chat is written whole each time, so a long one is saved less often. */
-  let saveTime = 0;
+  /** What the last save of each chat wrote, and how long it took. */
+  const saves = new Map<string, LastSave & { took: number }>();
 
   // One after the other, so that a deleted chat is not written again.
   let last: Promise<unknown> = Promise.resolve();
@@ -289,9 +291,11 @@ export const useChatsStore = defineStore("chats", () => {
       );
       // Deleted meanwhile, or its messages left the memory.
       if (all.get(id) !== chat || !chat.isLoaded) return;
-      const lines = chatLines({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue, inline);
-      await filesOf(chat.project).write(id, toText(lines));
-      saveTime = performance.now() - start;
+      // Without the proxies of Vue, which take long to walk through.
+      const [messages, queue] = [chat.messages.map((one) => toRaw(one)), chat.queue.map((one) => toRaw(one))];
+      const lines = chatLines({ ...chat, archived: chat.isArchived }, messages, queue, inline);
+      const written = await saveLines(filesOf(chat.project), id, lines, saves.get(id));
+      saves.set(id, { ...written, took: performance.now() - start });
       chat.isSaved = true;
       if (problem) report(problem);
       else if (error.value === fileProblem) error.value = null;
@@ -299,11 +303,13 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   function saveSoon(id: string): void {
-    if (!timers.has(id))
-      timers.set(
-        id,
-        window.setTimeout(() => void save(id), Math.max(SAVE_DELAY, saveTime * SAVE_REST)),
-      );
+    if (timers.has(id)) return;
+    const { took = 0, size = 0 } = saves.get(id) ?? {};
+    const pause = Math.max(SAVE_DELAY, took * SAVE_REST, size / BYTES_PER_MS);
+    timers.set(
+      id,
+      window.setTimeout(() => void save(id), pause),
+    );
   }
   // Also waits for a save that is going on.
   beforeLeaving(() => Promise.all([...timers.keys()].map(save)).then(() => last));
@@ -351,6 +357,8 @@ export const useChatsStore = defineStore("chats", () => {
     chat.messages = messages;
     chat.queue = queue;
     chat.isLoaded = true;
+    // The first save writes the whole file, which also brings an old one up to date.
+    saves.delete(chat.id);
   }
 
   // The list
@@ -609,6 +617,7 @@ export const useChatsStore = defineStore("chats", () => {
     drafts.remove(chat.id);
     window.clearTimeout(timers.get(chat.id));
     timers.delete(chat.id);
+    saves.delete(chat.id);
     all.delete(chat.id);
     aside.delete(chat.id);
   }
@@ -687,6 +696,8 @@ export const useChatsStore = defineStore("chats", () => {
         // The chat is gone from the old project, so it has moved. Only its old files are left.
         report(String(reason));
       }
+      // It is another file now.
+      saves.delete(id);
       Object.assign(chat, {
         project,
         worktree: undefined,

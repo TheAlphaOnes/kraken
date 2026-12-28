@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -115,8 +115,65 @@ pub fn write(
         }
     }
     replace(&path, name, |file| file.write_all(text.as_bytes()).map(|()| true))?;
-    let details = fs::metadata(&path).map_err(|error| describe("save", name, &error))?;
-    Ok(Written::Saved { version: version(&details) })
+    saved(&path, name)
+}
+
+/// Saves a chat from its end: a new first line, the first `kept` lines after the old one as they are, then `lines`.
+/// Changes nothing when the file is not that version any more, or has fewer lines.
+pub fn append(
+    root: &Path,
+    name: &str,
+    header: &str,
+    kept: usize,
+    lines: &str,
+    expected: &str,
+) -> Result<Written, String> {
+    check(name)?;
+    if header.contains('\n') {
+        return Err(format!("Could not save “{name}”: its first line is broken."));
+    }
+    let Some(folder) = folder(root, Shelf::Chats.folder())? else { return Ok(Written::Changed) };
+    let path = folder.join(format!("{name}{}", Shelf::Chats.ending()));
+    if fs::metadata(&path).ok().map(|details| version(&details)).as_deref() != Some(expected) {
+        return Ok(Written::Changed);
+    }
+    let old = File::open(existing(root, Shelf::Chats, name)?).map_err(|error| describe("open", name, &error))?;
+    let mut old = BufReader::with_capacity(1 << 16, old);
+    let is_replaced = replace(&path, name, |draft| {
+        let mut draft = BufWriter::new(draft);
+        if !copy_lines(&mut old, &mut io::sink(), 1)? {
+            return Ok(false);
+        }
+        writeln!(draft, "{header}")?;
+        if !copy_lines(&mut old, &mut draft, kept)? {
+            return Ok(false);
+        }
+        draft.write_all(lines.as_bytes())?;
+        draft.flush()?;
+        Ok(true)
+    })?;
+    if is_replaced { saved(&path, name) } else { Ok(Written::Changed) }
+}
+
+/// Copies so many whole lines, and tells whether there were as many. A line is never held in memory as a whole.
+fn copy_lines(from: &mut impl BufRead, into: &mut impl Write, mut count: usize) -> io::Result<bool> {
+    while count > 0 {
+        let buffer = from.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(false);
+        }
+        let end = buffer.iter().position(|&byte| byte == b'\n');
+        let length = end.map_or(buffer.len(), |end| end + 1);
+        into.write_all(&buffer[..length])?;
+        from.consume(length);
+        count -= usize::from(end.is_some());
+    }
+    Ok(true)
+}
+
+fn saved(path: &Path, name: &str) -> Result<Written, String> {
+    let details = fs::metadata(path).map_err(|error| describe("save", name, &error))?;
+    Ok(Written::Saved { version: version(&details), size: details.len() })
 }
 
 pub fn rename(root: &Path, shelf: Shelf, from: &str, to: &str) -> Result<(), String> {
@@ -459,6 +516,50 @@ mod tests {
         symlink(other.0.join("secret"), chats.join("one.files/b")).unwrap();
         write_file(&folder.0, "one", "b", b"mine").unwrap();
         assert_eq!(fs::read_to_string(other.0.join("secret")).unwrap(), "secret");
+    }
+
+    fn version_of(written: Written) -> String {
+        match written {
+            Written::Saved { version, .. } => version,
+            Written::Changed => panic!("not saved"),
+        }
+    }
+
+    #[test]
+    fn appends_after_the_kept_lines() {
+        let folder = Folder::new("append");
+        // Longer than the buffer of the reader.
+        let long = "x".repeat(200_000);
+        let text = format!("head\n{long}\ntwo\nthree\n");
+        let first = version_of(write(&folder.0, Shelf::Chats, "one", &text, None).unwrap());
+        let second = version_of(append(&folder.0, "one", "new head", 2, "3\n4\n", &first).unwrap());
+        let file = read(&folder.0, Shelf::Chats, "one").unwrap();
+        assert_eq!((file.text, file.version), (format!("new head\n{long}\ntwo\n3\n4\n"), second.clone()));
+        let third = version_of(append(&folder.0, "one", "head", 0, "", &second).unwrap());
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text, "head\n");
+        assert_eq!(append(&folder.0, "one", "h", 0, "", &first).unwrap(), Written::Changed);
+        assert_eq!(append(&folder.0, "one", "h", 1, "", &third).unwrap(), Written::Changed);
+        assert_eq!(append(&folder.0, "gone", "h", 0, "", &third).unwrap(), Written::Changed);
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text, "head\n");
+        // A line that was cut off is not one to keep.
+        let cut = version_of(write(&folder.0, Shelf::Chats, "cut", "head\nhalf", None).unwrap());
+        assert_eq!(append(&folder.0, "cut", "h", 1, "", &cut).unwrap(), Written::Changed);
+        assert_eq!(fs::read_dir(folder.0.join(".kraken/chats")).unwrap().count(), 2);
+        assert!(append(&folder.0, "../one", "h", 0, "", &third).is_err());
+        assert!(append(&folder.0, "one", "h\nh", 0, "", &third).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_append_through_a_link_out() {
+        let (folder, other) = (Folder::new("append-link"), Folder::new("append-link-other"));
+        write(&folder.0, Shelf::Chats, "one", "head\n", None).unwrap();
+        fs::write(other.0.join("secret"), "secret\n").unwrap();
+        let link = folder.0.join(".kraken/chats/two.jsonl");
+        std::os::unix::fs::symlink(other.0.join("secret"), &link).unwrap();
+        let version = version(&fs::metadata(&link).unwrap());
+        assert!(append(&folder.0, "two", "h", 0, "", &version).is_err());
+        assert_eq!(fs::read_to_string(other.0.join("secret")).unwrap(), "secret\n");
     }
 
     #[test]

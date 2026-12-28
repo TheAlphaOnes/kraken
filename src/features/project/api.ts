@@ -67,7 +67,7 @@ export interface Media {
   size: number;
 }
 
-export type Written = { type: "saved"; version: string } | { type: "changed" };
+export type Written = { type: "saved"; version: string; size: number } | { type: "changed" };
 
 /** Mirrors `src-tauri/src/project/github.rs`. */
 export interface Repository {

@@ -38,6 +38,9 @@ export function krakenOf(project: string, shelf: Shelf) {
     /** With a version, saves only when the file is still that version. */
     write: (name: string, text: string, version: string | null = null) =>
       invoke<Written>("kraken_write", { ...where, name, text, version }),
+    /** For chats: a new first line, `kept` lines as they are, then `lines`. Only when the file is still that version. */
+    append: (name: string, header: string, kept: number, lines: string, version: string) =>
+      invoke<Written>("kraken_append", { project, name, header, kept, lines, version }),
     rename: (from: string, to: string) => invoke<void>("kraken_rename", { ...where, from, to }),
     trash: (name: string) => invoke<void>("kraken_trash", { ...where, name }),
   };
