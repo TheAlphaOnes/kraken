@@ -5,6 +5,7 @@ pub mod accounts;
 mod acp;
 pub mod added;
 mod antigravity;
+mod app_tasks;
 mod app_tools;
 mod bridge;
 mod child_files;
@@ -85,8 +86,8 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // A tool that waits for a child would keep it at work.
-        self.team.stop();
+        // A tool that waits for a child or for the user would keep it at work.
+        self.team.close();
     }
 }
 
@@ -301,6 +302,7 @@ pub async fn agent_open(
         let listener = team.clone();
         let session =
             Session::open(driver, &root, credits, earlier.as_deref(), &bridges, Box::new(move |event| listener.pass_on(event)))?;
+        team.use_tasks(session.tasks());
         Ok(Arc::new(Running { agent: own, session, team }))
     })
     .await?;

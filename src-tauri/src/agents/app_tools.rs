@@ -1,12 +1,13 @@
 //! What an agent can do in the app itself: draw, take notes, show something to the user, and prepare a command.
 //! The page does the work, because the drawings, the sidebar and the terminals are there. Rust checks and waits.
-//! None of these tools asks the user, so none may run or change anything outside `.kraken`.
+//! None of these tools asks the user, so none may run or change anything outside `.kraken`. Those of
+//! `app_tasks.rs` run commands, and ask by themselves.
 
 use std::{sync::mpsc::RecvTimeoutError, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{protocol::{Event, Prompt, text}, team::Team};
+use super::{app_tasks, protocol::{Event, Prompt, text}, team::Team};
 
 pub const DRAW: &str = "app_draw";
 pub const READ_DRAWING: &str = "app_read_drawing";
@@ -44,8 +45,14 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
          {ADD_NOTES} adds to it, when the user wants something kept there.\n\
          - {SHOW} opens a file, a drawing, the changes or a page of localhost beside the chat, when the user should look at it.\n\
          - {OPEN_TERMINAL} writes a command in a terminal for the user, who runs it. Use it for what only the user can do, \
-         such as a login or a password. {READ_TERMINAL} reads what it printed. Run your other commands yourself.{browser}\n\
-         </krakencode_note>"
+         such as a login or a password. {READ_TERMINAL} reads what it printed.\n\
+         - {} runs a command for you in a terminal that the user sees. For what goes on for long or stays, such as a server, \
+         a watcher or a long build, use it and not your own background commands. {} reads it, {} stops it. \
+         Run short commands yourself.{browser}\n\
+         </krakencode_note>",
+        app_tasks::RUN,
+        app_tasks::READ,
+        app_tasks::STOP,
     ));
     true
 }
@@ -215,7 +222,7 @@ pub fn call(team: &Team, tool: &str, arguments: &Value) -> Result<String, String
 }
 
 /// A line break or a key such as Escape would do something before the user has agreed.
-fn check_command(command: &str) -> Result<(), String> {
+pub(super) fn check_command(command: &str) -> Result<(), String> {
     if command.trim().is_empty() {
         return Err("There is no command.".to_owned());
     }

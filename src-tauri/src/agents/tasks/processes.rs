@@ -1,6 +1,6 @@
 //! The processes of this computer, as far as background tasks need them.
 
-use std::{cell::OnceCell, collections::HashMap, fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
+use std::{cell::OnceCell, collections::{HashMap, HashSet}, fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -131,6 +131,47 @@ fn group_of(id: u32) -> Option<u32> {
 #[cfg(not(unix))]
 fn group_of(_id: u32) -> Option<u32> {
     None
+}
+
+pub fn member(id: u32) -> Option<Member> {
+    read(id, ProcessRefreshKind::nothing(), |process| Member { id, started: process.start_time() })
+}
+
+/// The processes of the group of a leader, those that have a variable which begins with the mark, and what they started.
+pub fn family(leader: Option<u32>, mark: Option<&str>) -> Vec<Member> {
+    let what = match mark {
+        Some(_) => ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+        None => ProcessRefreshKind::nothing(),
+    };
+    let Some(system) = system(ProcessesToUpdate::All, what) else { return Vec::new() };
+    let own = Pid::from_u32(std::process::id());
+    let has_mark = |process: &sysinfo::Process| {
+        mark.is_some_and(|mark| process.environ().iter().any(|variable| variable.to_string_lossy().starts_with(mark)))
+    };
+    let is_root = |id: &Pid, process: &sysinfo::Process| {
+        *id != own && (leader.is_some_and(|leader| id.as_u32() == leader || group_of(id.as_u32()) == Some(leader)) || has_mark(process))
+    };
+    let mut found: HashSet<Pid> = system.processes().iter().filter(|(id, process)| is_root(id, process)).map(|(id, _)| *id).collect();
+    loop {
+        let more: Vec<_> = system
+            .processes()
+            .iter()
+            .filter(|(id, process)| !found.contains(id) && process.parent().is_some_and(|parent| found.contains(&parent)))
+            .map(|(id, _)| *id)
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        found.extend(more);
+    }
+    let processes = found.iter().filter_map(|id| system.process(*id));
+    let living = processes.filter(|process| process.status() != sysinfo::ProcessStatus::Zombie);
+    living.map(|process| Member { id: process.pid().as_u32(), started: process.start_time() }).collect()
+}
+
+/// Those with a variable which begins with the mark, and what they started.
+pub fn marked(mark: &str) -> Vec<Member> {
+    family(None, Some(mark))
 }
 
 /// Those that still run. An id alone is not enough, because it is used again.
