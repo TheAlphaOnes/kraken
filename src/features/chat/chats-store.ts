@@ -555,6 +555,7 @@ export const useChatsStore = defineStore("chats", () => {
     // Its file has to name the new folder.
     await making.get(id)?.catch(() => undefined);
     chat.isArchived = archived;
+    if (archived) markStopped(chat);
     try {
       if (chat.isLoaded && chat.messages.length > 0) {
         await save(id);
@@ -719,6 +720,7 @@ export const useChatsStore = defineStore("chats", () => {
   /** For a project that leaves the list. */
   async function closeAll(project: string): Promise<void> {
     const chats = [...all.values()].filter((chat) => chat.project === project);
+    chats.forEach(markStopped);
     chats.forEach(({ id }) => stop(id));
     await Promise.all(chats.map(({ id }) => save(id)));
     chats.forEach(forget);
@@ -1333,7 +1335,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (chat.messages.length > 0) void reply(chat);
   }
 
-  /** Goes on after a failure. What the agent already did stays. */
+  /** Goes on after a failure, or after the app closed during the reply. What the agent already did stays. */
   function goOnAfterFailure(id: string): void {
     const chat = all.get(id);
     const last = chat?.messages[chat.messages.length - 1];
@@ -1452,6 +1454,12 @@ export const useChatsStore = defineStore("chats", () => {
   /** Ends the reply. Its subagents go on, as far as the agent lets them. */
   function stop(id: string): void {
     running.get(id)?.abort();
+  }
+
+  /** Before the last save of a reply that is about to be stopped, so that it does not read as cut off by the app. */
+  function markStopped(chat: Chat): void {
+    const last = lastReply(chat);
+    if (last?.status === "working") last.status = resting.has(chat.id) ? "done" : "stopped";
   }
 
   async function stopSubagent(id: string, subagent: string): Promise<void> {

@@ -182,7 +182,7 @@ function fromSaved(message: Message, endedAt: number): Message {
   }
   if (message.role === "agent" && Array.isArray(message.parts)) {
     // The app was closed in the middle of this reply.
-    if (message.status === "working") message.status = "stopped";
+    if (message.status === "working") message.status = "interrupted";
     closeReply(message, endedAt);
     return message;
   }
