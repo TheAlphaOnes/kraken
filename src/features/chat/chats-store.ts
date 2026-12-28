@@ -4,7 +4,7 @@ import { beforeLeaving } from "../../lib/leaving";
 import { notify, showCount } from "../../lib/notify";
 import { useSettingsStore } from "../../lib/settings";
 import { krakenOf } from "../project/kraken-api";
-import { gitOf, sumOf, type Earlier } from "../project/git-api";
+import { gitOf, sumOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
@@ -15,6 +15,7 @@ import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession, 
 import { useDraftStore } from "./composer/draft-store";
 import { useOwnChats } from "./own-chats";
 import { recalledMessages } from "./recall";
+import { changedSince, overlaps, savedAt, wholePath, type Undo, type Undoable } from "./undo";
 import { useWorktreesStore } from "./worktrees-store";
 import {
   applyEvent,
@@ -927,7 +928,8 @@ export const useChatsStore = defineStore("chats", () => {
       if (!after || after === before) return;
       const changes = (await gitOf(place).changes({ type: "reply", before, after })) ?? [];
       if (changes.length === 0) return;
-      return { place, before, after, paths: changes.map(({ path }) => path), ...sumOf(changes) };
+      const renamed = changes.flatMap(({ from }) => from ?? []);
+      return { place, before, after, paths: changes.map(({ path }) => path), renamed, ...sumOf(changes) };
     } catch (reason) {
       console.error("Could not tell which files the reply changed.", reason);
     }
@@ -1202,12 +1204,155 @@ export const useChatsStore = defineStore("chats", () => {
     void reply(chat);
   }
 
-  /** Sends a message in place of an earlier one. What came after that goes, and `files` become as they were. */
-  async function sendInstead(id: string, earlier: string, draft: Draft, files: Earlier[]): Promise<void> {
+  /** Other chats whose agent works on files of this folder now. */
+  const busyIn = (folder: string, but: string): Chat[] =>
+    [...all.values()].filter(
+      (chat) =>
+        chat.id !== but && isActive(chat) && !making.has(chat.id) && overlaps(chat.worktree ?? chat.project, folder),
+    );
+
+  /**
+   * What the other chats may have changed in `folder` since then, by their titles. A chat that is not in memory is
+   * read and let go again, one after the other, because it can be large.
+   */
+  async function changesOfOthers(chat: Chat, folder: string, since: number) {
+    const own = new Set(chat.messages.map((message) => message.id));
+    const unread: string[] = [];
+    // A chat that cannot be read counts where it can have worked in the folder. Only a moved one could elsewhere.
+    const isNear = (project: string, place = project) => project === chat.project || overlaps(place, folder);
+    const saved = new Map<string, { project: string; firstLine: string | null; at: number }>();
+    for (const { path, name, isMissing } of useProjectStore().places) {
+      if (isMissing) continue;
+      try {
+        for (const { name, firstLine, version } of await filesOf(path).list()) {
+          saved.set(name, { project: path, firstLine, at: savedAt(version) });
+        }
+      } catch (reason) {
+        console.error("Could not list the chats.", reason);
+        if (isNear(path)) unread.push(`the chats of “${name}”`);
+      }
+    }
+
+    const changes = new Map<string, { title: string; paths: Set<string> | null }>();
+    for (;;) {
+      // Asked again each time, because a chat can get loaded or leave the memory meanwhile.
+      const next = [...saved].find(
+        ([id, { at }]) => id !== chat.id && at >= since && !changes.has(id) && !all.get(id)?.isLoaded,
+      );
+      if (!next) break;
+      const [id, { project, firstLine, at }] = next;
+      const header = readHeader(firstLine);
+      const title = header ? header.title : "Damaged chat";
+      const worktree = header?.worktree;
+      try {
+        const { messages, queue } = readMessages((await filesOf(project).read(id)).text);
+        for (const message of [...messages, ...queue]) {
+          if (message.role === "user") message.attachments.forEach(releasePreview);
+        }
+        changes.set(id, { title, paths: changedSince({ messages, project, worktree }, folder, since, own, at) });
+      } catch (reason) {
+        console.error("Could not read what a chat changed.", reason);
+        changes.set(id, { title, paths: isNear(project, worktree) ? null : new Set() });
+      }
+    }
+    // Those in memory are newer than their files. They come last, so that nothing happens between them and the answer.
+    for (const other of all.values()) {
+      if (other.id === chat.id || !other.isLoaded) continue;
+      const { id, title } = other;
+      try {
+        const at = saved.get(id)?.at ?? Infinity;
+        changes.set(id, { title, paths: changedSince(other, folder, since, own, at) });
+      } catch (reason) {
+        console.error("Could not read what a chat changed.", reason);
+        changes.set(id, { title, paths: isNear(other.project, other.worktree) ? null : new Set() });
+      }
+    }
+    return { changes: [...changes.values()], unread };
+  }
+
+  /** What editing the message `from` can undo. Null when the replies from there on changed no files. */
+  async function lookAtUndo(id: string, from: string): Promise<Undoable | null> {
     const chat = all.get(id);
-    const index = chat?.messages.findIndex((message) => message.id === earlier) ?? -1;
-    if (!chat || chat.isWorking || index < 0) return;
-    if (files.length > 0) await gitOf(chat.worktree ?? chat.project).putBack(files);
+    const index = chat?.messages.findIndex((message) => message.id === from) ?? -1;
+    if (!chat || index < 0) return null;
+    const place = chat.worktree ?? chat.project;
+    const replies = chat.messages.slice(index).flatMap((message) => (message.role === "agent" ? [message] : []));
+    const spans = replies.flatMap(({ files, startedAt = 0 }) =>
+      files?.place === place ? [{ before: files.before, after: files.after, startedAt }] : [],
+    );
+    if (spans.length === 0) return null;
+    const touched = await gitOf(place).touched(spans.map(({ before, after }) => ({ before, after })));
+    const since = Math.min(...spans.map(({ startedAt }) => startedAt));
+
+    const { changes, unread } = await changesOfOthers(chat, place, since);
+    const by: string[] = [];
+    const others = new Set<string>();
+    const wanted = new Set(touched.map(({ path }) => wholePath(place, path)));
+    for (const { title, paths } of changes) {
+      const name = `“${title || "New chat"}”`;
+      if (!paths) {
+        unread.push(name);
+        continue;
+      }
+      const both = [...paths].filter((path) => wanted.has(path));
+      if (both.length === 0) continue;
+      by.push(name);
+      both.forEach((path) => others.add(path));
+    }
+    const isShared = (path: string) => unread.length > 0 || others.has(wholePath(place, path));
+    return {
+      safe: touched.filter(({ path }) => !isShared(path)),
+      shared: touched.filter(({ path }) => isShared(path)),
+      by,
+      unread,
+      busy: busyIn(place, id).map(({ title }) => `“${title || "New chat"}”`),
+    };
+  }
+
+  /**
+   * Makes the chosen files as they were, and says whether it did. Looks again first, because other chats went on
+   * since the user chose.
+   */
+  async function undoFiles(chat: Chat, from: string, { files, shared }: Undo): Promise<boolean> {
+    const now = await lookAtUndo(chat.id, from);
+    // The user cancelled meanwhile, or deleted the chat.
+    if (all.get(chat.id) !== chat || chat.editing?.id !== from) return false;
+    if (!now) throw new Error("Its files can no longer be undone here.");
+    if (now.busy[0]) throw new Error(`${now.busy[0]} is working in this folder. Send again when it is done.`);
+    const chosen = new Set(files.map(({ path }) => path));
+    if (now.shared.some(({ path }) => chosen.has(path))) {
+      throw new Error("Another chat may have changed some of these files meanwhile. Look at the choice again.");
+    }
+    if (chat.isWorking) throw new Error("Its agent began to work meanwhile. Send again when it is done.");
+    // Its own subagents must not write meanwhile. They end with this message anyway.
+    disconnect(chat.id);
+    try {
+      await gitOf(chat.worktree ?? chat.project).putBack([...files, ...shared]);
+    } catch (reason) {
+      throw new Error(`Its files could not be undone. ${String(reason)}`);
+    }
+    return true;
+  }
+
+  /** Chats whose edited message is on its way. */
+  const replacing = new Set<string>();
+
+  /** Sends a message in place of an earlier one. What came after that goes, and the files of `undo` become as before. */
+  async function sendInstead(id: string, earlier: string, draft: Draft, undo: Undo): Promise<void> {
+    const chat = all.get(id);
+    if (!chat || chat.isWorking) return;
+    if (replacing.has(id)) throw new Error("The message before is still being sent.");
+    replacing.add(id);
+    let isUndone = false;
+    try {
+      if (undo.files.length + undo.shared.length > 0) isUndone = await undoFiles(chat, earlier, undo);
+    } finally {
+      replacing.delete(id);
+    }
+    const index = chat.messages.findIndex((message) => message.id === earlier);
+    // Once the files are as before, the message goes out, also when the user just stopped editing.
+    if (all.get(id) !== chat || (!isUndone && chat.editing?.id !== earlier) || index < 0) return;
+    if (chat.isWorking) throw new Error("Its files are undone, but its agent began to work meanwhile. Send again.");
     chat.editing = undefined;
     const removed = chat.messages.splice(index);
     for (const message of removed) {
@@ -1595,6 +1740,7 @@ export const useChatsStore = defineStore("chats", () => {
     !held.has(chat.id) &&
     // The message box can show the thumbnails of the message.
     !chat.editing &&
+    !replacing.has(chat.id) &&
     !chat.isNaming &&
     !chat.idleAt &&
     !chat.goesOnAt &&
@@ -1702,6 +1848,8 @@ export const useChatsStore = defineStore("chats", () => {
     closeAll,
     send,
     sendInstead,
+    lookAtUndo,
+    busyIn,
     sendNow,
     assign,
     takeBack,

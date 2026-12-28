@@ -150,6 +150,8 @@ export interface ChangedFiles {
   /** Missing when the app closed in the middle of the reply. */
   after?: string;
   paths: string[];
+  /** The names that renamed files had before. */
+  renamed?: string[];
   /** Lines. Missing in chats from before they were kept. */
   added?: number;
   removed?: number;
