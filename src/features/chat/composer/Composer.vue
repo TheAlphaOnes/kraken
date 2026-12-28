@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
+import { computed, onBeforeUnmount, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import MentionNode from "@tiptap/extension-mention";
@@ -13,10 +13,13 @@ import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
 import { leavesFocus } from "../../../ui/beside";
+import Button from "../../../ui/Button.vue";
 import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
+import VoiceButton from "../../voice/VoiceButton.vue";
+import { useVoiceStore } from "../../voice/voice-store";
 import AttachmentList from "../AttachmentList.vue";
 import {
   attachmentFromFile,
@@ -147,7 +150,9 @@ const editor = useEditor({
 });
 
 const sendLabel = computed(() => (isWorking && !agents.agentOf(setup).canSteer ? "Send after this reply" : "Send"));
-const canSend = computed(() => !isEmpty.value || attachments.value.length > 0);
+const canSend = computed(
+  () => !isEmpty.value || attachments.value.length > 0 || (!!dictation.value && !dictation.value.problem),
+);
 
 // The focus stays in the editor, so it must name the highlighted option.
 watchEffect(() => {
@@ -162,7 +167,38 @@ watchEffect(() => {
   }
 });
 
+/** What the user says goes to the cursor, or to the unsent message when the box is gone. */
+const voice = useVoiceStore();
+const dictation = computed(() => voice.dictationOf(chatId));
+voice.writesTo(chatId, (text) => {
+  const current = editor.value;
+  if (!current || current.isDestroyed) return drafts.append(chatId, [text]);
+  const { from } = current.state.selection;
+  const before = current.state.doc.textBetween(Math.max(0, from - 1), from, " ", " ");
+  current.commands.insertContent({ type: "text", text: before.trim() ? ` ${text}` : text });
+});
+// Nobody would see that it still records. What was said goes to the unsent message.
+onBeforeUnmount(() => voice.recording === chatId && voice.stop());
+/** The user sent it while they still spoke. It goes out when all of it is written. */
+const sendsWhenWritten = shallowRef(false);
+watch(dictation, (now) => {
+  if (!sendsWhenWritten.value || now?.isWriting || now?.isRecording) return;
+  sendsWhenWritten.value = false;
+  if (!now?.problem) send();
+});
+
 function handleKey(event: KeyboardEvent): boolean {
+  if (event.code === "KeyD" && event.shiftKey && !event.altKey && hasMainModifier(event)) {
+    if (voice.recording === chatId) voice.stop();
+    else if (!event.repeat) void voice.start(chatId);
+    return true;
+  }
+  if (event.key === "Escape" && voice.recording === chatId) {
+    // Else it would also stop the agent.
+    event.stopPropagation();
+    voice.cancel(chatId);
+    return true;
+  }
   // The menu takes it, and nothing outside should.
   if (event.key === "Escape" && isOpen.value) event.stopPropagation();
   // 229: WebKit reports the Enter that ends an input method this way.
@@ -185,6 +221,10 @@ function keepLines(text: string, { doc }: ResolvedPos): Slice {
 }
 
 function send() {
+  if (dictation.value && !dictation.value.problem) {
+    sendsWhenWritten.value = true;
+    return voice.stop();
+  }
   const draft = take();
   if (draft) emit("send", draft);
   focus();
@@ -339,6 +379,14 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
       </div>
       <IconButton small :icon="X" label="Hide" @click="attachProblems = []" />
     </div>
+    <div v-if="dictation?.problem" class="attach-problem" role="alert">
+      <p>{{ dictation.problem.message }}</p>
+      <span class="ways">
+        <Button v-if="dictation.problem.needsKey" @click="voice.isSettingUp = true">Open settings</Button>
+        <Button v-else-if="dictation.parts.length > 0" @click="voice.retry(chatId)">Try again</Button>
+        <IconButton small :icon="X" label="Discard" @click="(voice.cancel(chatId), focus())" />
+      </span>
+    </div>
     <EditorContent class="editor" :editor="editor" />
     <div class="row">
       <IconButton :icon="Add" label="Attach" aria-haspopup="menu" @click="openAttachMenu" />
@@ -369,6 +417,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
         @close="focus"
         @open-usage="emit('openUsage')"
       />
+      <VoiceButton :id="chatId" @used="focus" />
       <IconButton
         v-if="isWorking && canSend"
         :icon="UserAdd"
@@ -460,6 +509,14 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   color: var(--text-danger);
   font-size: var(--text-small);
   overflow-wrap: anywhere;
+}
+
+.ways {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-primary);
 }
 
 .attach-problem p {

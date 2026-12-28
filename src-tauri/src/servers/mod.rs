@@ -4,12 +4,12 @@
 
 mod address;
 mod browser;
-mod curl;
+pub mod curl;
 mod found;
 mod relay;
 mod sign_in;
 mod upstream;
-mod vault;
+pub mod vault;
 
 use std::{
     fs,
@@ -376,7 +376,7 @@ fn change_one(home: &Path, id: &str, work: impl FnOnce(&mut Server)) -> Result<(
     change(home, |servers| servers.iter_mut().find(|server| server.id == id).map(work).ok_or_else(|| GONE.to_owned()))
 }
 
-fn new_id() -> Result<String, String> {
+pub fn new_id() -> Result<String, String> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())

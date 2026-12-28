@@ -20,6 +20,25 @@ export type CatPlace = (typeof CAT_PLACES)[number];
 /** Where the agent of a chat works: the folder of the project, or a worktree that only this chat gets. */
 export type Place = "project" | "worktree";
 
+export const VOICE_WRITES = ["spoken", "english", "mixed", "latin"] as const;
+export const VOICE_CLEANS = ["none", "light", "clean"] as const;
+
+/** An entry of the user's dictionary: how it is written, and how it may be heard. */
+export interface VoiceWord {
+  word: string;
+  sounds: string[];
+}
+
+/** How the app writes what the user says. Rust reads the same names. */
+export interface VoiceSettings {
+  /** Such as `hi-IN`, or `auto`. */
+  language: string;
+  writes: (typeof VOICE_WRITES)[number];
+  /** Leaves out “um”, repeated words and false starts. */
+  cleans: (typeof VOICE_CLEANS)[number];
+  words: VoiceWord[];
+}
+
 export interface Settings {
   /** CSS pixels. */
   terminalFontSize: number;
@@ -67,6 +86,7 @@ export interface Settings {
   webSearch: SearchEngine;
   /** The address that a new page of the Web view opens. Empty is an empty page. */
   webHome: string;
+  voice: VoiceSettings;
   /** The name of a theme. One that does not exist shows the first theme. */
   theme: string;
   /** Off makes every movement happen at once, except what shows that work goes on. */
@@ -108,6 +128,7 @@ const DEFAULTS: Settings = {
   pushesCommits: false,
   webSearch: "duckduckgo",
   webHome: "",
+  voice: { language: "auto", writes: "spoken", cleans: "clean", words: [] },
   theme: "Kraken",
   animations: true,
   splash: true,
@@ -154,11 +175,25 @@ function load(): Settings {
     pushesCommits: asBoolean(saved.pushesCommits, DEFAULTS.pushesCommits),
     webSearch: SEARCH_ENGINES.find((engine) => engine === saved.webSearch) ?? DEFAULTS.webSearch,
     webHome: typeof saved.webHome === "string" ? saved.webHome : DEFAULTS.webHome,
+    voice: asVoice(saved.voice),
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     splash: asBoolean(saved.splash, DEFAULTS.splash),
     cat: asBoolean(saved.cat, DEFAULTS.cat),
     catPlace: CAT_PLACES.find((place) => place === saved.catPlace) ?? DEFAULTS.catPlace,
+  };
+}
+
+function asVoice(value: unknown): VoiceSettings {
+  const saved = (value ?? {}) as Partial<Record<keyof VoiceSettings, unknown>>;
+  const { voice } = DEFAULTS;
+  const isWord = (entry: unknown): entry is VoiceWord =>
+    typeof (entry as VoiceWord | null)?.word === "string" && isIdList((entry as VoiceWord).sounds);
+  return {
+    language: typeof saved.language === "string" ? saved.language : voice.language,
+    writes: VOICE_WRITES.find((one) => one === saved.writes) ?? voice.writes,
+    cleans: VOICE_CLEANS.find((one) => one === saved.cleans) ?? voice.cleans,
+    words: Array.isArray(saved.words) ? saved.words.filter(isWord) : [],
   };
 }
 
@@ -213,7 +248,8 @@ export const useSettingsStore = defineStore("settings", () => {
   /** The models, the modes, the stars and the places of single projects are chosen elsewhere, so they stay. */
   function reset(): void {
     const { chatModels: _, chatModes: __, starredModels: ___, projectPlaces: ____, ...defaults } = DEFAULTS;
-    Object.assign(settings, defaults);
+    // The user wrote the dictionary, so it stays too.
+    Object.assign(settings, { ...defaults, voice: { ...defaults.voice, words: settings.voice.words } });
   }
 
   return { ...toRefs(settings), reset };
