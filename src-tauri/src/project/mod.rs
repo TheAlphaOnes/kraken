@@ -19,6 +19,7 @@ pub mod worktrees;
 
 use std::{
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
@@ -38,9 +39,13 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::saving;
+
 const EVENT: &str = "project-changed";
 const SAVED_NAME: &str = "projects.json";
 const OLD_SAVED_NAME: &str = "project";
+/// What is left of a list that cannot be read as one.
+const DAMAGED_NAME: &str = "projects.damaged";
 /// The folder for the chats without a project. The app shows it by this name.
 const HOME_NAME: &str = "No project";
 /// Tools write many files at once. One report is enough for all of them.
@@ -69,6 +74,36 @@ struct Contents {
     doubted: Vec<PathBuf>,
     /// Where the last new project went.
     place: Option<PathBuf>,
+    /// The list of the last launch is in here or kept elsewhere, so it can be written over.
+    is_read: bool,
+    /// A list was lost once, and with it which worktrees hold the work of somebody else.
+    is_rebuilt: bool,
+    /// What went wrong at the start, until the page has it.
+    problem: Option<String>,
+}
+
+impl Contents {
+    /// When the start failed, the app has no place for worktrees, and then nothing is in it.
+    fn in_worktrees(&self, path: &Path) -> bool {
+        !self.worktrees.as_os_str().is_empty() && path.starts_with(&self.worktrees)
+    }
+
+    fn is_doubted(&self, root: &Path) -> bool {
+        self.doubted.iter().any(|doubted| root.starts_with(doubted))
+    }
+
+    fn write(&self, config: &Path) -> Result<(), String> {
+        let saved = Saved {
+            projects: self.known.iter().filter(|known| **known != self.home).cloned().collect(),
+            open: self.open.as_ref().map(|open| open.root.clone()),
+            trusted: Some(self.trusted.clone()),
+            doubted: self.doubted.clone(),
+            place: self.place.clone(),
+            is_rebuilt: self.is_rebuilt,
+        };
+        let text = serde_json::to_string_pretty(&saved).map_err(|error| error.to_string())?;
+        saving::write(&config.join(SAVED_NAME), &text).map_err(|error| format!("Could not remember the projects: {error}"))
+    }
 }
 
 /// A folder in front. Only its files are watched.
@@ -90,6 +125,14 @@ struct Saved {
     doubted: Vec<PathBuf>,
     #[serde(default)]
     place: Option<PathBuf>,
+    #[serde(default)]
+    is_rebuilt: bool,
+}
+
+/// Why there is no list from the last launch, although there is a file.
+enum Trouble {
+    Damaged(Vec<u8>),
+    Unreadable(PathBuf, io::Error),
 }
 
 #[derive(Serialize)]
@@ -107,13 +150,15 @@ pub struct ProjectInfo {
 pub struct ProjectList {
     projects: Vec<ProjectInfo>,
     open: Option<String>,
+    /// Told once.
+    problem: Option<String>,
 }
 
 impl Projects {
     /// The folder of a project in the list, or a worktree that the app made for one of its chats.
     pub fn root(&self, project: &str) -> Result<PathBuf, String> {
         let state = self.lock()?;
-        if Path::new(project).starts_with(&state.worktrees) {
+        if state.in_worktrees(Path::new(project)) {
             return worktree(&state.worktrees, project);
         }
         let root = state.known.iter().find(|known| *known == Path::new(project));
@@ -123,8 +168,10 @@ impl Projects {
     /// Whether agents may start in a folder that `root` gave.
     fn trusts(&self, root: &Path) -> Result<bool, String> {
         let state = self.lock()?;
-        let is_own = root.starts_with(&state.worktrees) && !state.doubted.iter().any(|doubted| doubted == root);
-        Ok(is_own || root == state.home || state.trusted.iter().any(|trusted| trusted == root))
+        let is_own = state.in_worktrees(root) && !state.is_doubted(root);
+        let is_chosen = is_own || root == state.home || state.trusted.iter().any(|trusted| trusted == root);
+        // An empty path is what the home is before the start.
+        Ok(root.is_absolute() && is_chosen)
     }
 
     fn trust(&self, app: &AppHandle, root: PathBuf) -> Result<(), String> {
@@ -153,7 +200,7 @@ impl Projects {
     /// A worktree with the work of somebody else, such as a pull request. The user was asked for it.
     fn is_foreign(&self, root: &Path) -> Result<bool, String> {
         let state = self.lock()?;
-        Ok(root.starts_with(&state.worktrees) && [&state.trusted, &state.doubted].iter().any(|known| known.iter().any(|known| known == root)))
+        Ok(state.in_worktrees(root) && (state.is_doubted(root) || state.trusted.iter().any(|trusted| trusted == root)))
     }
 
     /// A folder that is gone. Another one can take its place.
@@ -194,7 +241,15 @@ impl Projects {
 
     /// Where the app keeps the worktrees that it made.
     fn worktrees(&self) -> Result<PathBuf, String> {
-        Ok(self.lock()?.worktrees.clone())
+        let folder = self.lock()?.worktrees.clone();
+        if folder.as_os_str().is_empty() {
+            return Err("The app has no folder for worktrees. Restart the app.".to_owned());
+        }
+        Ok(folder)
+    }
+
+    fn is_rebuilt(&self) -> Result<bool, String> {
+        Ok(self.lock()?.is_rebuilt)
     }
 
     /// For the programs in a terminal: the worktree that they are in, and its project.
@@ -211,33 +266,16 @@ impl Projects {
 
     /// Opens what was open last time. Call it once, at the start.
     pub fn restore(&self, app: &AppHandle) -> Result<(), String> {
-        let folder = config_folder(app)?;
-        let saved = match fs::read_to_string(folder.join(SAVED_NAME)) {
-            Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
-            // Before there was a list, the file held the path of the one project.
-            Err(_) => {
-                let only = fs::read_to_string(folder.join(OLD_SAVED_NAME)).ok().map(PathBuf::from);
-                Saved { projects: only.clone().into_iter().collect(), open: only, ..Saved::default() }
-            }
+        let data = app.path().app_data_dir().map_err(|error| error.to_string());
+        let (contents, open) = match config_folder(app).and_then(|config| Ok((config, data?))) {
+            Ok((config, data)) => load(&config, &data),
+            Err(error) => (closed(&error), None),
         };
-        let data = app.path().app_data_dir().map_err(|error| error.to_string())?;
-        // As Git tells the paths in it.
-        let made = |name: &str| {
-            let folder = data.join(name);
-            fs::create_dir_all(&folder).and_then(|()| folder.canonicalize()).map_err(|error| error.to_string())
-        };
-        let (worktrees, home) = (made("worktrees")?, made(HOME_NAME)?);
-        {
-            let mut state = self.lock()?;
-            state.trusted = saved.trusted.unwrap_or_else(|| saved.projects.clone());
-            state.doubted = saved.doubted;
-            state.place = saved.place;
-            state.known = saved.projects;
-            state.known.push(home.clone());
-            state.home = home;
-            state.worktrees = worktrees;
+        if let Some(problem) = &contents.problem {
+            eprintln!("{problem}");
         }
-        if let Some(open) = saved.open.filter(|open| open.is_dir()) {
+        *self.lock()? = contents;
+        if let Some(open) = open {
             self.open(app, open)?;
         }
         Ok(())
@@ -267,18 +305,114 @@ impl Projects {
 
     fn save(&self, app: &AppHandle) -> Result<(), String> {
         let state = self.lock()?;
-        let open = state.open.as_ref().map(|open| open.root.clone());
-        let projects = state.known.iter().filter(|known| **known != state.home).cloned().collect();
-        let saved = Saved {
-            projects,
-            open,
-            trusted: Some(state.trusted.clone()),
-            doubted: state.doubted.clone(),
-            place: state.place.clone(),
-        };
-        let text = serde_json::to_string_pretty(&saved).map_err(|error| error.to_string())?;
-        fs::write(config_folder(app)?.join(SAVED_NAME), text)
-            .map_err(|error| format!("Could not remember the projects: {error}"))
+        let config = config_folder(app)?;
+        if !state.is_read {
+            let file = config.join(SAVED_NAME);
+            return Err(format!("The projects are not saved, so that “{}” stays as it is. Restart the app.", file.display()));
+        }
+        state.write(&config)
+    }
+}
+
+/// Nothing is known or trusted, and nothing is written.
+fn closed(error: &str) -> Contents {
+    let problem = format!("Could not open your projects. {error}. Restart the app.");
+    Contents { problem: Some(problem), ..Contents::default() }
+}
+
+/// What the last launch left, and the project to open. Whatever goes wrong,
+/// nothing is trusted that the user did not choose.
+fn load(config: &Path, data: &Path) -> (Contents, Option<PathBuf>) {
+    // As Git tells the paths in it.
+    let made = |name: &str| {
+        let folder = data.join(name);
+        fs::create_dir_all(&folder)
+            .and_then(|()| folder.canonicalize())
+            .map_err(|error| format!("Could not make the folder “{}”: {error}", folder.display()))
+    };
+    let (worktrees, home) = match made("worktrees").and_then(|worktrees| Ok((worktrees, made(HOME_NAME)?))) {
+        Ok(folders) => folders,
+        Err(error) => return (closed(&error), None),
+    };
+    let (mut saved, trouble) = match read_list(config) {
+        Ok(saved) => (saved, None),
+        Err(trouble) => {
+            // Which of them held the work of somebody else is lost, so the user is asked for all.
+            let doubted = worktrees::all_there(&worktrees);
+            (Saved { doubted, is_rebuilt: true, ..Saved::default() }, Some(trouble))
+        }
+    };
+    // An empty or relative path is no folder that the user chose.
+    saved.projects.retain(|project| project.is_absolute());
+    let open = saved.open.filter(|open| open.is_dir() && saved.projects.contains(open));
+    let mut contents = Contents {
+        trusted: saved.trusted.unwrap_or_else(|| saved.projects.clone()),
+        doubted: saved.doubted,
+        place: saved.place,
+        known: saved.projects,
+        is_read: trouble.is_none(),
+        is_rebuilt: saved.is_rebuilt,
+        worktrees,
+        ..Contents::default()
+    };
+    contents.known.push(home.clone());
+    contents.home = home;
+    contents.problem = trouble.map(|trouble| match trouble {
+        Trouble::Unreadable(file, error) => format!(
+            "Could not read your projects from “{}”: {error}. Check the file and restart the app.",
+            file.display()
+        ),
+        Trouble::Damaged(bytes) => match keep(config, &bytes) {
+            Err(error) => format!(
+                "Your list of projects in “{}” is damaged and could not be copied: {error}. Restart the app.",
+                config.join(SAVED_NAME).display()
+            ),
+            Ok(kept) => {
+                contents.is_read = true;
+                let told = format!(
+                    "Your list of projects was damaged. The old file is kept at “{}”. Open your folders again.",
+                    kept.display()
+                );
+                // Now, so that the next launch does not take a list from before this one.
+                match contents.write(config) {
+                    Ok(()) => told,
+                    Err(error) => format!("{told} {error}"),
+                }
+            }
+        },
+    });
+    (contents, open)
+}
+
+fn read_list(config: &Path) -> Result<Saved, Trouble> {
+    let file = config.join(SAVED_NAME);
+    match fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Trouble::Damaged(bytes)),
+        // Before there was a list, the file held the path of the one project.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let file = config.join(OLD_SAVED_NAME);
+            let only = match fs::read_to_string(&file) {
+                Ok(path) => Some(PathBuf::from(path)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(Trouble::Unreadable(file, error)),
+            };
+            Ok(Saved { projects: only.clone().into_iter().collect(), open: only, ..Saved::default() })
+        }
+        Err(error) => Err(Trouble::Unreadable(file, error)),
+    }
+}
+
+/// Under a name of its own, so that no earlier one is lost.
+fn keep(config: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let mut count = 1;
+    loop {
+        let number = if count == 1 { String::new() } else { format!("-{count}") };
+        let path = config.join(format!("{DAMAGED_NAME}{number}.json"));
+        match fs::File::create_new(&path) {
+            Ok(mut file) => return file.write_all(bytes).and_then(|()| file.sync_all()).map(|()| path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => count += 1,
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -367,10 +501,11 @@ async fn with_root<T: Send + 'static>(
 
 #[tauri::command]
 pub async fn project_list(projects: State<'_, Projects>) -> Result<ProjectList, String> {
-    let state = projects.lock()?;
+    let mut state = projects.lock()?;
+    let problem = state.problem.take();
     let open = state.open.as_ref().map(|open| open.root.to_string_lossy().into_owned());
     let projects = state.known.iter().map(|root| ProjectInfo { is_home: *root == state.home, ..info(root) }).collect();
-    Ok(ProjectList { projects, open })
+    Ok(ProjectList { projects, open, problem })
 }
 
 /// Asks for a folder and adds it to the list. Only a folder chosen here can be
@@ -676,6 +811,139 @@ mod tests {
         // Only the folder itself, and not what is beside it, such as the settings of the app.
         assert!(projects.root("/data").is_err());
         assert!(projects.root("/data/No project/..").is_err());
+    }
+
+    /// A config and a data folder of their own, with a project of the user.
+    struct Launch(PathBuf);
+
+    impl Launch {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("kraken-launch-{name}-{}", std::process::id()));
+            fs::create_dir_all(folder.join("config")).unwrap();
+            fs::create_dir_all(folder.join("project")).unwrap();
+            Self(folder.canonicalize().unwrap())
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            fs::write(self.0.join("config").join(name), text).unwrap();
+        }
+
+        fn read(&self, name: &str) -> Option<String> {
+            fs::read_to_string(self.0.join("config").join(name)).ok()
+        }
+
+        fn run(&self) -> (Projects, Option<PathBuf>) {
+            let (contents, open) = load(&self.0.join("config"), &self.0.join("data"));
+            (Projects(Mutex::new(contents)), open)
+        }
+
+        fn project(&self) -> String {
+            self.0.join("project").to_string_lossy().into_owned()
+        }
+
+        fn worktree(&self, name: &str) -> String {
+            let folder = self.0.join("data/worktrees/project-1").join(name);
+            fs::create_dir_all(folder.join("inner")).unwrap();
+            folder.to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for Launch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn assert_closed(projects: &Projects) {
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        for folder in [String::new(), "/".to_owned(), ".".to_owned(), temp.to_string_lossy().into_owned()] {
+            assert!(projects.root(&folder).is_err(), "{folder}");
+            assert!(projects.trusted_root(&folder).is_err(), "{folder}");
+            assert!(!projects.trusts(Path::new(&folder)).unwrap(), "{folder}");
+            assert!(!projects.is_foreign(Path::new(&folder)).unwrap(), "{folder}");
+        }
+    }
+
+    #[test]
+    fn knows_and_trusts_nothing_before_the_start_and_when_it_fails() {
+        assert_closed(&Projects::default());
+        assert!(Projects::default().worktrees().is_err());
+        let launch = Launch::new("no-folders");
+        launch.write(SAVED_NAME, &format!(r#"{{ "projects": [{:?}], "open": null }}"#, launch.project()));
+        // A file where the folder of the app has to be.
+        fs::write(launch.0.join("data"), "").unwrap();
+        let (projects, open) = launch.run();
+        assert_closed(&projects);
+        assert!(projects.root(&launch.project()).is_err() && open.is_none());
+        let state = projects.lock().unwrap();
+        assert!(!state.is_read && state.problem.is_some());
+    }
+
+    #[test]
+    fn keeps_a_damaged_list_and_stays_closed() {
+        let launch = Launch::new("damaged");
+        let own = launch.worktree("chat");
+        // Not to be taken again after the newer list is lost.
+        launch.write(OLD_SAVED_NAME, &launch.project());
+        for (count, damaged) in [(1, r#"{ "projects": ["#), (2, "")] {
+            launch.write(SAVED_NAME, damaged);
+            let (projects, open) = launch.run();
+            assert_closed(&projects);
+            assert!(open.is_none());
+            let kept = if count == 1 { "projects.damaged.json".to_owned() } else { format!("projects.damaged-{count}.json") };
+            assert_eq!(launch.read(&kept).as_deref(), Some(damaged));
+            assert!(projects.lock().unwrap().problem.as_ref().unwrap().contains(&kept));
+            // And at the next launch, with the list that took its place.
+            for projects in [projects, launch.run().0] {
+                assert!(projects.root(&launch.project()).is_err());
+                assert!(projects.trusted_root(&own).is_err());
+                assert!(projects.trusted_root(&format!("{own}/inner")).is_err());
+                assert!(projects.is_foreign(&Path::new(&own).join("inner")).unwrap());
+                assert!(projects.is_rebuilt().unwrap());
+            }
+            assert!(launch.run().0.lock().unwrap().problem.is_none());
+        }
+        assert_eq!(launch.read("projects.damaged.json").as_deref(), Some(r#"{ "projects": ["#));
+    }
+
+    #[test]
+    fn never_writes_over_a_list_that_cannot_be_read() {
+        let launch = Launch::new("unreadable");
+        launch.write(OLD_SAVED_NAME, &launch.project());
+        // A folder in its place cannot be read, whoever runs the test.
+        fs::create_dir(launch.0.join("config").join(SAVED_NAME)).unwrap();
+        let own = launch.worktree("chat");
+        let (projects, open) = launch.run();
+        assert_closed(&projects);
+        assert!(open.is_none() && projects.root(&launch.project()).is_err() && projects.trusted_root(&own).is_err());
+        let state = projects.lock().unwrap();
+        assert!(!state.is_read && state.problem.as_ref().unwrap().contains(SAVED_NAME));
+    }
+
+    #[test]
+    fn takes_the_old_file_and_trusts_what_was_there_before_the_question() {
+        let launch = Launch::new("old");
+        let (projects, open) = launch.run();
+        assert!(open.is_none() && projects.lock().unwrap().problem.is_none());
+        launch.write(OLD_SAVED_NAME, &launch.project());
+        let (projects, open) = launch.run();
+        assert_eq!(open, Some(PathBuf::from(launch.project())));
+        assert!(projects.trusted_root(&launch.project()).is_ok());
+        launch.write(SAVED_NAME, &format!(r#"{{ "projects": [{:?}, ""], "open": "/" }}"#, launch.project()));
+        let (projects, open) = launch.run();
+        assert!(open.is_none() && projects.trusted_root(&launch.project()).is_ok());
+        assert_closed(&projects);
+    }
+
+    #[test]
+    fn trusts_its_own_worktrees_but_not_a_doubted_one() {
+        let launch = Launch::new("worktrees");
+        let [own, foreign] = ["own", "pull-request-1"].map(|name| launch.worktree(name));
+        launch.write(SAVED_NAME, &format!(r#"{{ "projects": [], "open": null, "trusted": [], "doubted": [{foreign:?}] }}"#));
+        let (projects, _) = launch.run();
+        assert!(projects.trusted_root(&own).is_ok());
+        assert!(projects.root(&foreign).is_ok() && projects.trusted_root(&foreign).is_err());
+        assert!(!projects.is_rebuilt().unwrap());
     }
 
     #[test]
