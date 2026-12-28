@@ -79,6 +79,11 @@ const isDiff = shallowRef(false);
 const title = computed(() => spaces.titleOf(space));
 const list = computed(() => ({ files: "All files", draw: "All drawings" })[space.app as string]);
 
+function showChat(id: string) {
+  chats.open(id);
+  emit("chat");
+}
+
 async function enlarge() {
   const project = chat.value?.project;
   if (project && project !== projects.openPath) {
@@ -122,6 +127,7 @@ async function enlarge() {
           @open-usage="emit('view', 'usage')"
           @open-changes="emit('view', 'changes')"
           @open-task="emit('task', $event, chat.id)"
+          @open-browser="spaces.showAgentBrowser(chat.id)"
         />
         <p v-else class="gone">This chat is no longer there.</p>
       </template>
@@ -135,6 +141,7 @@ async function enlarge() {
           class="fills"
           :only="space.target"
           @manage="emit('view', 'settings')"
+          @chat="showChat"
         />
         <DiagramView v-else-if="space.app === 'draw'" :key="space.target" class="fills" :only="space.target" />
       </template>

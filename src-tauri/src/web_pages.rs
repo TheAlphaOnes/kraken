@@ -130,7 +130,7 @@ fn with_page<T>(id: &str, work: impl FnOnce(&WebView) -> wry::Result<T>) -> Resu
 }
 
 /// Only what is on the web. Not files, and not the schemes that open other apps.
-fn web_address(text: &str) -> Result<Url, String> {
+pub fn web_address(text: &str) -> Result<Url, String> {
     let url = Url::parse(text).map_err(|_| "This is not an address of a page.")?;
     if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
         return Err("Only http and https pages can be opened.".to_owned());

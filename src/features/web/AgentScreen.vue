@@ -1,25 +1,31 @@
 <script setup lang="ts">
-import { onMounted, shallowRef, useTemplateRef } from "vue";
-import { ArrowLeft } from "reicon-vue";
+import { shallowRef, useTemplateRef } from "vue";
+import { X } from "reicon-vue";
 import { hasMainModifier } from "../../lib/platform";
 import IconButton from "../../ui/IconButton.vue";
-import { useBrowserScreen } from "./browser-screen";
+import { nameOf, useBrowserScreen } from "./agent-screen";
 
-/** The browser of a chat, in its place. The user can work in it too, such as to sign in. */
-const { port, chatTitle } = defineProps<{ port: number; chatTitle: string }>();
-const emit = defineEmits<{ close: []; gone: [] }>();
+/** The browser of an agent, live. The user can work in it too, such as to sign in. */
+const { port } = defineProps<{ port: number }>();
+const emit = defineEmits<{
+  gone: [];
+  told: [url: string, title: string];
+  showTab: [tab: string];
+  closeTab: [tab: string];
+  /** The keys are for the app again. */
+  leave: [];
+}>();
 
-const { picture, size, address, drawn, send } = useBrowserScreen(
+const { picture, size, tabs, drawn, send } = useBrowserScreen(
   () => port,
   24,
   () => emit("gone"),
+  (url, title) => emit("told", url, title),
 );
 
-const page = useTemplateRef<HTMLElement>("page");
 const screen = useTemplateRef<HTMLElement>("screen");
 const isInside = shallowRef(false);
-const toHeader = () => page.value?.querySelector<HTMLElement>("button")?.focus();
-onMounted(toHeader);
+defineExpose({ focus: () => screen.value?.focus() });
 
 /** As the Chrome DevTools Protocol counts them. */
 const modifiersOf = (event: MouseEvent | KeyboardEvent) =>
@@ -62,7 +68,7 @@ function clicks({ timeStamp }: PointerEvent): number {
 function sendKey(event: KeyboardEvent) {
   // The way out for the keyboard, because the page gets every other key.
   if (event.key === "Escape") {
-    if (event.type === "keydown") toHeader();
+    if (event.type === "keydown") emit("leave");
     return;
   }
   // Becomes a paste event, which has the text.
@@ -88,14 +94,26 @@ function paste(event: ClipboardEvent) {
 </script>
 
 <template>
-  <section ref="page" class="page" aria-label="Browser">
-    <header class="header" data-tauri-drag-region @keydown.esc.prevent="emit('close')">
-      <IconButton small :icon="ArrowLeft" :label="`Back to ${chatTitle || 'the chat'}`" @click="emit('close')" />
-      <span class="chat">{{ chatTitle || "New chat" }}</span>
-      <span class="separator" aria-hidden="true">/</span>
-      <h1 class="title" :title="address">{{ address || "Empty page" }}</h1>
-      <span class="hint">{{ isInside ? "Your keys go to the page. Esc takes them back." : "" }}</span>
-    </header>
+  <div class="agent-screen">
+    <ul v-if="tabs.length > 1" class="tabs" aria-label="Tabs of the agent">
+      <li v-for="tab in tabs" :key="tab.tabId" class="tab" :class="{ active: tab.active }">
+        <button
+          type="button"
+          class="name"
+          :title="tab.url"
+          :aria-current="tab.active ? 'true' : undefined"
+          @click="emit('showTab', tab.tabId)"
+        >
+          {{ nameOf(tab) || "Empty page" }}
+        </button>
+        <IconButton
+          small
+          :icon="X"
+          :label="`Close ${nameOf(tab) || 'the empty page'}`"
+          @click="emit('closeTab', tab.tabId)"
+        />
+      </li>
+    </ul>
     <div class="room">
       <div
         v-if="picture && size"
@@ -120,62 +138,78 @@ function paste(event: ClipboardEvent) {
       </div>
       <p v-else class="empty">Waiting for the page…</p>
     </div>
-  </section>
+    <p class="hint">
+      {{ isInside ? "Your keys go to the page. Esc takes them back." : "Live. Click the page to take over." }}
+    </p>
+  </div>
 </template>
 
 <style scoped>
-.page {
+.agent-screen {
   display: flex;
   flex-direction: column;
+  width: 100%;
   height: 100%;
-  padding-bottom: var(--view-footer, 0);
+  min-width: 0;
 }
 
-.header {
+.tabs {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  height: var(--header-height);
-  padding-inline: var(--space-2) var(--space-4);
-  font-size: var(--text-small);
-  white-space: nowrap;
-}
-
-.chat {
-  flex: 0 100 auto;
-  min-width: 48px;
-  overflow: hidden;
-  color: var(--text-secondary);
-  text-overflow: ellipsis;
-}
-
-.separator {
-  color: var(--text-tertiary);
-}
-
-.title {
-  min-width: 0;
+  gap: var(--space-1);
   margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.tab {
+  display: flex;
+  flex: 0 1 180px;
+  align-items: center;
+  min-width: 80px;
+  border-radius: var(--radius-small);
+  color: var(--text-secondary);
+}
+
+.tab:is(:hover, .active) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding-inline: var(--space-2) 0;
   overflow: hidden;
-  font-size: inherit;
-  font-weight: 500;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-small);
+  text-align: left;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hint {
   flex: none;
-  margin-left: auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
   color: var(--text-tertiary);
+  font-size: var(--text-small);
+  text-align: center;
 }
 
 .room {
   container: room / size;
   display: grid;
   flex: 1;
-  place-items: center;
+  place-items: start center;
   min-height: 0;
-  margin: 0 var(--space-3) var(--space-3);
+  margin-inline: var(--space-3);
 }
 
 /* As large as it fits, in the shape of the page. */
@@ -195,6 +229,7 @@ function paste(event: ClipboardEvent) {
 }
 
 .empty {
+  align-self: center;
   color: var(--text-tertiary);
   font-size: var(--text-small);
 }

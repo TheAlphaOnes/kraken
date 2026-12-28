@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, shallowRef, watch } from "vue";
+import { shortAddress } from "./address";
 
 /** A picture of the page. */
 interface Frame {
@@ -8,7 +9,8 @@ interface Frame {
   metadata: { deviceWidth: number; deviceHeight: number };
 }
 
-interface Tab {
+export interface Tab {
+  tabId: string;
   title: string;
   url: string;
   active: boolean;
@@ -25,12 +27,17 @@ type Told =
 const RETRY_TIME = 1000;
 
 /**
- * The live picture of the browser of a chat. `gone` is called when the browser was closed.
+ * The live picture of the browser of a chat. `gone` is called when the browser was closed, `told` with the page of its tab.
  * It gets a new picture only after `drawn`, so a slow page never falls behind.
  */
-export function useBrowserScreen(port: () => number, fps: number, gone: () => void) {
+export function useBrowserScreen(
+  port: () => number,
+  fps: number,
+  gone: () => void,
+  told: (url: string, title: string) => void,
+) {
   const frame = shallowRef<Frame | null>(null);
-  const tab = shallowRef<Tab | null>(null);
+  const tabs = shallowRef<Tab[]>([]);
   let socket: WebSocket | null = null;
   let retry: number | undefined;
 
@@ -40,11 +47,12 @@ export function useBrowserScreen(port: () => number, fps: number, gone: () => vo
     socket = own;
     own.onopen = () => (wasOpen = true);
     own.onmessage = ({ data }) => {
-      const told = JSON.parse(data as string) as Told;
-      if (told.type === "frame") frame.value = told;
-      else if (told.type === "tabs") tab.value = told.tabs.find(({ active }) => active) ?? null;
-      else if (told.type === "url" && tab.value) tab.value = { ...tab.value, url: told.url };
-      else if (told.type === "status" && !told.connected) frame.value = null;
+      const news = JSON.parse(data as string) as Told;
+      if (news.type === "frame") frame.value = news;
+      else if (news.type === "tabs") tabs.value = news.tabs;
+      else if (news.type === "url")
+        tabs.value = tabs.value.map((tab) => (tab.active ? { ...tab, url: news.url } : tab));
+      else if (news.type === "status" && !news.connected) frame.value = null;
     };
     own.onclose = () => {
       if (socket !== own) return;
@@ -71,6 +79,11 @@ export function useBrowserScreen(port: () => number, fps: number, gone: () => vo
   );
   onScopeDispose(close);
 
+  watch(tabs, (tabs) => {
+    const tab = tabs.find(({ active }) => active);
+    if (tab) told(isBlank(tab.url) ? "" : tab.url, nameOf(tab));
+  });
+
   function send(message: object) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   }
@@ -78,14 +91,13 @@ export function useBrowserScreen(port: () => number, fps: number, gone: () => vo
   return {
     picture: computed(() => frame.value && `data:image/jpeg;base64,${frame.value.data}`),
     size: computed(() => frame.value?.metadata ?? null),
-    title: computed(() => tab.value?.title || address(tab.value?.url ?? "")),
-    address: computed(() => address(tab.value?.url ?? "")),
+    tabs,
     drawn: () => frame.value && send({ type: "ack", seq: frame.value.seq }),
     send,
   };
 }
 
-/** Without what every address has. */
-function address(url: string): string {
-  return url === "about:blank" ? "" : url.replace(/^https?:\/\//, "").replace(/\/$/, "");
-}
+const isBlank = (url: string) => url === "about:blank";
+
+/** A page without a title gives its address as one. */
+export const nameOf = ({ title, url }: Tab) => (isBlank(url) || !title ? shortAddress(isBlank(url) ? "" : url) : title);

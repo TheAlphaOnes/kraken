@@ -282,6 +282,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
           @open-usage="activeView = 'usage'"
           @open-changes="activeView = 'changes'"
           @open-task="openTask($event)"
+          @open-browser="side.showAgentBrowser(chat.id)"
         >
           <template #empty>
             <WelcomeBanner />
@@ -300,7 +301,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
-      <WebView v-else-if="activeView === 'web'" @manage="activeView = 'settings'" />
+      <WebView v-else-if="activeView === 'web'" @manage="activeView = 'settings'" @chat="openSession" />
       <GithubView v-else-if="activeView === 'github'" data-glide="center" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" data-glide="center" @open="openFile" />

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Runs, Server};
-use crate::{agents::environment, saving};
+use crate::{agents::environment, saving, web_pages};
 
 /// Also its name for the agents.
 pub const ID: &str = "browser";
@@ -74,6 +74,38 @@ impl Settings {
             .and_then(|()| saving::write(&home.join(FILE), &text))
             .map_err(|error| format!("Could not save the settings of the browser: {error}"))
     }
+}
+
+/// What the user does with the browser of a chat, beside the mouse and the keys, which go to its picture.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub enum Step {
+    Go { url: String },
+    Back,
+    Forward,
+    Reload,
+    ShowTab { tab: String },
+    CloseTab { tab: String },
+}
+
+impl Step {
+    fn args(&self) -> Result<Vec<String>, String> {
+        let args = match self {
+            Self::Go { url } => vec!["open".to_owned(), web_pages::web_address(url)?.to_string()],
+            Self::Back => vec!["back".to_owned()],
+            Self::Forward => vec!["forward".to_owned()],
+            Self::Reload => vec!["reload".to_owned()],
+            Self::ShowTab { tab } => vec!["tab".to_owned(), tab_id(tab)?],
+            Self::CloseTab { tab } => vec!["tab".to_owned(), "close".to_owned(), tab_id(tab)?],
+        };
+        Ok(args)
+    }
+}
+
+/// Such as `t2`. Another word would be a command or an option.
+fn tab_id(tab: &str) -> Result<String, String> {
+    let is_id = tab.strip_prefix('t').is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()));
+    is_id.then(|| tab.to_owned()).ok_or_else(|| "There is no such tab.".to_owned())
 }
 
 /// The program, in the environment of the user.
@@ -139,6 +171,24 @@ impl Browser {
         Ok(port_in(&serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?))
     }
 
+    /// Whether its picture comes from this port.
+    pub fn is_at(&self, port: u16) -> bool {
+        *self.port.lock().unwrap_or_else(PoisonError::into_inner) == Some(port)
+    }
+
+    /// Waits until it is done, such as until a page has loaded.
+    pub fn step(&self, step: &Step) -> Result<(), String> {
+        let args = step.args()?;
+        let args: Vec<_> = args.iter().map(String::as_str).chain(["--json"]).collect();
+        let output = self.command(&args)?.output().map_err(|error| error.to_string())?;
+        let told: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        if output.status.success() && told["success"] != false {
+            return Ok(());
+        }
+        let reason = told["error"].as_str().map_or_else(|| String::from_utf8_lossy(&output.stderr).trim().to_owned(), str::to_owned);
+        Err(if reason.is_empty() { "The browser of the agent did not do this.".to_owned() } else { reason })
+    }
+
     fn command(&self, args: &[&str]) -> Result<Command, String> {
         let mut command = command(args)?;
         command.envs(self.variables());
@@ -191,6 +241,19 @@ mod tests {
     }
 
     #[test]
+    fn only_pages_and_tabs_become_arguments() {
+        let args = |step: Value| serde_json::from_value::<Step>(step).unwrap().args();
+        assert_eq!(args(json!({ "type": "go", "url": "https://example.com" })).unwrap(), ["open", "https://example.com/"]);
+        assert_eq!(args(json!({ "type": "closeTab", "tab": "t12" })).unwrap(), ["tab", "close", "t12"]);
+        for url in ["--headed", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"] {
+            assert!(args(json!({ "type": "go", "url": url })).is_err(), "{url}");
+        }
+        for tab in ["", "t", "new", "close", "--all", "t1 x"] {
+            assert!(args(json!({ "type": "showTab", "tab": tab })).is_err(), "{tab}");
+        }
+    }
+
+    #[test]
     fn the_settings_become_variables_and_stay() {
         let home = std::env::temp_dir().join(format!("kraken-browser-{}", std::process::id()));
         assert_eq!(Settings::read(&home), Ok(Settings::default()));
@@ -214,7 +277,10 @@ mod tests {
         let port = ports.recv_timeout(Duration::from_secs(20)).unwrap();
         browser.used();
         assert!(ports.recv_timeout(Duration::from_secs(2)).is_err(), "it is still the same");
-        assert!(is_there(port));
+        assert!(is_there(port) && browser.is_at(port));
+        browser.step(&Step::Reload).unwrap();
+        let missing = browser.step(&Step::ShowTab { tab: "t99".to_owned() }).unwrap_err();
+        assert!(!missing.is_empty() && !missing.contains("did not do this"), "{missing}");
         drop(browser);
         assert!((0..50).any(|_| {
             thread::sleep(Duration::from_millis(200));

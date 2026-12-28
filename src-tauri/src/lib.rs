@@ -214,6 +214,8 @@ pub fn run() {
             agents::agent_close,
             servers::browser_settings,
             servers::browser_change,
+            servers::browser_step,
+            servers::browser_close,
             servers::server_list,
             servers::server_save,
             servers::server_switch,

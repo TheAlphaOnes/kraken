@@ -242,8 +242,11 @@ export const useChatsStore = defineStore("chats", () => {
     Promise.reject(new Error("The app is not ready.")),
   );
 
-  /** The open chat shows its browser. */
-  const isBrowserShown = shallowRef(false);
+  /** Its browser was closed. */
+  function dropBrowser(id: string): void {
+    const chat = all.get(id);
+    if (chat) chat.browser = undefined;
+  }
 
   const runningTasks = ({ tasks }: Chat): BackgroundTask[] => tasks.filter(({ endedAt }) => endedAt === undefined);
 
@@ -457,7 +460,6 @@ export const useChatsStore = defineStore("chats", () => {
     activeIds.set(chat.project, id);
     shownSubagent.value = null;
     isManagingSubagents.value = false;
-    isBrowserShown.value = false;
     error.value = null;
     readSoon(chat);
   }
@@ -1897,7 +1899,7 @@ export const useChatsStore = defineStore("chats", () => {
     runningTasks,
     shownSubagent,
     wanted,
-    isBrowserShown,
+    dropBrowser,
     appTools,
     seenIds,
     showSubagent,

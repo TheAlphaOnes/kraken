@@ -4,12 +4,13 @@ import { computed, defineAsyncComponent, nextTick, reactive, shallowRef, useTemp
 import { Add, FolderOpen, RecordCircle3, SidebarRight, X } from "reicon-vue";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
-import BrowserPreview from "../../features/chat/BrowserPreview.vue";
 import { useChatsStore } from "../../features/chat/chats-store";
 import type { ChatAction } from "../../features/chat/composer/commands";
 import type { UserMessage } from "../../features/chat/conversation";
 import type { Match } from "../../features/project/api";
 import { useProjectStore } from "../../features/project/project-store";
+import AgentPreview from "../../features/web/AgentPreview.vue";
+import { agentPageId, useWebStore } from "../../features/web/web-store";
 import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
 import IconButton from "../../ui/IconButton.vue";
 import type { ViewId } from "../views";
@@ -44,6 +45,7 @@ watch(
 
 const { openPath, places } = storeToRefs(useProjectStore());
 const chats = useChatsStore();
+const web = useWebStore();
 const { active: chat } = storeToRefs(chats);
 
 const home = computed(() => homeOf(area.value));
@@ -150,11 +152,13 @@ defineExpose({
           </div>
           <template v-if="openPath">
             <div v-if="home.id === 'notes'" class="home">
-              <BrowserPreview
-                v-if="area === 'agent' && chat?.browser && !chats.isBrowserShown"
+              <AgentPreview
+                v-if="area === 'agent' && chat?.browser && !web.aside.has(agentPageId(chat.id))"
+                :key="chat.id"
+                :chat="chat.id"
                 :port="chat.browser"
-                @open="((chats.isBrowserShown = true), emit('chat'))"
-                @gone="chat.browser = undefined"
+                @open="store.showAgentBrowser(chat.id)"
+                @gone="chats.dropBrowser(chat.id)"
               />
               <Scratchpad :key="openPath" class="notes" :project="openPath" />
             </div>

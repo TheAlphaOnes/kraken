@@ -56,6 +56,14 @@
       "source": "TheAlphaOnes/skills",
       "sourceType": "github"
     },
+    "speech-to-text": {
+      "commit": "bb6d01a079192b619e598414b716d62cc1dd7f14",
+      "computedHash": "083c14701ac265f300a9cb078e74e757ad157d151d05de7e0e6d08a9b79ef2ce",
+      "installMode": "copy",
+      "skillPath": "speech-to-text/SKILL.md",
+      "source": "sarvamai/skills",
+      "sourceType": "github"
+    },
     "userinterface-wiki": {
       "commit": "630d598d879d0400c3f960c16eef36457ae44bfd",
       "computedHash": "965822484a2bb5d21334c86232a630eb377d140e280e86abbe6dace30f043753",

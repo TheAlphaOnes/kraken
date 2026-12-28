@@ -1,27 +1,33 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { Maximize } from "reicon-vue";
-import { useBrowserScreen } from "./browser-screen";
+import { useBrowserScreen } from "./agent-screen";
+import { agentPageId, titleOf, useWebStore } from "./web-store";
 
-/** What the browser of the chat shows now, small. A click makes it large. */
-const { port } = defineProps<{ port: number }>();
+/** What the browser of the chat shows now, small. A click opens it beside the chat. */
+const { chat, port } = defineProps<{ chat: string; port: number }>();
 const emit = defineEmits<{ open: []; gone: [] }>();
 
-const { picture, title, address, drawn } = useBrowserScreen(
+const store = useWebStore();
+const page = computed(() => store.pageOf(agentPageId(chat)));
+
+const { picture, drawn } = useBrowserScreen(
   () => port,
   4,
   () => emit("gone"),
+  (url, title) => store.tellAgent(agentPageId(chat), url, title),
 );
 </script>
 
 <template>
   <section class="browser" aria-label="Browser">
     <header class="header" data-tauri-drag-region><h2 class="title">Browser</h2></header>
-    <button type="button" class="screen" :title="address || undefined" @click="emit('open')">
+    <button type="button" class="screen" :title="page?.url || undefined" @click="emit('open')">
       <span class="picture">
         <img v-if="picture" :src="picture" alt="" draggable="false" @load="drawn" />
       </span>
       <span class="name">
-        <span class="text">{{ title || "Empty page" }}</span>
+        <span class="text">{{ page ? titleOf(page) : "Agent’s browser" }}</span>
         <Maximize class="icon" :size="14" aria-label="Open" />
       </span>
     </button>
