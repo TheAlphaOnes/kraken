@@ -5,7 +5,6 @@ import { shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import IconButton from "../../ui/IconButton.vue";
 import { useVoiceStore, type Dictation } from "./voice-store";
-import VoiceWave from "./VoiceWave.vue";
 
 /** In place of the controls of the message box, from the first word until the last one is written. */
 const { id, dictation } = defineProps<{ id: string; dictation: Dictation }>();
@@ -30,7 +29,7 @@ const status = computed(() => {
   if (isWriting.value) return settings.voice.cleans === "clean" ? "Cleaning up…" : "Writing…";
   if (!dictation.hasSpoken)
     return seconds.value < PATIENCE ? "Speak now" : "Nothing heard yet. Is the right microphone on?";
-  return dictation.notLive ? "Not live. Your words come at each pause." : "";
+  return dictation.notLive ? "Not live. Your words come at each pause." : "Listening…";
 });
 
 function use(what: (id: string) => void) {
@@ -43,9 +42,8 @@ function use(what: (id: string) => void) {
   <div class="bar">
     <IconButton :icon="X" label="Discard what you said" shortcut="Esc" @click="use(voice.cancel)" />
     <div class="middle">
-      <VoiceWave :state="dictation.isRecording ? 'hears' : isWriting ? 'writes' : 'opens'" />
       <Transition name="status">
-        <span v-if="status" :key="status" class="status" role="status" :title="dictation.notLive ?? undefined">
+        <span :key="status" class="status" role="status" :title="dictation.notLive ?? undefined">
           {{ status }}
         </span>
       </Transition>
@@ -80,9 +78,6 @@ function use(what: (id: string) => void) {
   display: flex;
   align-items: center;
   max-width: 100%;
-  /* Covers the wave behind it, and lets it out again at the right. */
-  padding-right: var(--space-6);
-  background: linear-gradient(to left, transparent, var(--composer-surface) var(--space-4));
   color: var(--text-secondary);
   font-size: var(--text-small);
   white-space: nowrap;

@@ -28,6 +28,32 @@ export function loudnessOf(samples: Float32Array): number {
   return Math.sqrt(sum / (samples.length || 1));
 }
 
+/** Ranges of a voice in hertz, from its hum to its hiss, each at a few places. */
+const TONES = [
+  [120, 170, 230, 300],
+  [400, 520, 680, 850],
+  [1100, 1400, 1800, 2200],
+  [2800, 3500, 4500, 5800],
+];
+/** High tones are always softer, so they count more. */
+const WEIGHTS = [1, 1.3, 3, 6];
+
+/** How strong each range is beside the others, from 0 to 1. The Goertzel algorithm, because so few tones need no library. */
+export function tonesOf(samples: Float32Array): number[] {
+  const strengths = TONES.map((range, i) => {
+    let sum = 0;
+    for (const tone of range) {
+      const turn = 2 * Math.cos((2 * Math.PI * tone) / RATE);
+      let [before, last] = [0, 0];
+      for (const sample of samples) [before, last] = [last, sample + turn * last - before];
+      sum += last * last + before * before - turn * last * before;
+    }
+    return Math.sqrt(Math.max(0, sum)) * WEIGHTS[i];
+  });
+  const most = Math.max(...strengths) || 1;
+  return strengths.map((strength) => Math.sqrt(strength / most));
+}
+
 export class Ear {
   private before: Float32Array[] = [];
   /** How loud the room is. It falls at once and rises slowly, so speech does not count as the room. */
