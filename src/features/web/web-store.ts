@@ -1,9 +1,10 @@
 import { defineStore, storeToRefs } from "pinia";
 import { computed, shallowReactive, shallowRef, watch } from "vue";
 import { useSettingsStore } from "../../lib/settings";
+import { useChatsStore } from "../chat/chats-store";
 import { useProjectStore } from "../project/project-store";
 import { shortAddress } from "./address";
-import { webApi, type Step, type WebEvent } from "./api";
+import { webApi, type AgentStep, type Step, type WebEvent } from "./api";
 
 const KEY = "kraken.web";
 
@@ -28,6 +29,8 @@ export interface WebPage {
   canGoForward: boolean;
   /** Why it does not show. */
   problem: string | null;
+  /** The browser of an agent, and not a page of the user. It is there while that browser is open. */
+  agent?: { chat: string; port: number };
 }
 
 type Saved = Pick<WebPage, "id" | "project" | "profile" | "url" | "title">;
@@ -64,11 +67,16 @@ const fresh = (page: Saved): WebPage => ({
   problem: null,
 });
 
-export const titleOf = (page: WebPage) => (!page.problem && page.title) || shortAddress(page.url) || "New page";
+export const titleOf = (page: WebPage) =>
+  (!page.problem && page.title) || shortAddress(page.url) || (page.agent ? "Agent’s browser" : "New page");
+
+/** The page that shows the browser of a chat. */
+export const agentPageId = (chat: string) => `agent:${chat}`;
 
 /** The pages live in the Rust process. They load when the user first looks at them. */
 export const useWebStore = defineStore("web", () => {
   const settings = useSettingsStore();
+  const chats = useChatsStore();
   const saved = readSaved();
   const all = shallowReactive(new Map(saved.pages.map((page) => [page.id, fresh(page)])));
   /** The page in front of each project. */
@@ -102,9 +110,13 @@ export const useWebStore = defineStore("web", () => {
   const opened = new Map<string, Promise<boolean>>();
 
   watch([all, activeIds, added, chosen], () => {
+    // The browser of an agent ends with the app.
+    const isLasting = (id: string) => !all.get(id)?.agent;
     const kept: SavedWeb = {
-      pages: [...all.values()].map(({ id, project, profile, url, title }) => ({ id, project, profile, url, title })),
-      active: [...activeIds],
+      pages: [...all.values()]
+        .filter(({ id }) => isLasting(id))
+        .map(({ id, project, profile, url, title }) => ({ id, project, profile, url, title })),
+      active: [...activeIds].filter(([, id]) => isLasting(id)),
       profiles: added.value,
       chosen: [...chosen],
     };
@@ -114,6 +126,32 @@ export const useWebStore = defineStore("web", () => {
   function update(id: string, change: Partial<WebPage>) {
     const page = all.get(id);
     if (page) all.set(id, { ...page, ...change });
+  }
+
+  /** What an agent opened. The chats tell which of them have a browser now. */
+  watch(
+    () => chats.allChats().flatMap(({ id, project, browser }) => (browser ? [{ id, project, port: browser }] : [])),
+    (open) => {
+      const ids = new Set(open.map(({ id }) => agentPageId(id)));
+      for (const page of [...all.values()]) if (page.agent && !ids.has(page.id)) forget(page);
+      for (const { id: chat, project, port } of open) {
+        const id = agentPageId(chat);
+        const page = all.get(id) ?? fresh({ id, project, profile: null, url: "", title: "" });
+        if (page.agent?.port === port && page.project === project) continue;
+        all.set(id, { ...page, project, canGoBack: true, canGoForward: true, agent: { chat, port } });
+        // Else the view would be empty while there is something to see.
+        if (!activeIds.has(project) && !aside.has(id)) activeIds.set(project, id);
+      }
+    },
+  );
+
+  /** What the live picture of an agent's browser says about its page. */
+  const tellAgent = (id: string, url: string, title: string) => update(id, { url, title, problem: null });
+
+  async function stepAgent(id: string, port: number, step: AgentStep) {
+    update(id, { problem: null, isLoading: true });
+    await webApi.stepAgent(port, step).catch((reason) => update(id, { problem: String(reason) }));
+    update(id, { isLoading: false });
   }
 
   const fail = (id: string) => (reason: unknown) => update(id, { problem: String(reason), isLoading: false });
@@ -137,6 +175,8 @@ export const useWebStore = defineStore("web", () => {
   }
 
   async function go(id: string, url: string) {
+    const { agent } = all.get(id) ?? {};
+    if (agent) return stepAgent(id, agent.port, { type: "go", url });
     update(id, { url, problem: null, isLoading: true });
     probe(id, url);
     try {
@@ -149,7 +189,7 @@ export const useWebStore = defineStore("web", () => {
   /** Before a page is shown for the first time since the start. */
   async function load(id: string) {
     const page = all.get(id);
-    if (!page?.url || opened.has(id)) return;
+    if (!page?.url || page.agent || opened.has(id)) return;
     update(id, { isLoading: true });
     probe(id, page.url);
     try {
@@ -162,6 +202,7 @@ export const useWebStore = defineStore("web", () => {
 
   async function step(id: string, step: Step) {
     const page = all.get(id);
+    if (page?.agent) return stepAgent(id, page.agent.port, { type: step });
     if (!page?.url) return;
     if (page.problem && step === "reload") return go(id, page.url);
     if (page.problem && step === "back") {
@@ -229,10 +270,19 @@ export const useWebStore = defineStore("web", () => {
   async function close(id: string) {
     const page = all.get(id);
     if (!page) return;
-    leaveCenter(page);
-    all.delete(id);
-    aside.delete(id);
+    if (page.agent) {
+      await webApi.closeAgent(page.agent.port);
+      // The agent opens it again when it needs it.
+      return chats.dropBrowser(page.agent.chat);
+    }
+    forget(page);
     await leave(id);
+  }
+
+  function forget(page: WebPage) {
+    leaveCenter(page);
+    all.delete(page.id);
+    aside.delete(page.id);
   }
 
   /** Closes what the Rust process has of a page. */
@@ -254,7 +304,7 @@ export const useWebStore = defineStore("web", () => {
     const project = openPath.value;
     if (!project) return;
     chosen.set(project, id);
-    if (!page || page.profile === id) return;
+    if (!page || page.agent || page.profile === id) return;
     // The engine cannot change it in a page that is there, so a new one takes its place in the list.
     const next = fresh({ id: crypto.randomUUID(), project, profile: id, url: page.url, title: page.title });
     const rows = [...all.values()].map((row) => (row.id === page.id ? next : row));
@@ -307,7 +357,7 @@ export const useWebStore = defineStore("web", () => {
   const report = (error: unknown) => console.error("Could not hide a page.", error);
   // Here, because the view can be gone before it looks again.
   const inCenter = computed(() => (isShown.value ? active.value?.id : null));
-  const hide = (_: unknown, id?: string | null) => void (id && webApi.hide(id).catch(report));
+  const hide = (_: unknown, id?: string | null) => void (id && opened.has(id) && webApi.hide(id).catch(report));
   watch(inCenter, hide, { flush: "sync" });
   watch(besideId, hide, { flush: "sync" });
   // After a reload of the app's own page, one can still lie above it.
@@ -324,6 +374,9 @@ export const useWebStore = defineStore("web", () => {
     besidePages: computed(() =>
       [...all.values()].filter(({ id, project }) => project === openPath.value && aside.has(id)),
     ),
+    tellAgent,
+    showAgentTab: (id: string, port: number, tab: string) => stepAgent(id, port, { type: "showTab", tab }),
+    closeAgentTab: (id: string, port: number, tab: string) => stepAgent(id, port, { type: "closeTab", tab }),
     profiles,
     profileOf,
     useProfile,
@@ -342,7 +395,8 @@ export const useWebStore = defineStore("web", () => {
     close,
     /** For a project that leaves the list. */
     closeAll: async (project: string) => {
-      const own = [...all.values()].filter((page) => page.project === project);
+      // The browser of an agent closes with its chat.
+      const own = [...all.values()].filter((page) => page.project === project && !page.agent);
       await Promise.all(own.map(({ id }) => close(id)));
     },
   };

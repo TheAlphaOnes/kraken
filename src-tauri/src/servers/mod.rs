@@ -172,6 +172,12 @@ impl Servers {
         browsers.iter().filter_map(Weak::upgrade).for_each(|browser| browser.close());
     }
 
+    /// The browser of a chat that shows its picture at this port.
+    fn browser_at(&self, port: u16) -> Option<Arc<Browser>> {
+        let browsers: Vec<_> = self.browsers.lock().unwrap_or_else(PoisonError::into_inner).iter().filter_map(Weak::upgrade).collect();
+        browsers.into_iter().find(|browser| browser.is_at(port))
+    }
+
     fn forget(&self, id: &str) {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
     }
@@ -523,6 +529,22 @@ pub async fn browser_settings(app: AppHandle) -> Result<browser::Settings, Strin
 pub async fn browser_change(app: AppHandle, settings: browser::Settings) -> Result<(), String> {
     let home = home(&app)?;
     slowly(move || settings.save(&home)).await
+}
+
+/// The user steers the browser of an agent.
+#[tauri::command]
+pub async fn browser_step(servers: State<'_, Servers>, port: u16, step: browser::Step) -> Result<(), String> {
+    let browser = servers.browser_at(port).ok_or("The browser of the agent has closed.")?;
+    slowly(move || browser.step(&step)).await
+}
+
+/// One that has closed already is no error.
+#[tauri::command]
+pub async fn browser_close(servers: State<'_, Servers>, port: u16) -> Result<(), String> {
+    if let Some(browser) = servers.browser_at(port) {
+        browser.close();
+    }
+    Ok(())
 }
 
 /// Also removes its values and its sign-in.

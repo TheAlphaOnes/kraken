@@ -99,7 +99,7 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
         throw new Error(
           "Only pages of this computer can be shown, such as http://localhost:3000. Give the user a link instead.",
         );
-      const known = web.besidePages.find((other) => other.url === url.href);
+      const known = web.besidePages.find((other) => other.url === url.href && !other.agent);
       let id = known?.id ?? "";
       await spaces.show(
         "web",

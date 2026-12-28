@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Gear, Refresh, User, UserAdd } from "reicon-vue";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Gear, RecordCircle3, Refresh, User, UserAdd } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import { hasKeys, leavesFocus } from "../../ui/beside";
@@ -9,14 +9,16 @@ import { isCovered } from "../../ui/covers";
 import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
 import IconButton from "../../ui/IconButton.vue";
 import WelcomeBanner from "../../ui/WelcomeBanner.vue";
+import { useChatsStore } from "../chat/chats-store";
 import { useProjectStore } from "../project/project-store";
 import { shortAddress, toAddress } from "./address";
 import { webApi } from "./api";
+import AgentScreen from "./AgentScreen.vue";
 import { useWebStore } from "./web-store";
 
 /** With an id, it shows only that page, in the right sidebar. */
 const { only } = defineProps<{ only?: string }>();
-const emit = defineEmits<{ manage: [] }>();
+const emit = defineEmits<{ manage: []; chat: [id: string] }>();
 
 const LOOK_EVERY = 1000;
 
@@ -35,6 +37,13 @@ const typed = shallowRef("");
 const isTyping = shallowRef(false);
 /** Of a button here, and not of the page. */
 const failure = shallowRef<string | null>(null);
+
+/** The page is the browser of an agent. */
+const agent = computed(() => active.value?.agent);
+const chats = useChatsStore();
+const chat = computed(() => (agent.value ? chats.chatOf(agent.value.chat) : null));
+const screen = useTemplateRef("screen");
+const chatButton = useTemplateRef<HTMLButtonElement>("chatButton");
 
 const hasPage = computed(() => !!active.value?.url);
 const message = computed(() => active.value?.problem ?? failure.value);
@@ -59,7 +68,11 @@ const choices = computed<MenuItem[]>(() => [
     icon: id === profile.value.id ? Check : User,
     run: () => void store.useProfile(id, active.value).catch(tell),
   })),
-  { label: "New profile", icon: UserAdd, run: () => void store.useProfile(store.addProfile(), active.value).catch(tell) },
+  {
+    label: "New profile",
+    icon: UserAdd,
+    run: () => void store.useProfile(store.addProfile(), active.value).catch(tell),
+  },
   { label: "Manage profiles", icon: Gear, run: manage },
 ]);
 
@@ -87,6 +100,7 @@ watch(
   (id) => {
     failure.value = null;
     if (!id) return;
+    if (agent.value) return;
     if (hasPage.value) void store.load(id);
     else void toField();
   },
@@ -98,7 +112,8 @@ function enter() {
   isTyping.value = false;
   typed.value = url;
   field.value?.blur();
-  isEntering = true;
+  if (agent.value) screen.value?.focus();
+  else isEntering = true;
   if (!active.value) store.create(url, !!only);
   else void store.go(active.value.id, url);
 }
@@ -125,7 +140,8 @@ function handleKey(code: string): boolean {
 }
 
 function handleShortcut(event: KeyboardEvent) {
-  if (!hasMainModifier(event) || event.altKey || event.shiftKey || !isShown.value || !hasKeys(root.value, event)) return;
+  if (!hasMainModifier(event) || event.altKey || event.shiftKey || !isShown.value || !hasKeys(root.value, event))
+    return;
   if (!handleKey(event.code)) return;
   event.preventDefault();
   event.stopPropagation();
@@ -153,7 +169,8 @@ function follow() {
   if (isAsking || !room.value) return;
   const page = active.value;
   const box = room.value.getBoundingClientRect();
-  const isWanted = isShown.value && page?.url && !page.problem && box.width > 0 && !isCovered(box, room.value);
+  const isWanted =
+    isShown.value && page?.url && !page.agent && !page.problem && box.width > 0 && !isCovered(box, room.value);
   const next = isWanted ? [page.id, box.x, box.y, box.width, box.height].join(" ") : "";
   // The view slides in. The page comes when it is there, and then stays with it.
   const isStill = next === last;
@@ -186,7 +203,7 @@ onMounted(() => {
   window.addEventListener("keydown", handleShortcut, { capture: true });
   frame = requestAnimationFrame(follow);
   timer = window.setInterval(() => isShown.value && active.value && void store.look(active.value.id), LOOK_EVERY);
-  if (!hasPage.value && !leavesFocus(root.value)) void toField();
+  if (!hasPage.value && !agent.value && !leavesFocus(root.value)) void toField();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleShortcut, { capture: true });
@@ -241,6 +258,20 @@ onBeforeUnmount(() => {
         />
       </form>
       <button
+        v-if="agent"
+        ref="chatButton"
+        type="button"
+        class="profile"
+        :title="`Go to the chat “${chat?.title || 'New chat'}”`"
+        :aria-label="`Go to the chat “${chat?.title || 'New chat'}”`"
+        @click="emit('chat', agent.chat)"
+      >
+        <RecordCircle3 :size="14" aria-hidden="true" />
+        <!-- The sidebar has no room for it, and stands beside the chat. -->
+        <span v-if="!only" class="profile-name">{{ chat?.title || "New chat" }}</span>
+      </button>
+      <button
+        v-else
         ref="profileButton"
         type="button"
         class="profile"
@@ -265,7 +296,20 @@ onBeforeUnmount(() => {
       <span v-if="active?.isLoading" class="progress" role="progressbar" aria-label="Loading" data-progress />
     </header>
     <div ref="room" class="room">
-      <p v-if="message" class="problem" role="alert">
+      <template v-if="active && agent">
+        <p v-if="message" class="problem" role="alert">{{ message }}</p>
+        <AgentScreen
+          :key="active.id"
+          ref="screen"
+          :port="agent.port"
+          @gone="chats.dropBrowser(agent.chat)"
+          @told="(url, title) => active && store.tellAgent(active.id, url, title)"
+          @show-tab="active && store.showAgentTab(active.id, agent.port, $event)"
+          @close-tab="active && store.closeAgentTab(active.id, agent.port, $event)"
+          @leave="chatButton?.focus()"
+        />
+      </template>
+      <p v-else-if="message" class="problem" role="alert">
         <strong v-if="active?.url">{{ shortAddress(active.url) }}</strong>
         {{ message }}
       </p>
@@ -389,6 +433,14 @@ onBeforeUnmount(() => {
   flex: 1;
   place-items: center;
   min-height: 0;
+}
+
+.room:has(> .agent-screen) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.agent-screen {
+  grid-row: 2;
 }
 
 .problem {

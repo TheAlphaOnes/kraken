@@ -5,7 +5,7 @@ import { useDrawingsStore } from "../../features/diagrams/drawings-store";
 import { useOpenFilesStore } from "../../features/editor/open-files-store";
 import { baseName, useProjectStore } from "../../features/project/project-store";
 import { titleOf as terminalTitle, useTerminalsStore } from "../../features/terminal/terminals-store";
-import { titleOf as pageTitle, useWebStore } from "../../features/web/web-store";
+import { agentPageId, titleOf as pageTitle, useWebStore } from "../../features/web/web-store";
 import type { ViewId } from "../views";
 import { SIDE_APPS, homeOf, sideApp, type SideAppId } from "./side-apps";
 
@@ -199,6 +199,16 @@ export const useSpacesStore = defineStore("spaces", () => {
     }
   }
 
+  /** The browser of an agent, beside its chat. */
+  function showAgentBrowser(chat: string): Promise<void> {
+    const id = agentPageId(chat);
+    return show(
+      "web",
+      () => web.setAside(id),
+      () => id,
+    );
+  }
+
   async function showChanges(): Promise<void> {
     isQuiet = true;
     await open("changes").finally(() => (isQuiet = false));
@@ -347,6 +357,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     inCenter,
     open,
     show,
+    showAgentBrowser,
     showChanges,
     goBack,
     close,

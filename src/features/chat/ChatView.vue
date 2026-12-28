@@ -40,7 +40,6 @@ import {
 import Composer from "./composer/Composer.vue";
 import { useDraftStore } from "./composer/draft-store";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
-import BrowserPage from "./BrowserPage.vue";
 import EditingNote from "./EditingNote.vue";
 import FindInChat from "./FindInChat.vue";
 import MessageMarks from "./MessageMarks.vue";
@@ -76,9 +75,9 @@ const {
   readMention: (mention: Mention) => Promise<Mention>;
 }>();
 
-const emit = defineEmits<{ openUsage: []; openChanges: []; openTask: [key: string] }>();
+const emit = defineEmits<{ openUsage: []; openChanges: []; openTask: [key: string]; openBrowser: [] }>();
 
-const { project, folder, doubts } = storeToRefs(useProjectStore());
+const { project, openPath, folder, doubts } = storeToRefs(useProjectStore());
 /** The branch, the changes and the trust that the app knows are those of the open chat. */
 const isInFolder = computed(() => (chat.worktree ?? chat.project) === folder.value);
 
@@ -116,7 +115,6 @@ const pages = isAside
   ? shallowReactive({
       shownSubagent: null as string | null,
       isManagingSubagents: false,
-      isBrowserShown: false,
       isResuming: false,
     })
   : chats;
@@ -404,13 +402,6 @@ function startNew() {
     :chat="chat"
     @close="pages.isManagingSubagents = false"
   />
-  <BrowserPage
-    v-else-if="chat.browser && pages.isBrowserShown"
-    :port="chat.browser"
-    :chat-title="chat.title"
-    @close="pages.isBrowserShown = false"
-    @gone="chat.browser = undefined"
-  />
   <EarlierSessions
     v-else-if="pages.isResuming && chat.messages.length === 0"
     data-glide="center"
@@ -530,7 +521,12 @@ function startNew() {
           @run="chats.runIdleRule(chat.id)"
           @close="composer?.focus()"
         />
-        <button v-if="chat.browser" type="button" class="browser" @click="pages.isBrowserShown = true">
+        <button
+          v-if="chat.browser && chat.project === openPath"
+          type="button"
+          class="browser"
+          @click="emit('openBrowser')"
+        >
           <Globe :size="14" aria-hidden="true" />
           Browser
         </button>
