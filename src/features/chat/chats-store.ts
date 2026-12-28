@@ -3,15 +3,25 @@ import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { notify, showCount } from "../../lib/notify";
 import { useSettingsStore } from "../../lib/settings";
-import { krakenOf } from "../project/kraken-api";
+import { chatFilesOf, krakenOf } from "../project/kraken-api";
 import { gitOf, sumOf, type Earlier } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { agentApi } from "./agents/api";
 import { useLimitsStore } from "./agents/limits-store";
-import { releasePreview } from "./attachments";
-import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession, type IdleRule } from "./chat-file";
+import { releasePreview, relocate } from "./attachments";
+import {
+  chatLines,
+  readHeader,
+  readMessages,
+  replaceHeader,
+  storeFiles,
+  toText,
+  writeChat,
+  type AgentSession,
+  type IdleRule,
+} from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
 import { recalledMessages } from "./recall";
 import { useWorktreesStore } from "./worktrees-store";
@@ -253,13 +263,18 @@ export const useChatsStore = defineStore("chats", () => {
   let last: Promise<unknown> = Promise.resolve();
   /** A save that works takes back only this, and not what went wrong elsewhere. */
   let fileProblem: string | null = null;
-  function inOrder(work: () => Promise<void>): Promise<void> {
-    const next = last.then(work).catch((reason) => {
-      fileProblem = reason instanceof Error ? reason.message : String(reason);
-      error.value = fileProblem;
-    });
-    last = next;
+  /** Rejects when the work fails. */
+  function inTurn(work: () => Promise<void>): Promise<void> {
+    const next = last.then(work);
+    last = next.catch(() => undefined);
     return next;
+  }
+  function inOrder(work: () => Promise<void>): Promise<void> {
+    return inTurn(work).catch((reason) => report(reason instanceof Error ? reason.message : String(reason)));
+  }
+  function report(problem: string): void {
+    fileProblem = problem;
+    error.value = problem;
   }
 
   function save(id: string): Promise<void> {
@@ -269,13 +284,17 @@ export const useChatsStore = defineStore("chats", () => {
       const chat = all.get(id);
       if (!chat || !chat.isLoaded || chat.messages.length === 0) return;
       const start = performance.now();
-      await filesOf(chat.project).write(
-        id,
-        await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
+      const { inline, problem } = await storeFiles({ project: chat.project, chat: id }, () =>
+        all.has(id) ? [...chat.messages, ...chat.queue] : [],
       );
+      // Deleted meanwhile, or its messages left the memory.
+      if (all.get(id) !== chat || !chat.isLoaded) return;
+      const lines = chatLines({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue, inline);
+      await filesOf(chat.project).write(id, toText(lines));
       saveTime = performance.now() - start;
       chat.isSaved = true;
-      if (error.value === fileProblem) error.value = null;
+      if (problem) report(problem);
+      else if (error.value === fileProblem) error.value = null;
     });
   }
 
@@ -286,7 +305,8 @@ export const useChatsStore = defineStore("chats", () => {
         window.setTimeout(() => void save(id), Math.max(SAVE_DELAY, saveTime * SAVE_REST)),
       );
   }
-  beforeLeaving(() => Promise.all([...timers.keys()].map(save)));
+  // Also waits for a save that is going on.
+  beforeLeaving(() => Promise.all([...timers.keys()].map(save)).then(() => last));
 
   const loaded = new Set<string>();
 
@@ -325,7 +345,8 @@ export const useChatsStore = defineStore("chats", () => {
 
   async function loadMessages(chat: Chat): Promise<void> {
     if (chat.isLoaded) return;
-    const { messages, queue } = readMessages((await filesOf(chat.project).read(chat.id)).text);
+    const home = { project: chat.project, chat: chat.id };
+    const { messages, queue } = readMessages((await filesOf(chat.project).read(chat.id)).text, home);
     if (chat.isLoaded) return; // Asked for twice.
     chat.messages = messages;
     chat.queue = queue;
@@ -480,12 +501,20 @@ export const useChatsStore = defineStore("chats", () => {
       const end = from ? chat.messages.findIndex((message) => message.id === from) + 1 : chat.messages.length;
       const now = Date.now();
       const { title, project, setup, worktree, cleared } = chat;
+      // Its files are stored first, so that they can be copied.
+      await save(id);
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
-      const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
+      const copy = crypto.randomUUID();
+      const text = await writeChat(header, chat.messages.slice(0, end));
+      const { messages } = readMessages(text, { project, chat: copy });
+      await inTurn(async () => {
+        if (all.get(id) !== chat || chat.project !== project) throw new Error("It was deleted or moved meanwhile.");
+        if (messages.length > 0) await chatFilesOf(project, id).copy(project, copy);
+      });
       // One without messages gets its name from the first one.
       const known = messages.length > 0 ? { ...header, messages, cleared, branchOf: title } : {};
-      const created = add(project, { ...known, worktree, setup: { ...setup } });
+      const created = add(project, { id: copy, ...known, worktree, setup: { ...setup } });
       open(created.id);
       await save(created.id);
     } catch (reason) {
@@ -634,21 +663,29 @@ export const useChatsStore = defineStore("chats", () => {
     const from = chat.project;
     disconnect(id);
     await save(id);
-    const moved = last.then(async () => {
-      if (chat.isSaved) {
-        const { text } = await filesOf(from).read(id);
-        const header = readHeader(text.split("\n")[0] ?? null);
-        if (!header) throw new Error("The file of this chat is damaged.");
-        // The agent keeps its session with the old folder. A new one gets the messages.
-        const next = replaceHeader(text, { ...header, session: undefined, worktree: undefined });
-        await filesOf(project).write(id, next);
-        try {
+    const moved = inTurn(async () => {
+      // Before the old ones go.
+      await chatFilesOf(from, id).copy(project, id);
+      try {
+        if (chat.isSaved) {
+          const { text } = await filesOf(from).read(id);
+          const header = readHeader(text.split("\n")[0] ?? null);
+          if (!header) throw new Error("The file of this chat is damaged.");
+          // The agent keeps its session with the old folder. A new one gets the messages.
+          const next = replaceHeader(text, { ...header, session: undefined, worktree: undefined });
+          await filesOf(project).write(id, next);
           await filesOf(from).trash(id);
-        } catch (reason) {
-          // It must not be in both.
-          await filesOf(project).trash(id);
+        }
+      } catch (reason) {
+        if ((await filesOf(from).list()).some(({ name }) => name === id)) {
+          // It must not be in both. There can be nothing to take back.
+          await filesOf(project)
+            .trash(id)
+            .catch((also) => console.error("Could not take back the moved chat.", also));
           throw reason;
         }
+        // The chat is gone from the old project, so it has moved. Only its old files are left.
+        report(String(reason));
       }
       Object.assign(chat, {
         project,
@@ -657,8 +694,14 @@ export const useChatsStore = defineStore("chats", () => {
         session: undefined,
         context: undefined,
       });
+      const draft = drafts.draftOf(id).attachments;
+      for (const message of [...chat.messages, ...chat.queue]) {
+        if (message.role === "user") message.attachments.forEach((item) => relocate(item, project, id));
+      }
+      draft.value.forEach((item) => relocate(item, project, id));
+      // So that the draft is kept with the new place.
+      draft.value = [...draft.value];
     });
-    last = moved.catch(() => undefined);
     // A message that is sent meanwhile waits for it.
     making.set(id, moved);
     try {
@@ -694,7 +737,11 @@ export const useChatsStore = defineStore("chats", () => {
     // After a save that is still going on, which may create the file.
     void inOrder(async () => {
       const files = filesOf(project);
-      if ((await files.list()).some(({ name }) => name === id)) await files.trash(id);
+      // A chat that was deleted during its first save has files and no chat file.
+      const hasStored = [...chat.messages, ...chat.queue].some(
+        (message) => message.role === "user" && message.attachments.some(({ stored }) => stored),
+      );
+      if (hasStored || (await files.list()).some(({ name }) => name === id)) await files.trash(id);
       if (!worktree) return;
       await gitOf(project)
         .removeWorktree(worktree)
