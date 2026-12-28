@@ -51,9 +51,7 @@ const LOOK: &str = r#"while [ $# -ge 3 ]; do
   shift 3
 done
 wait"#;
-/// How long it goes on without a connection, such as while this computer sleeps. It ends at once when the app closes.
-const KEEP: &str = "24h";
-/// The same for a terminal, which goes on when the app ends in a way that nobody expected.
+/// How long a terminal goes on without a connection. It also does when the app ends in a way that nobody expected.
 const KEEP_TERMINAL: &str = "2h";
 /// An agent can take seconds to tell whether it is signed in.
 const LOOK_TIME: Duration = Duration::from_secs(40);
@@ -64,7 +62,7 @@ const OWN_VARIABLES: &str = "KRAKEN*";
 pub fn command<'a>(place: &Place, root: &Path, program: &str, names: impl Iterator<Item = &'a str>) -> Result<Command, String> {
     let inside = root.strip_prefix(&place.top).map_err(|_| "This folder is not in the worktree.".to_owned())?;
     hop::check_name(&place.machine)?;
-    let mut command = hop::command(&["exec", "--keep", KEEP, "--env", OWN_VARIABLES])?;
+    let mut command = hop::command(&["exec", "--keep", hop::KEEP, "--env", OWN_VARIABLES])?;
     for name in names {
         command.args(["--env", name]);
     }

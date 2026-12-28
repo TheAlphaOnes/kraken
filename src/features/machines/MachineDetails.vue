@@ -220,7 +220,7 @@ async function remove() {
 }
 
 .about,
-.missing {
+.missing .grow {
   color: var(--text-tertiary);
 }
 

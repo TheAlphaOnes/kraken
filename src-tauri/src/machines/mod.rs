@@ -6,7 +6,7 @@ pub mod hop;
 pub mod places;
 pub mod start;
 
-use std::{path::PathBuf, process::Command, sync::PoisonError, thread};
+use std::{path::{Path, PathBuf}, process::Command, sync::PoisonError, thread};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -106,12 +106,16 @@ pub struct PlaceInfo {
 /// Call it once, at the start.
 pub fn restore(app: &AppHandle) -> Result<(), String> {
     places::restore(&config_folder(app)?)?;
-    // What could not be removed last time.
-    let left: Vec<_> = places::all().into_iter().filter(|place| place.is_left).collect();
+    clear_left(|_| true);
+    Ok(())
+}
+
+/// Removes what could not be removed when its machine did not answer.
+fn clear_left(answers: impl Fn(&str) -> bool) {
+    let left: Vec<_> = places::all().into_iter().filter(|place| place.is_left && answers(&place.machine)).collect();
     if !left.is_empty() {
         thread::spawn(move || left.iter().for_each(clear));
     }
-    Ok(())
 }
 
 /// The worktree is gone, so its folder on the machine goes too. When the machine does not answer, at a later start.
@@ -129,7 +133,7 @@ fn clear(place: &Place) {
     if !places::all().contains(place) {
         return;
     }
-    if let Err(error) = mirror::leave(place).and_then(|()| places::forget(place)) {
+    if let Err(error) = stop_all(place).and_then(|()| mirror::leave(place)).and_then(|()| places::forget(place)) {
         eprintln!("the folder of a chat is still on {}: {error}", place.machine);
     }
 }
@@ -157,7 +161,12 @@ pub async fn machine_states() -> Result<Vec<MachineState>, String> {
         #[serde(default)]
         machines: Vec<MachineState>,
     }
-    far(|| Ok(hop::read::<Status>(&["status", "--json"])?.machines)).await
+    far(|| {
+        let machines = hop::read::<Status>(&["status", "--json"])?.machines;
+        clear_left(|name| machines.iter().any(|machine| machine.online && machine.name == name));
+        Ok(machines)
+    })
+    .await
 }
 
 /// What it is, and which agents work there.
@@ -236,25 +245,45 @@ pub async fn machine_remove(machine: String) -> Result<(), String> {
     .await
 }
 
+/// What this computer started there.
+#[derive(Debug, Deserialize)]
+struct Session {
+    id: String,
+    #[serde(default)]
+    command: Vec<String>,
+    #[serde(default)]
+    dir: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    started: String,
+}
+
+fn running(machine: &str) -> Result<impl Iterator<Item = Session>, String> {
+    hop::check_name(machine)?;
+    let all: Option<Vec<Session>> = hop::read(&["jobs", machine, "--json"])?;
+    Ok(all.unwrap_or_default().into_iter().filter(|session| session.state == "running"))
+}
+
+/// An agent goes on there when the connection was lost, and could not be told that its chat left.
+fn stop_all(place: &Place) -> Result<(), String> {
+    let folder = place.folder();
+    for session in running(&place.machine)? {
+        if Path::new(&session.dir).ancestors().any(|dir| dir.ends_with(&folder)) {
+            // It can end by itself in this moment. What does not end shows in the settings.
+            if let Err(error) = hop::run(&["stop", &place.machine, &session.id]) {
+                eprintln!("could not stop {} on {}: {error}", session.id, place.machine);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn machine_jobs(machine: String) -> Result<Vec<Job>, String> {
-    #[derive(Deserialize)]
-    struct Session {
-        id: String,
-        #[serde(default)]
-        command: Vec<String>,
-        #[serde(default)]
-        dir: String,
-        #[serde(default)]
-        state: String,
-        #[serde(default)]
-        started: String,
-    }
     far(move || {
-        hop::check_name(&machine)?;
-        let all: Option<Vec<Session>> = hop::read(&["jobs", &machine, "--json"])?;
-        let running = all.unwrap_or_default().into_iter().filter(|session| session.state == "running").take(MOST_JOBS);
-        Ok(running
+        Ok(running(&machine)?
+            .take(MOST_JOBS)
             .map(|Session { id, command, dir, started, .. }| Job { id, command: spoken(&command), started, folder: dir })
             .collect())
     })

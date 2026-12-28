@@ -10,6 +10,8 @@ use serde_json::Value;
 use crate::{agents::environment, project::program};
 
 pub const PROGRAM: &str = "hop";
+/// How long a command goes on without a connection, such as while this computer sleeps. It ends at once when the app closes.
+pub const KEEP: &str = "24h";
 /// A machine that is asleep does not answer at all.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// Installed programs are not always in the PATH of a service.
@@ -48,8 +50,17 @@ pub fn read<T: DeserializeOwned>(args: &[&str]) -> Result<T, String> {
 
 /// Runs one of our scripts on a machine, in its shared folder. The values go beside the script, never into it.
 pub fn script(machine: &str, script: &str, values: &[&str]) -> Result<Command, String> {
+    script_in(machine, "", script, values)
+}
+
+/// The same, in a folder of the shared one.
+pub fn script_in(machine: &str, folder: &str, script: &str, values: &[&str]) -> Result<Command, String> {
     check_name(machine)?;
-    let mut command = command(&["exec", machine, "--", "/bin/sh", "-c", &format!("{FOLDERS}\n{script}"), "sh"])?;
+    let mut command = command(&["exec", "--keep", KEEP])?;
+    if !folder.is_empty() {
+        command.args(["--dir", folder]);
+    }
+    command.args([machine, "--", "/bin/sh", "-c", &format!("{FOLDERS}\n{script}"), "sh"]);
     command.args(values);
     Ok(command)
 }
