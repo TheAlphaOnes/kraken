@@ -3,8 +3,9 @@ import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vu
 import { Microphone } from "reicon-vue";
 import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
-import { isBusy, useVoiceStore } from "./voice-store";
+import { countWords, isBusy, moodOf, useVoiceStore } from "./voice-store";
 import VoiceBar from "./VoiceBar.vue";
+import VoiceKraken from "./VoiceKraken.vue";
 
 /** What the choices above do: with an example, and with the user's own voice. */
 const settings = useSettingsStore();
@@ -69,6 +70,7 @@ function start() {
       </dd>
     </dl>
     <p v-if="dictation?.problem" class="problem" role="alert">{{ dictation.problem.message }}</p>
+    <VoiceKraken v-if="dictation && isBusy(dictation)" :mood="moodOf(dictation)" :words="countWords(dictation)" />
     <div class="below">
       <VoiceBar v-if="dictation && isBusy(dictation)" :id="ID" :dictation="dictation" @used="root?.focus()" />
       <Button v-else @click="start">
@@ -81,12 +83,11 @@ function start() {
 
 <style scoped>
 .try {
-  --composer-surface: var(--bg-panel);
   margin-block: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-large);
   outline: none;
-  background: var(--composer-surface);
+  background: var(--bg-hover);
   font-size: var(--text-small);
 }
 

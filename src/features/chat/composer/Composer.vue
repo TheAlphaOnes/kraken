@@ -20,8 +20,9 @@ import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import VoiceButton from "../../voice/VoiceButton.vue";
 import { createLiveWords } from "../../voice/live-words";
-import { isBusy, useVoiceStore } from "../../voice/voice-store";
+import { countWords, isBusy, moodOf, useVoiceStore } from "../../voice/voice-store";
 import VoiceBar from "../../voice/VoiceBar.vue";
+import VoiceKraken from "../../voice/VoiceKraken.vue";
 import AttachmentList from "../AttachmentList.vue";
 import {
   attachmentFromFile,
@@ -384,6 +385,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
       </span>
     </div>
     <EditorContent class="editor" :editor="editor" />
+    <VoiceKraken v-if="dictation && isBusy(dictation)" :mood="moodOf(dictation)" :words="countWords(dictation)" />
     <div v-if="dictation && isBusy(dictation)" class="row">
       <VoiceBar :id="chatId" :dictation="dictation" @used="focus" />
       <button type="button" class="send" :aria-label="sendLabel" :title="sendLabel" @click="send">
@@ -457,8 +459,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   position: relative;
   padding: var(--space-2);
   border-radius: 16px;
-  --composer-surface: var(--bg-root);
-  background: var(--composer-surface);
+  background: var(--bg-root);
   box-shadow: var(--shadow-panel);
   transition:
     background-color var(--duration-fast) var(--ease-out),
@@ -467,12 +468,12 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 
 /* The sidebar has the color that it has in the center. */
 [data-beside] .composer {
-  --composer-surface: var(--bg-panel);
+  background: var(--bg-panel);
 }
 
 /* No change on focus. The cursor already shows it. */
 .composer.drop-target {
-  --composer-surface: var(--bg-raised);
+  background: var(--bg-raised);
 }
 
 /* One surface with an open drawer. */

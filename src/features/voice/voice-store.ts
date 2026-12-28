@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { computed, shallowReactive, shallowRef } from "vue";
 import { useSettingsStore } from "../../lib/settings";
 import { voiceApi, type Say, type VoiceFailure } from "./api";
-import { Ear, loudnessOf, toPcm, toWav } from "./ear";
+import { Ear, loudnessOf, tonesOf, toPcm, toWav } from "./ear";
 import { openMicrophone, type Microphone } from "./microphone";
 
 /** About one sentence. It goes when its text is in the message box. */
@@ -55,6 +55,11 @@ const KEY = "kraken.voice.key";
 export const isBusy = (one: Dictation | null) =>
   !!one && (one.isRecording || one.isStarting || (one.turns.length > 0 && !one.problem));
 
+/** What the figure of the kraken shows. */
+export const moodOf = ({ isRecording, isStarting }: Dictation) =>
+  isRecording ? "hears" : isStarting ? "opens" : "writes";
+export const countWords = ({ turns }: Dictation) => turns.reduce((sum, { words }) => sum + words.split(" ").length, 0);
+
 /** From 0 to 1, as the ear hears it. */
 const levelOf = (samples: Float32Array) =>
   Math.max(0, Math.min(1, (20 * Math.log10(loudnessOf(samples) + 1e-6) + 50) / 38));
@@ -73,8 +78,8 @@ export const useVoiceStore = defineStore("voice", () => {
   /** Those that write now, one turn after the other, so that the sentences keep their order. */
   const writing = new Set<string>();
   const recording = computed(() => [...dictations].find(([, one]) => one.isRecording || one.isStarting)?.[0] ?? null);
-  /** Who draws how loud it is. Not reactive, because it changes all the time. */
-  const listeners = new Set<(level: number) => void>();
+  /** Who draws the sound. Not reactive, because it changes all the time. */
+  const listeners = new Set<(bands: number[]) => void>();
 
   let microphone: Microphone | null = null;
   let ear = new Ear();
@@ -143,8 +148,11 @@ export const useVoiceStore = defineStore("voice", () => {
 
   function hear(id: string, samples: Float32Array): void {
     const half = samples.length / 2;
-    for (const part of [samples.subarray(0, half), samples.subarray(half)])
-      for (const listener of listeners) listener(levelOf(part));
+    for (const part of listeners.size > 0 ? [samples.subarray(0, half), samples.subarray(half)] : []) {
+      const level = levelOf(part);
+      const bands = tonesOf(part).map((tone) => tone * level);
+      for (const listener of listeners) listener(bands);
+    }
     const heard = ear.push(samples);
     if (!heard) return;
     if (heard.begins) {
@@ -267,8 +275,8 @@ export const useVoiceStore = defineStore("voice", () => {
     recording,
     dictationOf: (id: string) => dictations.get(id) ?? null,
     writesTo: (id: string, writer: Writer) => void writers.set(id, writer),
-    /** Calls back 20 times a second while it records. Returns how to end that. */
-    onLevel(listener: (level: number) => void) {
+    /** Tells how loud each range of tones is, from 0 to 1, 20 times a second while it records. Returns how to end that. */
+    onSound(listener: (bands: number[]) => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
