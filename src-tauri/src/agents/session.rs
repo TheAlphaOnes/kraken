@@ -247,6 +247,7 @@ mod tests {
         let listener = team.clone();
         let report = Box::new(move |event| listener.pass_on(event));
         let session = Session::open(&driver, &root, std::env::var("KRAKEN_CREDIT").is_ok(), std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_bridge { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
+        team.attach(&session);
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
         let stay = std::env::var("KRAKEN_STAY").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);
         let mut tasks = Vec::new();
