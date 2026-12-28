@@ -3,10 +3,11 @@ import { computed, onMounted, shallowRef } from "vue";
 import Button from "../../ui/Button.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import CopyButton from "../../ui/CopyButton.vue";
+import AgentLogo from "../chat/AgentLogo.vue";
 import { quotePaths } from "../terminal/shell-quote";
 import { useTerminalsStore } from "../terminal/terminals-store";
 import { machineApi, type About, type AgentThere, type Job } from "./api";
-import { useMachinesStore } from "./machines-store";
+import { memoryText, systemName, useMachinesStore } from "./machines-store";
 
 /** One machine: its agents, what runs there, its name and the way out. */
 const { name } = defineProps<{ name: string }>();
@@ -16,25 +17,23 @@ const machines = useMachinesStore();
 const terminals = useTerminalsStore();
 
 const FULL = "hop mode full";
-const SYSTEMS: Record<string, string> = { darwin: "macOS", linux: "Linux", windows: "Windows" };
 const STATES = { ready: "Ready", signedOut: "Not signed in", missing: "Not installed" };
 
-const about = shallowRef<About | null>(null);
+/** What it told before stands there at once, while it is asked again. */
+const about = shallowRef<About | null>(machines.looks.get(name) ?? null);
 const jobs = shallowRef<Job[] | null>(null);
 const problem = shallowRef("");
 const isLooking = shallowRef(false);
 
 const facts = computed(() => {
-  if (!about.value) return isLooking.value ? "Looking for it…" : "Does not answer";
+  if (!about.value) return [];
   const { system, arch, cores, memory, hop } = about.value;
   return [
-    `${SYSTEMS[system] ?? system}, ${arch}`,
-    cores && `${cores} cores`,
-    memory && `${Math.round(memory / 1024 ** 3)} GB memory`,
-    `hop ${hop}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+    { label: "System", value: systemName(system), more: arch },
+    { label: "Processor", value: cores && `${cores} cores` },
+    { label: "Memory", value: memory && memoryText(memory) },
+    { label: "Connection", value: "hop", more: hop },
+  ].filter(({ value }) => value);
 });
 /** Those that work or could work, before the others. */
 const agents = computed(() => [
@@ -47,7 +46,7 @@ async function look() {
   isLooking.value = true;
   problem.value = "";
   try {
-    [about.value, jobs.value] = await Promise.all([machineApi.look(name), machineApi.jobs(name)]);
+    [about.value, jobs.value] = await Promise.all([machines.look(name), machineApi.jobs(name)]);
   } catch (reason) {
     [about.value, jobs.value] = [null, null];
     problem.value = String(reason);
@@ -110,7 +109,15 @@ async function remove() {
   <div>
     <section class="part">
       <div class="state" role="status">
-        <p class="facts">{{ facts }}</p>
+        <dl v-if="facts.length > 0" class="facts">
+          <div v-for="{ label, value, more } in facts" :key="label" class="fact">
+            <dt class="about">{{ label }}</dt>
+            <dd class="value">
+              {{ value }} <span v-if="more" class="about">{{ more }}</span>
+            </dd>
+          </div>
+        </dl>
+        <p v-else class="grow">{{ isLooking ? "Looking for it…" : "Does not answer" }}</p>
         <Button :disabled="isLooking" @click="look">{{ isLooking ? "Looking…" : "Look again" }}</Button>
       </div>
       <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
@@ -131,6 +138,7 @@ async function remove() {
       <p class="note">They use the programs and the logins of that computer.</p>
       <ul class="list">
         <li v-for="agent in agents" :key="agent.id" class="row" :class="{ missing: agent.state === 'missing' }">
+          <AgentLogo :agent="agent.id" :size="18" />
           <span class="grow">{{ agent.name }}</span>
           <span class="about">{{ STATES[agent.state] }}</span>
           <Button v-if="agent.command" :title="agent.command" @click="run(agent)">
@@ -202,7 +210,25 @@ async function remove() {
   gap: var(--space-3);
 }
 
-.facts,
+.facts {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--space-3) calc(var(--space-6) + var(--space-2));
+  min-width: 0;
+  margin: 0;
+}
+
+.value {
+  margin: 2px 0 0;
+  font-size: var(--text-heading);
+  font-weight: 600;
+}
+
+.value .about {
+  font-weight: 400;
+}
+
 .grow {
   flex: 1;
   min-width: 0;
@@ -223,7 +249,7 @@ async function remove() {
 }
 
 .about,
-.missing .grow {
+.missing {
   color: var(--text-tertiary);
 }
 

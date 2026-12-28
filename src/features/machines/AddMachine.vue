@@ -18,6 +18,11 @@ const terminals = useTerminalsStore();
 const INSTALL = "curl -fsSL https://raw.githubusercontent.com/TheAlphaOnes/hop/master/install.sh | sh";
 const SHARE = "hop share --direct --mode full";
 
+const STEPS = [
+  { title: "There, install hop", command: INSTALL },
+  { title: "There, let it show a code", command: SHARE },
+];
+
 const server = shallowRef("");
 const code = shallowRef("");
 const name = shallowRef("");
@@ -94,40 +99,47 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 
       <form class="part" @submit.prevent="add">
         <h2 class="title">Any other computer</h2>
-        <p class="note">Run these two there: one gets hop, the other shows a code. Then paste the code here.</p>
-        <div v-for="command in [INSTALL, SHARE]" :key="command" class="line">
-          <code class="command">{{ command }}</code>
-          <CopyButton :text="command" label="Copy the command" />
-        </div>
-        <p class="note">
-          On Windows,
-          <ExternalLink href="https://github.com/TheAlphaOnes/hop#install">install it another way</ExternalLink>.
-        </p>
-        <div class="line">
-          <input
-            v-model="code"
-            class="field code"
-            type="password"
-            placeholder="hop_…"
-            aria-label="Code from the other computer"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          <input
-            v-model="name"
-            class="field name"
-            type="text"
-            maxlength="40"
-            placeholder="Name (optional)"
-            aria-label="Name for the machine"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <Button type="submit" :disabled="!code.trim() || isAdding">{{ isAdding ? "Adding…" : "Add" }}</Button>
-        </div>
-        <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-        <p v-else class="note">The code works once, for ten minutes. Treat it like a password.</p>
+        <ol class="steps">
+          <li v-for="{ title, command } in STEPS" :key="command" class="step">
+            <p class="what">{{ title }}</p>
+            <div class="line">
+              <code class="command">{{ command }}</code>
+              <CopyButton :text="command" label="Copy the command" />
+            </div>
+            <p v-if="command === INSTALL" class="note">
+              On Windows,
+              <ExternalLink href="https://github.com/TheAlphaOnes/hop#install">install it another way</ExternalLink>.
+            </p>
+          </li>
+          <li class="step">
+            <p class="what">Here, paste the code</p>
+            <div class="line">
+              <input
+                v-model="code"
+                class="field code"
+                type="password"
+                placeholder="hop_…"
+                aria-label="Code from the other computer"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+              />
+              <input
+                v-model="name"
+                class="field name"
+                type="text"
+                maxlength="40"
+                placeholder="Name (optional)"
+                aria-label="Name for the machine"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <Button type="submit" :disabled="!code.trim() || isAdding">{{ isAdding ? "Adding…" : "Add" }}</Button>
+            </div>
+            <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+            <p v-else class="note">The code works once, for ten minutes. Treat it like a password.</p>
+          </li>
+        </ol>
       </form>
 
       <p class="part note">
@@ -142,5 +154,45 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 <style scoped>
 .name {
   flex: 0 1 180px;
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+/* The number stands beside its step. */
+.step {
+  position: relative;
+  min-width: 0;
+  padding-left: 34px;
+  counter-increment: step;
+}
+
+.step::before {
+  content: counter(step);
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg-selected);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.what {
+  margin: 0;
+}
+
+.step .line {
+  margin-top: var(--space-2);
 }
 </style>
