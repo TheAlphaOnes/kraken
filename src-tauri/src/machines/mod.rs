@@ -6,7 +6,7 @@ pub mod hop;
 pub mod places;
 pub mod start;
 
-use std::{path::PathBuf, sync::PoisonError, thread};
+use std::{path::PathBuf, process::Command, sync::PoisonError, thread};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use tauri::{AppHandle, State, async_runtime::spawn_blocking};
 
 use crate::{
     agents::{driver::built_in, environment},
+    dropped_files::DroppedFiles,
     project::{Projects, config_folder, mirror::{self, Brought}, with_root, worktrees},
 };
 use places::Place;
@@ -21,6 +22,7 @@ use places::Place;
 /// In the shared folder of each machine.
 const HOME: &str = "krakencode";
 const FULL: &str = "full";
+const GIVE: &str = r#"mkdir -p "$1" && cd "$1" && tar -xf - && pwd -P"#;
 const LONGEST_COMMAND: usize = 300;
 const MOST_JOBS: usize = 50;
 
@@ -70,9 +72,19 @@ pub struct About {
     cores: Option<u32>,
     #[serde(default)]
     memory: Option<u64>,
-    /// The ones that the app knows, by their id: `ready`, `signedOut` or `missing`.
     #[serde(default)]
-    agents: Vec<(String, String)>,
+    agents: Vec<AgentThere>,
+}
+
+/// One that the app knows.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AgentThere {
+    id: String,
+    name: String,
+    /// `ready`, `signedOut` or `missing`.
+    state: String,
+    /// Signs in to it, or installs it. For a terminal there.
+    command: Option<String>,
 }
 
 /// What this computer started there and still runs.
@@ -156,11 +168,23 @@ pub async fn machine_look(machine: String) -> Result<About, String> {
         let mut about: About = hop::read(&["info", &machine, "--json"])?;
         // In a sandbox, an agent of the user can neither be found nor asked.
         if about.mode == FULL {
-            let wanted = built_in().map(|driver| {
-                let check = driver.login.map(|login| login.check.join(" ")).unwrap_or_default();
-                [driver.id, driver.program, check]
+            let drivers = built_in();
+            let wanted = drivers.each_ref().map(|driver| {
+                let check = driver.login.as_ref().map(|login| login.check.join(" ")).unwrap_or_default();
+                [driver.id.clone(), driver.program.clone(), check]
             });
-            about.agents = start::agents(&machine, &wanted)?;
+            let states = start::agents(&machine, &wanted)?;
+            // In the usual order, because each one is told when it is known.
+            let there = drivers.into_iter().filter_map(|driver| {
+                let (_, state) = states.iter().find(|(id, _)| *id == driver.id)?;
+                let command = match state.as_str() {
+                    "missing" => driver.install_command.map(str::to_owned),
+                    "signedOut" => driver.login.map(|login| login.far_command.unwrap_or(login.command)),
+                    _ => None,
+                };
+                Some(AgentThere { id: driver.id, name: driver.name, state: state.clone(), command })
+            });
+            about.agents = there.collect();
         }
         Ok(about)
     })
@@ -326,6 +350,32 @@ pub async fn machine_send(projects: State<'_, Projects>, worktree: String) -> Re
 pub async fn machine_bring(projects: State<'_, Projects>, worktree: String) -> Result<Brought, String> {
     let folder = projects.root(&worktree)?;
     far(move || places::of(&folder).map_or_else(|| Ok(Brought::default()), |place| mirror::bring(&place))).await
+}
+
+/// Copies a file or a folder that a message names to the machine, beside the worktree. Returns its path there.
+#[tauri::command]
+pub async fn machine_give(
+    projects: State<'_, Projects>,
+    dropped: State<'_, DroppedFiles>,
+    worktree: String,
+    path: PathBuf,
+) -> Result<String, String> {
+    let folder = projects.root(&worktree)?;
+    let place = places::of(&folder).ok_or("This chat works on this computer.")?;
+    let is_in_project = path.canonicalize().is_ok_and(|real| projects.owner(&folder).is_ok_and(|owner| real.starts_with(owner)));
+    if !is_in_project && !dropped.has(&path) {
+        return Err(format!("Attach “{}” again, so that it can be copied to {}.", path.display(), place.machine));
+    }
+    far(move || {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Err("This path has no name.".to_owned()) };
+        let mut pack = Command::new("tar");
+        pack.current_dir(parent).args(["-cf", "-", "--"]).arg(name);
+        let into = format!("{}/files/{}", place.project, worktrees::own_name(parent));
+        let output = mirror::pipe(&mut pack, b"", &mut hop::script(&place.machine, GIVE, &[&into])?)?;
+        let there = String::from_utf8_lossy(&output).trim().to_owned();
+        Ok(format!("{there}/{}", name.to_string_lossy()))
+    })
+    .await
 }
 
 #[cfg(test)]

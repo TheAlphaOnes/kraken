@@ -66,7 +66,7 @@ pub fn driver() -> Driver {
             "CLAUDE_EFFORT",
             "CLAUDE_PID",
         ],
-        login: Some(Login { check: &["auth", "status"], command: "claude auth login".to_owned() }),
+        login: Some(Login { check: &["auth", "status"], command: "claude auth login".to_owned(), far_command: None }),
         install_url: Some("https://code.claude.com/docs/en/setup".to_owned()),
         install_command: Some("curl -fsSL https://claude.ai/install.sh | bash"),
         credit: Credit::ClaudeSettings,

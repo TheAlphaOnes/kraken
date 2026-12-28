@@ -248,6 +248,7 @@ pub fn run() {
             machines::machine_leave,
             machines::machine_send,
             machines::machine_bring,
+            machines::machine_give,
             web_pages::web_open,
             web_pages::web_show,
             web_pages::web_focus,

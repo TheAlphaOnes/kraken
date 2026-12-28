@@ -3,6 +3,7 @@ import { computed, reactive, shallowReactive, shallowRef, toRaw, watch } from "v
 import { beforeLeaving } from "../../lib/leaving";
 import { notify, showCount } from "../../lib/notify";
 import { useSettingsStore } from "../../lib/settings";
+import { useMachinesStore } from "../machines/machines-store";
 import { chatFilesOf, krakenOf } from "../project/kraken-api";
 import { gitOf, sumOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
@@ -86,6 +87,8 @@ export interface Chat {
   worktree?: string;
   /** The first message makes a worktree that begins at this branch. */
   worktreeFrom?: string;
+  /** The machine on which that worktree will be too. */
+  machineTo?: string;
   /** After a limit. The agent goes on by itself then, in milliseconds. */
   goesOnAt?: number;
   idleRule?: IdleRule;
@@ -131,6 +134,9 @@ const KEPT_BEFORE = 2;
 /** After a change, so that what leaves the screen is gone first. */
 const LET_GO_DELAY = 1000;
 
+/** How long the end of a reply waits for the files from a machine. */
+const LAST_FILES_TIME = 20_000;
+
 /** While an agent writes, the chat is saved this often. */
 const SAVE_DELAY = 2000;
 /** And rests this many times as long as a save takes. */
@@ -157,6 +163,7 @@ export const useChatsStore = defineStore("chats", () => {
   const limits = useLimitsStore();
   const worktrees = useWorktreesStore();
   const own = useOwnChats();
+  const machines = useMachinesStore();
   const { openPath, worktree } = storeToRefs(useProjectStore());
 
   const all: Map<string, Chat> = reactive(new Map<string, Chat>());
@@ -521,7 +528,8 @@ export const useChatsStore = defineStore("chats", () => {
   function create(project: string, isHere = false): void {
     const unused = [...all.values()].find((chat) => chat.project === project && isUnused(chat) && !aside.has(chat.id));
     // An empty chat takes the last choices, also one that waited.
-    if (unused) Object.assign(unused, { setup: agents.newSetup(), worktree: undefined, worktreeFrom: undefined });
+    const nowhere = { worktree: undefined, worktreeFrom: undefined, machineTo: undefined };
+    if (unused) Object.assign(unused, { setup: agents.newSetup(), ...nowhere });
     const unsent = unused ? undefined : drafts.takeUnsent(project);
     const chat = unused ?? add(project, unsent ? { id: unsent } : {});
     placed.delete(chat.id);
@@ -710,8 +718,37 @@ export const useChatsStore = defineStore("chats", () => {
       placed.add(id);
       placing.delete(id);
       chat.worktreeFrom = undefined;
+      chat.machineTo = undefined;
       if (chat.worktree !== worktree) settleIn(chat, worktree);
     });
+  }
+
+  /** The agent of this worktree goes on on a machine, or here again without one. It starts anew there. */
+  async function moveToMachine(id: string, machine?: string, force = false): Promise<void> {
+    const chat = all.get(id);
+    const worktree = chat?.worktree;
+    if (!chat || !worktree || !canMove(chat)) return;
+    error.value = null;
+    const neighbors = chatsIn(worktree);
+    if (neighbors.some((other) => !canMove(other))) {
+      error.value = "Another chat works in this worktree. Wait until it is done.";
+      return;
+    }
+    const moved = (async () => {
+      await loadMessages(chat);
+      for (const other of neighbors) disconnect(other.id);
+      if (machine) await machines.place(chat.project, worktree, machine);
+      else await machines.leave(worktree, force);
+      for (const other of neighbors) settleIn(other, worktree);
+    })();
+    making.set(id, moved);
+    try {
+      await moved;
+    } catch (reason) {
+      error.value = `The chat stays where it is. ${String(reason)}`;
+    } finally {
+      making.delete(id);
+    }
   }
 
   function settleIn(chat: Chat, worktree: string | undefined): void {
@@ -722,16 +759,18 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /** Goes on in a new worktree. It begins at the commit that is open here, so that the changes fit when they come along. */
-  async function moveToNew(id: string, commit: string, withChanges: boolean): Promise<void> {
+  async function moveToNew(id: string, commit: string, withChanges: boolean, machine?: string): Promise<void> {
     const chat = all.get(id);
     if (!chat || !canMove(chat)) return;
     error.value = null;
+    chat.machineTo = machine;
     try {
       await loadMessages(chat);
       // Nothing may begin in the old folder meanwhile. When it fails, the session goes on there.
       disconnect(id);
       await makeWorktree(chat, commit, withChanges);
     } catch (reason) {
+      chat.machineTo = undefined;
       error.value = `The chat stays where it is, because the worktree was not made. ${String(reason)}`;
     }
   }
@@ -777,6 +816,7 @@ export const useChatsStore = defineStore("chats", () => {
         project,
         worktree: undefined,
         worktreeFrom: undefined,
+        machineTo: undefined,
         session: undefined,
         context: undefined,
       });
@@ -909,6 +949,7 @@ export const useChatsStore = defineStore("chats", () => {
       later: (event) => {
         note(chat, agent, event);
         if (event.type !== "subagentEnd") return;
+        void machines.bring(chat.worktree);
         dropTasks(chat);
         // The agent has not heard yet of one that the user gave work to, so it leaves with the next reply.
         const ended = subagentsOf(chat).find(({ id }) => id === event.id);
@@ -1015,9 +1056,10 @@ export const useChatsStore = defineStore("chats", () => {
     const known = making.get(chat.id);
     if (known) return known;
     const made = worktrees
-      .make(chat.project, chat.title, from, chat.worktree ?? chat.project, withChanges)
+      .make(chat.project, chat.title, from, chat.worktree ?? chat.project, withChanges, chat.machineTo)
       .then((path) => {
         chat.worktreeFrom = undefined;
+        chat.machineTo = undefined;
         // Deleted meanwhile.
         if (!all.has(chat.id)) return worktrees.discard(chat.project, path);
         settleIn(chat, path);
@@ -1038,17 +1080,23 @@ export const useChatsStore = defineStore("chats", () => {
     await follow(chat, agent, async (signal) => {
       await placing.get(chat.id)?.catch(() => undefined);
       const from = chat.worktree ? undefined : chat.worktreeFrom;
-      // The chat can also be on its way to another folder.
-      if (from || making.has(chat.id)) {
+      const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+      const prepare = async (what: string, work: Promise<void>) => {
         const message = lastReply(chat);
-        if (message) message.preparing = "Making the worktree";
-        const stopped = new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+        if (message) message.preparing = what;
         try {
-          await Promise.race([making.get(chat.id) ?? makeWorktree(chat, from ?? ""), stopped]);
+          await Promise.race([work, stopped]);
         } finally {
           if (message) message.preparing = undefined;
         }
+      };
+      // The chat can also be on its way to another folder.
+      if (from || making.has(chat.id)) {
+        const where = chat.machineTo ? ` on ${chat.machineTo}` : "";
+        await prepare(`Making the worktree${where}`, making.get(chat.id) ?? makeWorktree(chat, from ?? ""));
       }
+      const machine = machines.machineOf(chat.worktree);
+      if (machine && !signal.aborted) await prepare(`Sending your files to ${machine}`, machines.send(chat.worktree));
       // Stopped before the agent began.
       if (signal.aborted) return [];
       return connect(chat).answer(history, {
@@ -1114,6 +1162,7 @@ export const useChatsStore = defineStore("chats", () => {
         hasToLook = false;
         // Tools often end together.
         await new Promise((resolve) => setTimeout(resolve, FILES_DELAY));
+        await machines.bring(chat.worktree);
         const part = message;
         const files = part.status === "working" && part.files && (await compare(part.files));
         if (files && part.status === "working") part.files = files;
@@ -1218,6 +1267,11 @@ export const useChatsStore = defineStore("chats", () => {
       chat.steering = [];
       useWanted(chat);
       closed.delete(chat.id);
+      // A machine that is gone must not hold up the end.
+      await Promise.race([
+        machines.bring(chat.worktree),
+        new Promise((resolve) => setTimeout(resolve, LAST_FILES_TIME)),
+      ]);
       if (message.files) message.files = await compare(message.files);
       if (running.get(chat.id) === abort) running.delete(chat.id);
       chat.isWorking = false;
@@ -1450,6 +1504,7 @@ export const useChatsStore = defineStore("chats", () => {
     const steer = async () => {
       // The reply can have ended meanwhile, and the message went out after it.
       if (running.get(id) !== reply || !chat.queue.includes(next)) return false;
+      await machines.send(chat.worktree);
       return (await connections.get(id)?.connection.steer([...chat.messages, next])) ?? false;
     };
     chat.steering = [...chat.steering, next.id];
@@ -1932,6 +1987,7 @@ export const useChatsStore = defineStore("chats", () => {
     canMove,
     moveTo,
     moveToNew,
+    moveToMachine,
     moveToProject,
     isMoving: (id: string) => making.has(id),
     neighborsOf,

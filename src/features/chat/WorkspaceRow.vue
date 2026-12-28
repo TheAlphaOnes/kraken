@@ -12,8 +12,10 @@ import { useSyncStore } from "../git/sync-store";
 import UnsharedCommits from "../git/UnsharedCommits.vue";
 import { useGitStore } from "../project/git-store";
 import { gitOf, type Commit } from "../project/git-api";
+import { useMachinesStore } from "../machines/machines-store";
 import { useTerminalsStore } from "../terminal/terminals-store";
 import Button from "../../ui/Button.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import IconButton from "../../ui/IconButton.vue";
 import BranchPicker from "./BranchPicker.vue";
 import PlacePicker from "./PlacePicker.vue";
@@ -33,6 +35,7 @@ const { pullRequest } = storeToRefs(useGithubStore());
 
 const worktrees = useWorktreesStore();
 const terminals = useTerminalsStore();
+const machines = useMachinesStore();
 const opening = useOpeningStore();
 /** Those of other projects are not shown here. */
 const openingPull = computed(() => (opening.now?.project === chat.project ? opening.now : null));
@@ -107,6 +110,25 @@ function leaveNeighbor() {
   }
 }
 
+/** The other computer on which the agent works. */
+const machine = computed(() => machines.machineOf(chat.worktree));
+const farNotes = computed(() => machines.notes.get(chat.worktree ?? "") ?? []);
+const farProblem = computed(() => (machine.value ? machines.problems.get(chat.worktree ?? "") : undefined));
+const isTrying = shallowRef(false);
+/** Something can have changed there while the app was closed. */
+async function bring() {
+  if (chat.isWorking || isTrying.value) return;
+  isTrying.value = true;
+  await machines.bring(chat.worktree);
+  isTrying.value = false;
+}
+watch(machine, (machine) => machine && void bring(), { immediate: true });
+const isLeaving = shallowRef(false);
+function leaveMachine() {
+  isLeaving.value = false;
+  void chats.moveToMachine(chat.id, undefined, true);
+}
+
 function chooseBranch(branch: string) {
   if (chat.worktreeFrom) chat.worktreeFrom = branch;
   else void git.look();
@@ -133,6 +155,31 @@ function chooseBranch(branch: string) {
       </div>
       <IconButton small :icon="X" label="Hide" @click="worktrees.notes.delete(chat.worktree!)" />
     </div>
+    <div v-if="farProblem" class="notes neighbor" role="alert">
+      <p>{{ machine }} cannot be reached. The files here are from the last time. {{ farProblem }}</p>
+      <span class="ways">
+        <button type="button" class="quiet way" :disabled="isTrying" @click="bring">
+          {{ isTrying ? "Trying…" : "Try again" }}
+        </button>
+        <button v-if="chats.canMove(chat)" type="button" class="quiet way" @click="isLeaving = true">Go on here</button>
+      </span>
+    </div>
+    <div v-if="farNotes.length > 0" class="notes" role="status">
+      <div>
+        <p v-for="note in farNotes" :key="note">{{ note }}</p>
+      </div>
+      <IconButton small :icon="X" label="Hide" @click="machines.notes.delete(chat.worktree!)" />
+    </div>
+    <ConfirmDialog
+      v-if="isLeaving"
+      title="Go on here?"
+      confirm-label="Go on here"
+      @confirm="leaveMachine"
+      @cancel="isLeaving = false"
+    >
+      What the agent did on {{ machine }} since the last time is lost. Its folder there goes when the machine answers
+      again.
+    </ConfirmDialog>
     <div v-if="failedPull" class="notes" role="alert">
       <p>Pull request #{{ failedPull.number }} did not open. {{ failedPull.reason }}</p>
       <IconButton small :icon="X" label="Hide" @click="opening.failed = null" />
