@@ -23,7 +23,8 @@ const wordOf = (input: Input, key: string) => {
 
 /**
  * The tools of the app for the agents. Keep in step with `src-tauri/src/agents/app_tools.rs`, which describes them.
- * They ask the user nothing, so none may do more than draw, show and add notes.
+ * They ask the user nothing, so none may do more than draw, show and add notes. Commands that the app runs for an
+ * agent ask by themselves and never come here, see `app_tasks.rs`.
  */
 export function setUpAgentTools(activeView: Ref<ViewId>): void {
   const chats = useChatsStore();

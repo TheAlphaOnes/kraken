@@ -1,13 +1,14 @@
 //! What an agent leaves running after the call that started it, such as a server.
 //! Some agents tell about it. For all of them, a look at the processes finds it.
 
+pub mod app;
 pub mod logs;
 mod processes;
 
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -29,6 +30,8 @@ const KEEP_TIME: u64 = 12_000;
 const PATIENCE: Duration = Duration::from_secs(3);
 /// How long the word of the agent is awaited after the processes of a task ended.
 const WORD_TIME: u64 = 10_000;
+/// So many ended tasks of the app stay, for the agent to read.
+const MOST_KEPT: usize = 16;
 /// Not every task prints to a file.
 const MOST_LOOKS: u8 = 3;
 const LONGEST_TITLE: usize = 300;
@@ -155,6 +158,10 @@ struct Shown {
     output: Printed,
     /// Better than nothing, when what it prints cannot be read.
     result: String,
+    /// For one that the app runs itself.
+    app: Option<app::App>,
+    /// Out of the list of the user. The agent can still read it.
+    is_gone: bool,
 }
 
 impl Shown {
@@ -182,12 +189,18 @@ struct State {
     jobs: HashMap<u32, Job>,
     shown: Vec<Shown>,
     last_id: u32,
+    /// The session ends, so that nothing new starts.
+    is_closed: bool,
+    /// Then something of the app's tasks can still run, also after the list is empty.
+    has_run_app: bool,
 }
 
 /// The background tasks of one session of an agent.
 pub struct Tasks {
     state: Mutex<State>,
     report: Arc<dyn Fn(Event) + Send + Sync>,
+    /// A task of the app ended.
+    ended: Condvar,
 }
 
 fn now() -> u64 {
@@ -226,7 +239,7 @@ fn look_after_all() {
 
 impl Tasks {
     pub fn new(agent: u32, mark: String, logs: Option<Logs>, report: Arc<dyn Fn(Event) + Send + Sync>) -> Arc<Self> {
-        let tasks = Arc::new(Self { state: Mutex::new(State { agent, mark, logs, ..State::default() }), report });
+        let tasks = Arc::new(Self { state: Mutex::new(State { agent, mark, logs, ..State::default() }), report, ended: Condvar::new() });
         let mut all = looked_after();
         all.0.push(Arc::downgrade(&tasks));
         if !std::mem::replace(&mut all.1, true) {
@@ -276,19 +289,40 @@ impl Tasks {
             if is_asked {
                 thread::sleep(PATIENCE);
             }
+            // Kept, because one whose parent has ended is not found again.
+            let mut members = Vec::new();
             for is_forced in [false, true] {
-                let members = tasks.state().members_of(&id);
+                members.extend(tasks.reach(&id));
                 processes::end(&members, tasks.state().agent, is_forced);
                 thread::sleep(if is_forced { SETTLE } else { PATIENCE });
             }
             // The user can try once more.
+            members.extend(tasks.reach(&id));
+            let members = processes::living(&members);
             tasks.change(|state| {
-                let members = processes::living(&state.members_of(&id));
                 let Some(shown) = state.shown.iter_mut().find(|shown| shown.task.id == id && shown.is_open()) else { return };
+                // Waiting for it tells how it ended.
+                if shown.app.is_some() && members.is_empty() {
+                    return;
+                }
                 if members.is_empty() && shown.job.is_some() { shown.end(Status::Stopped, now()) } else { shown.task.status = Status::Running }
             });
         });
         Ok(())
+    }
+
+    /// The processes of a task. Those of the app are looked for again, because a look can be seconds old.
+    fn reach(&self, id: &str) -> Vec<Member> {
+        let (mut members, app) = {
+            let state = self.state();
+            let shown = state.shown.iter().find(|shown| shown.task.id == id && shown.is_open());
+            let app = shown.and_then(|shown| shown.app.as_ref());
+            (state.members_of(id), app.map(|app| (app.leader, format!("{}{id}", app::session_mark(&state.mark)))))
+        };
+        if let Some((leader, mark)) = app {
+            members.extend(processes::family(Some(leader), Some(&mark)));
+        }
+        members
     }
 
     /// The last lines that a task printed.
@@ -306,17 +340,28 @@ impl Tasks {
 
     /// The session ends, and nothing that it started stays. Returns what has to end.
     pub fn leave(&self) -> Leftover {
-        if !self.state().has_to_look() {
-            return Leftover::default();
-        }
+        let (mark, leaders) = {
+            let mut state = self.state();
+            state.is_closed = true;
+            if !state.has_to_look() && !state.has_run_app {
+                return Leftover::default();
+            }
+            let open = state.shown.iter().filter(|shown| shown.is_open());
+            let leaders: Vec<_> = open.filter_map(|shown| Some(shown.app.as_ref()?.leader)).collect();
+            (state.has_run_app.then(|| app::session_mark(&state.mark)), leaders)
+        };
+        // Also what left the group of its task, such as a server that put itself in the background.
+        let mut app = mark.map_or_else(Vec::new, |mark| processes::marked(&mark));
+        app.extend(leaders.into_iter().flat_map(|leader| processes::family(Some(leader), None)));
         let machine = Machine::look();
-        self.change(|state| {
+        let left = self.change(|state| {
             let now = now();
             if let Some(machine) = &machine {
                 state.look(machine, now);
             }
             let jobs = state.jobs.values().filter(|job| job.is_task != Some(false));
-            let left = Leftover { members: jobs.flat_map(|job| job.members.clone()).collect(), agent: state.agent };
+            let members = jobs.flat_map(|job| job.members.clone()).chain(app).collect();
+            let left = Leftover { members, agent: state.agent };
             state.shown.iter_mut().filter(|shown| shown.is_open()).for_each(|shown| {
                 shown.task.status = Status::Stopping;
                 shown.end(Status::Stopped, now);
@@ -325,7 +370,9 @@ impl Tasks {
             state.jobs.clear();
             processes::end(&left.members, left.agent, false);
             left
-        })
+        });
+        self.ended.notify_all();
+        left
     }
 
     /// Nothing is told about this session any more.
@@ -360,7 +407,8 @@ impl Follower {
         let tasks = self.tasks.upgrade()?;
         let state = tasks.state();
         let shown = state.shown.iter().find(|shown| shown.task.id == self.id)?;
-        Some((shown.task.title.clone(), shown.task.started_at))
+        let command = shown.app.as_ref().map_or(&shown.task.title, |app| &app.command);
+        Some((command.clone(), shown.task.started_at))
     }
 
     pub fn next(&mut self) -> Result<Next, String> {
@@ -413,11 +461,11 @@ impl Leftover {
 
 impl State {
     fn has_to_look(&self) -> bool {
-        !self.runs.is_empty() || !self.shown.is_empty() || self.jobs.values().any(|job| job.is_task != Some(false))
+        !self.runs.is_empty() || self.shown.iter().any(|shown| !shown.is_gone) || self.jobs.values().any(|job| job.is_task != Some(false))
     }
 
     fn tasks(&self) -> Vec<Task> {
-        self.shown.iter().map(|shown| shown.task.clone()).collect()
+        self.shown.iter().filter(|shown| !shown.is_gone).map(|shown| shown.task.clone()).collect()
     }
 
     fn members_of(&self, id: &str) -> Vec<Member> {
@@ -534,7 +582,7 @@ impl State {
             has_output: false,
             status: Status::Running,
         };
-        self.shown.push(Shown { task, tool, told, job: None, gone_at: None, file: None, looks: 0, output: Printed::default(), result: String::new() });
+        self.shown.push(Shown { task, tool, told, job: None, gone_at: None, file: None, looks: 0, output: Printed::default(), result: String::new(), app: None, is_gone: false });
     }
 
     /// Finds what runs now.
@@ -554,6 +602,10 @@ impl State {
         for shown in self.shown.iter_mut().filter(|shown| shown.is_open()) {
             let Some(key) = shown.job else { continue };
             let Some(job) = self.jobs.get(&key) else {
+                // Waiting for it tells how it ended.
+                if shown.app.is_some() {
+                    continue;
+                }
                 // The agent can say how it ended.
                 let gone_at = *shown.gone_at.get_or_insert(now);
                 if shown.told.is_none() || now.saturating_sub(gone_at) >= WORD_TIME {
@@ -574,7 +626,17 @@ impl State {
                 shown.task.has_output = shown.file.is_some() || !shown.output.text.is_empty();
             }
         }
-        self.shown.retain(|shown| shown.task.ended_at.is_none_or(|ended| now.saturating_sub(ended) < KEEP_TIME));
+        let is_old = |shown: &Shown| shown.task.ended_at.is_some_and(|ended| now.saturating_sub(ended) >= KEEP_TIME);
+        self.shown.iter_mut().filter(|shown| shown.app.is_some() && is_old(shown)).for_each(|shown| shown.is_gone = true);
+        self.shown.retain(|shown| shown.app.is_some() || !is_old(shown));
+        let mut extra = self.shown.iter().filter(|shown| shown.is_gone).count().saturating_sub(MOST_KEPT);
+        self.shown.retain(|shown| {
+            // The agent still has to hear of the others.
+            let is_heard = shown.task.status == Status::Stopped || shown.app.as_ref().is_some_and(|app| app.is_read || app.is_told);
+            let is_dropped = shown.is_gone && is_heard && extra > 0;
+            extra -= usize::from(is_dropped);
+            !is_dropped
+        });
         self.runs.retain(|run| run.ended.is_none_or(|ended| now.saturating_sub(ended) < SETTLE_TIME));
     }
 

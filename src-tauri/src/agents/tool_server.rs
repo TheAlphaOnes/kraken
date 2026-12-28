@@ -1,5 +1,6 @@
 //! The tools that the app gives to an agent, through the Model Context Protocol.
-//! With them it can use the app itself, see `app_tools.rs`, and hand work to the other agents of the user, see `team.rs`.
+//! With them it can use the app itself, see `app_tools.rs`, have the app run a command, see `app_tasks.rs`, and hand
+//! work to the other agents of the user, see `team.rs`.
 
 use std::{
     collections::HashMap,
@@ -18,7 +19,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    app_tools,
+    app_tasks, app_tools,
     bridge::{Bridge, SERVER},
     protocol::{Listing, list, text},
     rpc::{self, Incoming},
@@ -156,7 +157,8 @@ fn hello(params: &Value, has_others: bool) -> Value {
 }
 
 const APP: &str = "Uses KrakenCode, the app that you work in: its drawings, the sidebar beside this chat, and its terminals. \
-    Use it to draw a diagram, to show something to the user, and to prepare a command that only the user can run.";
+    Use it to draw a diagram, to show something to the user, to run a server or another long command where the user \
+    sees it, and to prepare a command that only the user can run.";
 
 fn about_others() -> String {
         format!(
@@ -177,6 +179,7 @@ fn about_others() -> String {
 
 fn tools(has_others: bool) -> Vec<Value> {
     let mut tools = app_tools::list();
+    tools.extend(app_tasks::list());
     if has_others {
         tools.extend(team_tools());
     }
@@ -296,6 +299,7 @@ fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<String, Strin
         team::STOP => team.stop_own(&ids()),
         team::CLEAR => team.clear(ids()),
         tool if app_tools::ALL.contains(&tool) => app_tools::call(team, tool, arguments),
+        tool if app_tasks::ALL.contains(&tool) => app_tasks::call(team, tool, arguments),
         _ => Err(format!("There is no tool “{tool}”.")),
     }
 }
@@ -391,11 +395,11 @@ mod tests {
         let question = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
         let answer = ask(bridge.port, &bridge.token, &question).unwrap();
         let names: Vec<_> = list(&answer, "/result/tools").iter().map(|tool| text(tool, "/name")).collect();
-        assert_eq!(names, [&app_tools::ALL[..], &team::ALL[..]].concat());
+        assert_eq!(names, [&app_tools::ALL[..], &app_tasks::ALL[..], &team::ALL[..]].concat());
         let alone = Team::new(env::temp_dir(), false, Vec::new(), Duration::from_secs(1), Box::new(drop));
         let bridge_alone = server.bridge(&alone).unwrap();
         let answer = ask(bridge_alone.port, &bridge_alone.token, &question).unwrap();
-        assert_eq!(list(&answer, "/result/tools").len(), app_tools::ALL.len(), "nobody else can work for it");
+        assert_eq!(list(&answer, "/result/tools").len(), app_tools::ALL.len() + app_tasks::ALL.len(), "nobody else can work for it");
         assert_eq!(ask(bridge.port, "wrong", &question), None);
         assert_eq!(ask(bridge.port, "", &question), None);
         drop(team);
