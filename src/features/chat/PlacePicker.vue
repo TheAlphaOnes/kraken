@@ -1,15 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Check, Folder, FolderConnection, Magnifier } from "reicon-vue";
+import { computed, nextTick, shallowRef, useId, useTemplateRef, watch, type Component } from "vue";
+import { Check, Folder, FolderConnection, Magnifier, Server } from "reicon-vue";
 import { storeToRefs } from "pinia";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import { usePopup } from "../../ui/use-popup";
 import { gitOf, type KeptWorktree } from "../project/git-api";
 import { useGitStore } from "../project/git-store";
 import { baseName } from "../project/project-store";
+import { useMachinesStore } from "../machines/machines-store";
 import { useChatsStore, type Chat } from "./chats-store";
 
-/** Where the agent works: the folder of the project, a new worktree or one that is there. Also for a chat that has begun. */
+/**
+ * Where the agent works: the folder of the project, a new worktree or one that is there, on this computer or on a
+ * machine. Also for a chat that has begun.
+ */
 const { chat, start, commit } = defineProps<{
   chat: Chat;
   /** Where a worktree of an empty chat can begin. */
@@ -20,6 +24,7 @@ const { chat, start, commit } = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const chats = useChatsStore();
+const machines = useMachinesStore();
 const { written } = storeToRefs(useGitStore());
 
 const id = useId();
@@ -38,9 +43,17 @@ const activeIndex = shallowRef(0);
 
 const isBegun = computed(() => chat.messages.length > 0);
 const folder = computed(() => chat.worktree ?? chat.project);
-const label = computed(() => (chat.worktree ? "Worktree" : chat.worktreeFrom ? "New worktree" : "Project folder"));
+const machine = computed(() => machines.machineOf(chat.worktree) ?? chat.machineTo);
+const label = computed(
+  () => machine.value ?? (chat.worktree ? "Worktree" : chat.worktreeFrom ? "New worktree" : "Project folder"),
+);
 const about = computed(() => {
-  const where = chat.worktreeFrom ? "The first message makes a worktree" : `${label.value}: ${folder.value}`;
+  const there = machine.value ? ` on ${machine.value}` : "";
+  const where = chat.worktreeFrom
+    ? `The first message makes a worktree${there}`
+    : there
+      ? `The agent works${there}. Its files are also here: ${folder.value}`
+      : `${label.value}: ${folder.value}`;
   return chats.canMove(chat) ? where : `${where}\nIt can change when the agent is done.`;
 });
 
@@ -49,7 +62,7 @@ interface Option {
   label: string;
   note?: string;
   title?: string;
-  isWorktree: boolean;
+  icon: Component;
   isChosen?: boolean;
   run: () => void;
 }
@@ -60,7 +73,7 @@ const options = computed<Option[]>(() => {
       key: "project",
       label: "Project folder",
       title: chat.project,
-      isWorktree: false,
+      icon: Folder,
       isChosen: !chat.worktree && !chat.worktreeFrom,
       run: () => chats.moveTo(chat.id),
     },
@@ -70,8 +83,8 @@ const options = computed<Option[]>(() => {
     all.push({
       key: "new",
       label: "New worktree",
-      isWorktree: true,
-      isChosen: chat.worktreeFrom !== undefined,
+      icon: FolderConnection,
+      isChosen: chat.worktreeFrom !== undefined && !chat.machineTo,
       run: () => {
         const from = chat.worktreeFrom ?? start;
         chats.moveTo(chat.id);
@@ -84,7 +97,7 @@ const options = computed<Option[]>(() => {
     all.push({
       key: "new",
       label: "New worktree",
-      isWorktree: true,
+      icon: FolderConnection,
       run: () => void chats.moveToNew(chat.id, commit, false),
     });
     if (files > 0)
@@ -92,7 +105,7 @@ const options = computed<Option[]>(() => {
         key: "copy",
         label: `New worktree with ${count}`,
         title: "Copies what is not committed. This folder keeps it too.",
-        isWorktree: true,
+        icon: FolderConnection,
         run: () => void chats.moveToNew(chat.id, commit, true),
       });
   }
@@ -104,13 +117,46 @@ const options = computed<Option[]>(() => {
       label: branch ?? baseName(path),
       note: others === 0 ? undefined : others === 1 ? "1 chat" : `${others} chats`,
       title: path,
-      isWorktree: true,
-      isChosen: chat.worktree === path,
-      run: () => chats.moveTo(chat.id, path),
+      icon: FolderConnection,
+      isChosen: chat.worktree === path && !machine.value,
+      run: () => (chat.worktree === path ? void chats.moveToMachine(chat.id) : chats.moveTo(chat.id, path)),
     });
   }
-  return all;
+  // Its files come from Git.
+  return commit ? [...all, ...machineOptions(commit)] : all;
 });
+
+function machineOptions(commit: string): Option[] {
+  if (machines.isInstalled !== null && machines.machines.length === 0)
+    return [
+      {
+        key: "add",
+        label: "Another computer…",
+        title: "Pair a server or another computer of yours, and let the agent work there",
+        icon: Server,
+        run: () => (machines.page = { type: "add" }),
+      },
+    ];
+  return machines.machines.map(({ name }) => ({
+    key: `machine ${name}`,
+    label: name,
+    note: machines.states.get(name)?.online ? undefined : machines.stateText(name),
+    title: `The agent works on ${name}. Its files come here too.`,
+    icon: Server,
+    isChosen: machine.value === name,
+    run: () => {
+      if (isBegun.value || chat.worktree) {
+        if (chat.worktree) void chats.moveToMachine(chat.id, name);
+        else void chats.moveToNew(chat.id, commit, (written.value?.files ?? 0) > 0, name);
+        return;
+      }
+      const from = chat.worktreeFrom ?? start;
+      chats.moveTo(chat.id);
+      chat.worktreeFrom = from;
+      chat.machineTo = name;
+    },
+  }));
+}
 const shown = computed(() =>
   options.value.filter(({ label }) => label.toLowerCase().includes(query.value.trim().toLowerCase())),
 );
@@ -128,6 +174,7 @@ async function show() {
   problem.value = "";
   activateChosen();
   open();
+  void machines.load();
   await nextTick();
   list.value?.focus();
   try {
@@ -172,7 +219,9 @@ function handleKey(event: KeyboardEvent) {
 
 <template>
   <span v-if="chats.isMoving(chat.id) && !chat.isWorking" class="quiet" role="status">
-    <span class="moving" data-progress>Making the worktree…</span>
+    <span class="moving" data-progress>{{
+      chat.worktree && !chat.worktreeFrom ? "Moving the chat…" : "Making the worktree…"
+    }}</span>
   </span>
   <div v-else ref="root" class="picker" @focusout="handleFocusOut" @keydown.esc.prevent="leave">
     <button
@@ -186,13 +235,17 @@ function handleKey(event: KeyboardEvent) {
       :title="about"
       @click="isOpen ? leave() : show()"
     >
-      <component :is="chat.worktree || chat.worktreeFrom ? FolderConnection : Folder" :size="14" aria-hidden="true" />
-      <!-- The branch beside it says the rest, so a chat that has begun only has the icon. -->
-      <template v-if="!isBegun">{{ label }}</template>
+      <component
+        :is="machine ? Server : chat.worktree || chat.worktreeFrom ? FolderConnection : Folder"
+        :size="14"
+        aria-hidden="true"
+      />
+      <!-- The branch beside it says the rest, so a chat that has begun only has the icon. A machine is always named. -->
+      <span v-if="!isBegun || machine" class="name">{{ label }}</span>
     </button>
     <Transition name="menu">
       <div v-if="isOpen" class="menu">
-        <label v-if="kept.length > MANY" class="search">
+        <label v-if="kept.length + machines.machines.length > MANY" class="search">
           <Magnifier :size="14" aria-hidden="true" />
           <input
             ref="field"
@@ -200,8 +253,8 @@ function handleKey(event: KeyboardEvent) {
             class="field"
             type="text"
             role="combobox"
-            placeholder="Search worktrees"
-            aria-label="Search worktrees"
+            placeholder="Search"
+            aria-label="Search worktrees and machines"
             aria-expanded="true"
             :aria-controls="id"
             :aria-activedescendant="shown.length > 0 ? `${id}-${activeIndex}` : undefined"
@@ -232,15 +285,15 @@ function handleKey(event: KeyboardEvent) {
             @mousemove="activeIndex = i"
             @click="choose(option)"
           >
-            <component :is="option.isWorktree ? FolderConnection : Folder" class="icon" :size="14" aria-hidden="true" />
+            <component :is="option.icon" class="icon" :size="14" aria-hidden="true" />
             <span class="name">{{ option.label }}</span>
             <Check v-if="option.isChosen" class="check" :size="14" aria-hidden="true" />
             <span v-else-if="option.note" class="about">{{ option.note }}</span>
           </div>
         </div>
-        <p v-if="shown.length === 0" class="note">No worktree has this name.</p>
+        <p v-if="shown.length === 0" class="note">Nothing has this name.</p>
         <p v-if="isBegun" class="note">The agent starts anew there and reads this chat first.</p>
-        <p v-if="problem" class="note problem" role="alert">{{ problem }}</p>
+        <p v-if="problem || machines.error" class="note problem" role="alert">{{ problem || machines.error }}</p>
       </div>
     </Transition>
     <ConfirmDialog

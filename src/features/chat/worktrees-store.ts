@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import { shallowReactive, shallowRef } from "vue";
+import { useMachinesStore } from "../machines/machines-store";
 import { gitOf, type Worktree } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import { useTerminalsStore } from "../terminal/terminals-store";
@@ -8,6 +9,7 @@ import { useTerminalsStore } from "../terminal/terminals-store";
 export const useWorktreesStore = defineStore("worktrees", () => {
   const project = useProjectStore();
   const terminals = useTerminalsStore();
+  const machines = useMachinesStore();
 
   /** The page with the worktrees of the open project is in front. */
   const isOpen = shallowRef(false);
@@ -25,10 +27,28 @@ export const useWorktreesStore = defineStore("worktrees", () => {
     return made.path;
   }
 
-  /** Returns its path. `from` is where the chat was. With its changes, the new one gets a copy of what is not committed there. */
-  async function make(place: string, title: string, base: string, from: string, withChanges: boolean): Promise<string> {
+  /**
+   * Returns its path. `from` is where the chat was. With its changes, the new one gets a copy of what is not committed
+   * there. With a machine, it is there as well, and the agent works on that side.
+   */
+  async function make(
+    place: string,
+    title: string,
+    base: string,
+    from: string,
+    withChanges: boolean,
+    machine?: string,
+  ): Promise<string> {
     const made = await gitOf(place).addWorktree(title, base, from);
     if (withChanges) made.notes.push(await copyChanges(from, made.path));
+    if (machine) {
+      try {
+        await machines.place(place, made.path, machine);
+      } catch (reason) {
+        await discard(place, made.path).catch((left) => console.error("Could not remove the new worktree.", left));
+        throw reason;
+      }
+    }
     return settle(made);
   }
 

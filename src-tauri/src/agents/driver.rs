@@ -64,6 +64,8 @@ pub struct Login {
     /// Succeeds when the user is signed in.
     pub check: &'static [&'static str],
     pub command: String,
+    /// For a computer without a browser, when that is another one.
+    pub far_command: Option<String>,
 }
 
 impl Driver {

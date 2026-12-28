@@ -1,0 +1,59 @@
+/* The parts of a page about a machine. */
+.part + .part {
+  margin-top: calc(var(--space-6) + var(--space-2));
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.note,
+.problem {
+  margin: var(--space-1) 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.problem {
+  color: var(--text-danger);
+  overflow-wrap: anywhere;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.field,
+.command {
+  flex: 1;
+  min-width: 0;
+  height: var(--control-size);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.field::placeholder {
+  color: var(--text-tertiary);
+}
+
+.code,
+.command {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.command {
+  overflow-x: auto;
+  line-height: var(--control-size);
+  white-space: nowrap;
+  user-select: text;
+}

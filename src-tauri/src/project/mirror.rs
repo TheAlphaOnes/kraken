@@ -193,7 +193,7 @@ fn carry(place: &Place, known: Option<&str>, now: &str, head: &str) -> Result<Op
 }
 
 /// A repository can be larger than the memory, so it goes from one program right into the other.
-fn pipe(from: &mut Command, input: &[u8], to: &mut Command) -> Result<Vec<u8>, String> {
+pub fn pipe(from: &mut Command, input: &[u8], to: &mut Command) -> Result<Vec<u8>, String> {
     use std::io::Write;
     crate::agents::environment::hide_window(from);
     let mut from = from
@@ -201,9 +201,9 @@ fn pipe(from: &mut Command, input: &[u8], to: &mut Command) -> Result<Vec<u8>, S
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| format!("Could not start Git: {error}"))?;
+        .map_err(|error| format!("Could not read the files to send: {error}"))?;
     let (Some(mut stdin), Some(stdout)) = (from.stdin.take(), from.stdout.take()) else {
-        return Err("Git has no input or output.".to_owned());
+        return Err("The program that reads the files has no input or output.".to_owned());
     };
     // It reads all of it before it writes. When it ends early, its status tells.
     let _ = stdin.write_all(input);
@@ -215,7 +215,7 @@ fn pipe(from: &mut Command, input: &[u8], to: &mut Command) -> Result<Vec<u8>, S
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if reason.is_empty() { "The machine did not take the files.".to_owned() } else { hop::plain(&reason) });
     }
-    if packed.success() { Ok(output.stdout) } else { Err("Git could not read the repository to send it.".to_owned()) }
+    if packed.success() { Ok(output.stdout) } else { Err("Not all files could be read to send them.".to_owned()) }
 }
 
 /// Removes the folder on the machine. What was not brought here is lost.

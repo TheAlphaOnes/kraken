@@ -16,6 +16,9 @@ import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
 import { useAgentsStore } from "../chat/agents/agents-store";
+import MachinePages from "../machines/MachinePages.vue";
+import MachineSettings from "../machines/MachineSettings.vue";
+import { useMachinesStore } from "../machines/machines-store";
 import ThemePicker from "../themes/ThemePicker.vue";
 import VoiceSettings from "../voice/VoiceSettings.vue";
 import WebSettings from "../web/WebSettings.vue";
@@ -111,6 +114,7 @@ const SEND_KEYS = [
 
 const settings = useSettingsStore();
 const agents = useAgentsStore();
+const machines = useMachinesStore();
 const query = shallowRef("");
 const confirmingReset = shallowRef(false);
 
@@ -123,6 +127,14 @@ const shown = computed(() => ({
   motion: matches("Motion", "Animations", "Snappy"),
   cat: showsRow("cat", "Pet Neko"),
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
+  machines: matches(
+    "Machines",
+    "Servers",
+    "SSH",
+    "hop",
+    "Another computer",
+    ...machines.machines.map(({ name }) => name),
+  ),
   credits: showsRow("credits", "Commits"),
   send: showsRow("send", "Chat"),
   place: showsRow("place", "Chat"),
@@ -170,7 +182,20 @@ async function openSystemSettings() {
 /** The button is where the user left, so the page scrolls back to it. */
 const agentSettings = useTemplateRef("agentSettings");
 const { isAdding: isAddingAgent } = storeToRefs(agents);
-onBeforeUnmount(() => (isAddingAgent.value = false));
+onBeforeUnmount(() => {
+  isAddingAgent.value = false;
+  machines.page = null;
+});
+
+const machineSettings = useTemplateRef("machineSettings");
+async function closeMachine() {
+  const name = machines.page?.type === "machine" ? machines.page.name : "";
+  machines.page = null;
+  await nextTick();
+  machineSettings.value?.focus(name);
+}
+/** Without a name, it is not known which one is new. */
+const openMachine = (name: string) => (name ? (machines.page = { type: "machine", name }) : void closeMachine());
 
 async function closeAddAgent() {
   isAddingAgent.value = false;
@@ -196,7 +221,8 @@ function restart() {
 
 <template>
   <AddAgent v-if="isAddingAgent" @close="closeAddAgent" />
-  <div v-show="!isAddingAgent" class="scroll" data-glide="center">
+  <MachinePages v-else-if="machines.page" :page="machines.page" @close="closeMachine" @open="openMachine" />
+  <div v-show="!isAddingAgent && !machines.page" class="scroll" data-glide="center">
     <div class="page">
       <header class="header">
         <h1 class="heading">Settings</h1>
@@ -244,6 +270,11 @@ function restart() {
       <section v-if="shown.agents" class="section">
         <h2 class="section-title">Agents</h2>
         <AgentSettings ref="agentSettings" class="agents" @add="isAddingAgent = true" />
+      </section>
+
+      <section v-if="shown.machines" class="section">
+        <h2 class="section-title">Machines</h2>
+        <MachineSettings ref="machineSettings" />
       </section>
 
       <section v-if="shown.credits" class="section">

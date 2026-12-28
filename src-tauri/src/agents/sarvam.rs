@@ -18,7 +18,7 @@ pub fn driver() -> Driver {
         args: vec!["acp".to_owned()],
         environment: Vec::new(),
         hidden_environment: Vec::new(),
-        login: Some(Login { check: &["login", "status"], command: "sarvam-code login".to_owned() }),
+        login: Some(Login { check: &["login", "status"], command: "sarvam-code login".to_owned(), far_command: None }),
         install_url: Some("https://www.sarvam.ai/products/coding-agents".to_owned()),
         install_command: None,
         // It rewrites each `git commit` and `gh pr`, so a note alone cannot stop its line.

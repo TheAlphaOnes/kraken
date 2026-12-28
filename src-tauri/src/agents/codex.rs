@@ -37,7 +37,7 @@ pub fn driver() -> Driver {
         args: vec!["app-server".to_owned()],
         environment: Vec::new(),
         hidden_environment: Vec::new(),
-        login: Some(Login { check: &["login", "status"], command: "codex login".to_owned() }),
+        login: Some(Login { check: &["login", "status"], command: "codex login".to_owned(), far_command: Some("codex login --device-auth".to_owned()) }),
         install_url: Some("https://developers.openai.com/codex/cli".to_owned()),
         install_command: Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
         credit: Credit::Note,
