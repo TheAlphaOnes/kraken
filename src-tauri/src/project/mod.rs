@@ -36,7 +36,11 @@ use kraken::{Item, KrakenSkill, Shelf};
 pub use program::run as run_program;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
+use tauri::{
+    AppHandle, Emitter, Manager, State, Url,
+    async_runtime::spawn_blocking,
+    ipc::{InvokeBody, Request, Response},
+};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::saving;
@@ -765,6 +769,57 @@ pub async fn kraken_write(
         kraken::write(root, shelf, &name, &text, version.as_deref())
     })
     .await
+}
+
+#[tauri::command]
+pub async fn kraken_append(
+    projects: State<'_, Projects>,
+    project: String,
+    name: String,
+    header: String,
+    kept: usize,
+    lines: String,
+    version: String,
+) -> Result<Written, String> {
+    with_root(projects, project, move |root| kraken::append(root, &name, &header, kept, &lines, &version)).await
+}
+
+/// The page sends the bytes as they are, and what they are for in a header, written as in an address.
+#[tauri::command]
+pub async fn kraken_file_write(projects: State<'_, Projects>, request: Request<'_>) -> Result<(), String> {
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        // Where the engine cannot send bytes, they come as numbers.
+        InvokeBody::Json(numbers) => serde_json::from_value(numbers.clone())
+            .map_err(|error| format!("The file did not arrive: {error}. Try again."))?,
+    };
+    let named = request.headers().get("kraken-file").and_then(|value| value.to_str().ok()).unwrap_or_default();
+    let named = Url::parse(&format!("kraken:?{named}")).map_err(|error| format!("The file has no name: {error}."))?;
+    let value = |name: &str| named.query_pairs().find(|(key, _)| key == name).map_or_else(String::new, |(_, value)| value.into_owned());
+    let (chat, file) = (value("chat"), value("file"));
+    with_root(projects, value("project"), move |root| kraken::write_file(root, &chat, &file, &bytes)).await
+}
+
+#[tauri::command]
+pub async fn kraken_file_read(
+    projects: State<'_, Projects>,
+    project: String,
+    chat: String,
+    file: String,
+) -> Result<Response, String> {
+    with_root(projects, project, move |root| kraken::read_file(root, &chat, &file).map(Response::new)).await
+}
+
+#[tauri::command]
+pub async fn kraken_files_copy(
+    projects: State<'_, Projects>,
+    project: String,
+    chat: String,
+    into_project: String,
+    into_chat: String,
+) -> Result<(), String> {
+    let into = projects.root(&into_project)?;
+    with_root(projects, project, move |root| kraken::copy_files(root, &chat, &into, &into_chat)).await
 }
 
 #[tauri::command]

@@ -1,17 +1,28 @@
 import { defineStore, storeToRefs } from "pinia";
-import { computed, reactive, shallowReactive, shallowRef, watch } from "vue";
+import { computed, reactive, shallowReactive, shallowRef, toRaw, watch } from "vue";
 import { beforeLeaving } from "../../lib/leaving";
 import { notify, showCount } from "../../lib/notify";
 import { useSettingsStore } from "../../lib/settings";
-import { krakenOf } from "../project/kraken-api";
+import { chatFilesOf, krakenOf } from "../project/kraken-api";
 import { gitOf, sumOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
 import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { agentApi } from "./agents/api";
 import { useLimitsStore } from "./agents/limits-store";
-import { releasePreview } from "./attachments";
-import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession, type IdleRule } from "./chat-file";
+import { releasePreview, relocate } from "./attachments";
+import {
+  LARGEST_FILE,
+  chatLines,
+  readHeader,
+  readMessages,
+  replaceHeader,
+  storeFiles,
+  writeChat,
+  type AgentSession,
+  type IdleRule,
+} from "./chat-file";
+import { saveLines, type LastSave } from "./chat-save";
 import { useDraftStore } from "./composer/draft-store";
 import { useOwnChats } from "./own-chats";
 import { recalledMessages } from "./recall";
@@ -124,6 +135,8 @@ const LET_GO_DELAY = 1000;
 const SAVE_DELAY = 2000;
 /** And rests this many times as long as a save takes. */
 const SAVE_REST = 50;
+/** And writes no more than this to the disk, on average. A save writes the whole file. */
+const BYTES_PER_MS = 2000;
 /** Agents that wait for a next message. Each one is a running program. */
 const MOST_WAITING = 3;
 
@@ -254,20 +267,25 @@ export const useChatsStore = defineStore("chats", () => {
 
   const filesOf = (project: string) => krakenOf(project, "chats");
   const timers = new Map<string, number>();
-  /** How long the last save took. A chat is written whole each time, so a long one is saved less often. */
-  let saveTime = 0;
+  /** What the last save of each chat wrote, and how long it took. */
+  const saves = new Map<string, LastSave & { took: number }>();
 
   // One after the other, so that a deleted chat is not written again.
   let last: Promise<unknown> = Promise.resolve();
   /** A save that works takes back only this, and not what went wrong elsewhere. */
   let fileProblem: string | null = null;
-  function inOrder(work: () => Promise<void>): Promise<void> {
-    const next = last.then(work).catch((reason) => {
-      fileProblem = reason instanceof Error ? reason.message : String(reason);
-      error.value = fileProblem;
-    });
-    last = next;
+  /** Rejects when the work fails. */
+  function inTurn(work: () => Promise<void>): Promise<void> {
+    const next = last.then(work);
+    last = next.catch(() => undefined);
     return next;
+  }
+  function inOrder(work: () => Promise<void>): Promise<void> {
+    return inTurn(work).catch((reason) => report(reason instanceof Error ? reason.message : String(reason)));
+  }
+  function report(problem: string): void {
+    fileProblem = problem;
+    error.value = problem;
   }
 
   /** Chats whose last save is not done, or did not work. They keep their messages. */
@@ -280,30 +298,39 @@ export const useChatsStore = defineStore("chats", () => {
     unsaved.set(id, mine);
     return inOrder(async () => {
       const chat = all.get(id);
+      const start = performance.now();
       if (chat?.isLoaded && chat.messages.length > 0) {
-        const start = performance.now();
-        await filesOf(chat.project).write(
-          id,
-          await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
+        const { inline, problem } = await storeFiles({ project: chat.project, chat: id }, () =>
+          all.has(id) ? [...chat.messages, ...chat.queue] : [],
         );
-        saveTime = performance.now() - start;
+        // Deleted meanwhile, or its messages left the memory.
+        if (all.get(id) !== chat || !chat.isLoaded) return;
+        // Without the proxies of Vue, which take long to walk through.
+        const [messages, queue] = [chat.messages.map((one) => toRaw(one)), chat.queue.map((one) => toRaw(one))];
+        const lines = chatLines({ ...chat, archived: chat.isArchived }, messages, queue, inline);
+        const written = await saveLines(filesOf(chat.project), id, lines, saves.get(id));
+        saves.set(id, { ...written, took: performance.now() - start });
         chat.isSaved = true;
         // Only now does the file hold nothing that it brought from elsewhere.
         own.add(id);
-        if (error.value === fileProblem) error.value = null;
+        if (problem) report(problem);
+        else if (error.value === fileProblem) error.value = null;
       }
       if (unsaved.get(id) === mine) unsaved.delete(id);
     });
   }
 
   function saveSoon(id: string): void {
-    if (!timers.has(id))
-      timers.set(
-        id,
-        window.setTimeout(() => void save(id), Math.max(SAVE_DELAY, saveTime * SAVE_REST)),
-      );
+    if (timers.has(id)) return;
+    const { took = 0, size = 0 } = saves.get(id) ?? {};
+    const pause = Math.max(SAVE_DELAY, took * SAVE_REST, size / BYTES_PER_MS);
+    timers.set(
+      id,
+      window.setTimeout(() => void save(id), pause),
+    );
   }
-  beforeLeaving(() => Promise.all([...timers.keys()].map(save)));
+  // Also waits for a save that is going on.
+  beforeLeaving(() => Promise.all([...timers.keys()].map(save)).then(() => last));
 
   const loaded = new Set<string>();
 
@@ -351,13 +378,16 @@ export const useChatsStore = defineStore("chats", () => {
     if (chat.isLoaded) return Promise.resolve();
     const known = loading.get(chat);
     if (known) return known;
+    const home = { project: chat.project, chat: chat.id };
     const read = filesOf(chat.project)
       .read(chat.id)
       .then(({ text }) => {
-        const { messages, queue } = own.contentOf(chat.id, readMessages(text));
+        const { messages, queue } = own.contentOf(chat.id, readMessages(text, home));
         chat.messages = messages;
         chat.queue = queue;
         chat.isLoaded = true;
+        // The first save writes the whole file, which also brings an old one up to date.
+        saves.delete(chat.id);
       })
       .finally(() => loading.delete(chat));
     loading.set(chat, read);
@@ -532,7 +562,11 @@ export const useChatsStore = defineStore("chats", () => {
    * Goes on in a new chat, up to and with one message, or with all of them. The
    * two chats share nothing after that.
    */
-  async function branch(id: string, from?: string): Promise<void> {
+  function branch(id: string, from?: string): Promise<void> {
+    return hold(id, () => copy(id, from));
+  }
+
+  async function copy(id: string, from?: string): Promise<void> {
     const chat = all.get(id);
     if (!chat) return;
     try {
@@ -540,12 +574,20 @@ export const useChatsStore = defineStore("chats", () => {
       const end = from ? chat.messages.findIndex((message) => message.id === from) + 1 : chat.messages.length;
       const now = Date.now();
       const { title, project, setup, worktree, cleared } = chat;
+      // Its files are stored first, so that they can be copied.
+      await save(id);
       // As the file has them, so that no part belongs to both chats.
       const header = { title, createdAt: now, updatedAt: now };
-      const { messages } = readMessages(await writeChat(header, chat.messages.slice(0, end)));
+      const copyId = crypto.randomUUID();
+      const text = await writeChat(header, chat.messages.slice(0, end));
+      const { messages } = readMessages(text, { project, chat: copyId });
+      await inTurn(async () => {
+        if (all.get(id) !== chat || chat.project !== project) throw new Error("It was deleted or moved meanwhile.");
+        if (messages.length > 0) await chatFilesOf(project, id).copy(project, copyId);
+      });
       // One without messages gets its name from the first one.
       const known = messages.length > 0 ? { ...header, messages, cleared, branchOf: title } : {};
-      const created = add(project, { ...known, worktree, setup: { ...setup } });
+      const created = add(project, { id: copyId, ...known, worktree, setup: { ...setup } });
       open(created.id);
       await save(created.id);
     } catch (reason) {
@@ -646,6 +688,7 @@ export const useChatsStore = defineStore("chats", () => {
     drafts.remove(chat.id);
     window.clearTimeout(timers.get(chat.id));
     timers.delete(chat.id);
+    saves.delete(chat.id);
     all.delete(chat.id);
     aside.delete(chat.id);
   }
@@ -702,22 +745,32 @@ export const useChatsStore = defineStore("chats", () => {
     const from = chat.project;
     disconnect(id);
     await save(id);
-    const moved = last.then(async () => {
-      if (chat.isSaved) {
-        const { text } = await filesOf(from).read(id);
-        const header = readHeader(text.split("\n")[0] ?? null);
-        if (!header) throw new Error("The file of this chat is damaged.");
-        // The agent keeps its session with the old folder. A new one gets the messages.
-        const next = replaceHeader(text, { ...header, session: undefined, worktree: undefined });
-        await filesOf(project).write(id, next);
-        try {
+    const moved = inTurn(async () => {
+      // Before the old ones go.
+      await chatFilesOf(from, id).copy(project, id);
+      try {
+        if (chat.isSaved) {
+          const { text } = await filesOf(from).read(id);
+          const header = readHeader(text.split("\n")[0] ?? null);
+          if (!header) throw new Error("The file of this chat is damaged.");
+          // The agent keeps its session with the old folder. A new one gets the messages.
+          const next = replaceHeader(text, { ...header, session: undefined, worktree: undefined });
+          await filesOf(project).write(id, next);
           await filesOf(from).trash(id);
-        } catch (reason) {
-          // It must not be in both.
-          await filesOf(project).trash(id);
+        }
+      } catch (reason) {
+        if ((await filesOf(from).list()).some(({ name }) => name === id)) {
+          // It must not be in both. There can be nothing to take back.
+          await filesOf(project)
+            .trash(id)
+            .catch((also) => console.error("Could not take back the moved chat.", also));
           throw reason;
         }
+        // The chat is gone from the old project, so it has moved. Only its old files are left.
+        report(String(reason));
       }
+      // It is another file now.
+      saves.delete(id);
       Object.assign(chat, {
         project,
         worktree: undefined,
@@ -725,8 +778,14 @@ export const useChatsStore = defineStore("chats", () => {
         session: undefined,
         context: undefined,
       });
+      const draft = drafts.draftOf(id).attachments;
+      for (const message of [...chat.messages, ...chat.queue]) {
+        if (message.role === "user") message.attachments.forEach((item) => relocate(item, project, id));
+      }
+      draft.value.forEach((item) => relocate(item, project, id));
+      // So that the draft is kept with the new place.
+      draft.value = [...draft.value];
     });
-    last = moved.catch(() => undefined);
     // A message that is sent meanwhile waits for it.
     making.set(id, moved);
     try {
@@ -762,7 +821,11 @@ export const useChatsStore = defineStore("chats", () => {
     // After a save that is still going on, which may create the file.
     void inOrder(async () => {
       const files = filesOf(project);
-      if ((await files.list()).some(({ name }) => name === id)) await files.trash(id);
+      // A chat that was deleted during its first save has files and no chat file.
+      const hasStored = [...chat.messages, ...chat.queue].some(
+        (message) => message.role === "user" && message.attachments.some(({ stored }) => stored),
+      );
+      if (hasStored || (await files.list()).some(({ name }) => name === id)) await files.trash(id);
       own.remove(id);
       if (!worktree) return;
       await gitOf(project)
@@ -1245,7 +1308,7 @@ export const useChatsStore = defineStore("chats", () => {
       const title = header ? header.title : "Damaged chat";
       const worktree = header?.worktree;
       try {
-        const { messages, queue } = readMessages((await filesOf(project).read(id)).text);
+        const { messages, queue } = readMessages((await filesOf(project).read(id)).text, { project, chat: id });
         for (const message of [...messages, ...queue]) {
           if (message.role === "user") message.attachments.forEach(releasePreview);
         }
@@ -1721,11 +1784,18 @@ export const useChatsStore = defineStore("chats", () => {
   let shownLast: string[] = [];
   let lettingGo: number | undefined;
 
+  /** A very large file is saved by its name only, so its content is nowhere else. */
+  const hasUnsavable = ({ messages }: Chat): boolean =>
+    messages.some(
+      (message) => message.role === "user" && message.attachments.some(({ file }) => file && file.size > LARGEST_FILE),
+    );
+
   /** Nothing goes on with it, and all that it has can come back from its file. */
   const canLetGo = (chat: Chat): boolean =>
     chat.isLoaded &&
     chat.isSaved &&
     chat.messages.length > 0 &&
+    !hasUnsavable(chat) &&
     !isActive(chat) &&
     !running.has(chat.id) &&
     // Its agent can go on by itself, and that reply would be all that the file has.

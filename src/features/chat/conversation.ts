@@ -18,8 +18,16 @@ export interface Attachment {
   path?: string;
   /** The agent gets its path and looks into it by itself. */
   isFolder?: boolean;
-  /** The content, when it was picked or pasted. */
+  /** The content, when it was picked or pasted, until it is stored beside its chat. */
   file?: File;
+  /** The name of the stored content, among the files of the chat `chat` in the project `project`. */
+  stored?: string;
+  project?: string;
+  chat?: string;
+  /** The MIME type of the stored content. */
+  type?: string;
+  /** Base64 from a chat file that could not be read. Kept, so that saving loses nothing. */
+  data?: string;
   /** Shown as a thumbnail when the file is an image. */
   previewUrl?: string;
 }

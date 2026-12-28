@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{self, BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
 };
 
@@ -14,11 +14,14 @@ use super::files::{TextFile, Written, describe, inside, version};
 pub const FOLDER: &str = ".kraken";
 /// Only the app writes these, and it does so all the time.
 pub const PRIVATE: [&str; 2] = [".kraken/chats", ".kraken/notes"];
+/// After the id of a chat: the folder with its pictures and other attached files.
+const FILES: &str = ".files";
 const SKILLS: &str = "skills";
 /// Where every agent but Claude looks for the skills of a project.
 const SHARED_SKILLS: &str = ".agents/skills";
 pub const SKILL_FILE: &str = "SKILL.md";
 const IGNORED: &str = "# These can hold private things. Remove a line to share what it names.\nchats/\nnotes/\n";
+/// For drawings and notes. A chat grows with its use, and must still open.
 const LARGEST: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -87,7 +90,7 @@ pub fn list(root: &Path, shelf: Shelf) -> Result<Vec<Item>, String> {
 pub fn read(root: &Path, shelf: Shelf, name: &str) -> Result<TextFile, String> {
     let path = existing(root, shelf, name)?;
     let details = fs::metadata(&path).map_err(|error| describe("open", name, &error))?;
-    if details.len() > LARGEST {
+    if shelf != Shelf::Chats && details.len() > LARGEST {
         return Err(format!("“{name}” is too large to open."));
     }
     let text = fs::read_to_string(&path).map_err(|error| describe("open", name, &error))?;
@@ -111,12 +114,66 @@ pub fn write(
             return Ok(Written::Changed);
         }
     }
-    // Written beside it first, so a crash cannot leave half a file.
-    let draft = folder.join(format!(".{name}.tmp"));
-    fs::write(&draft, text).map_err(|error| describe("save", name, &error))?;
-    fs::rename(&draft, &path).map_err(|error| describe("save", name, &error))?;
-    let details = fs::metadata(&path).map_err(|error| describe("save", name, &error))?;
-    Ok(Written::Saved { version: version(&details) })
+    replace(&path, name, |file| file.write_all(text.as_bytes()).map(|()| true))?;
+    saved(&path, name)
+}
+
+/// Saves a chat from its end: a new first line, the first `kept` lines after the old one as they are, then `lines`.
+/// Changes nothing when the file is not that version any more, or has fewer lines.
+pub fn append(
+    root: &Path,
+    name: &str,
+    header: &str,
+    kept: usize,
+    lines: &str,
+    expected: &str,
+) -> Result<Written, String> {
+    check(name)?;
+    if header.contains('\n') {
+        return Err(format!("Could not save “{name}”: its first line is broken."));
+    }
+    let Some(folder) = folder(root, Shelf::Chats.folder())? else { return Ok(Written::Changed) };
+    let path = folder.join(format!("{name}{}", Shelf::Chats.ending()));
+    if fs::metadata(&path).ok().map(|details| version(&details)).as_deref() != Some(expected) {
+        return Ok(Written::Changed);
+    }
+    let old = File::open(existing(root, Shelf::Chats, name)?).map_err(|error| describe("open", name, &error))?;
+    let mut old = BufReader::with_capacity(1 << 16, old);
+    let is_replaced = replace(&path, name, |draft| {
+        let mut draft = BufWriter::new(draft);
+        if !copy_lines(&mut old, &mut io::sink(), 1)? {
+            return Ok(false);
+        }
+        writeln!(draft, "{header}")?;
+        if !copy_lines(&mut old, &mut draft, kept)? {
+            return Ok(false);
+        }
+        draft.write_all(lines.as_bytes())?;
+        draft.flush()?;
+        Ok(true)
+    })?;
+    if is_replaced { saved(&path, name) } else { Ok(Written::Changed) }
+}
+
+/// Copies so many whole lines, and tells whether there were as many. A line is never held in memory as a whole.
+fn copy_lines(from: &mut impl BufRead, into: &mut impl Write, mut count: usize) -> io::Result<bool> {
+    while count > 0 {
+        let buffer = from.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(false);
+        }
+        let end = buffer.iter().position(|&byte| byte == b'\n');
+        let length = end.map_or(buffer.len(), |end| end + 1);
+        into.write_all(&buffer[..length])?;
+        from.consume(length);
+        count -= usize::from(end.is_some());
+    }
+    Ok(true)
+}
+
+fn saved(path: &Path, name: &str) -> Result<Written, String> {
+    let details = fs::metadata(path).map_err(|error| describe("save", name, &error))?;
+    Ok(Written::Saved { version: version(&details), size: details.len() })
 }
 
 pub fn rename(root: &Path, shelf: Shelf, from: &str, to: &str) -> Result<(), String> {
@@ -130,9 +187,112 @@ pub fn rename(root: &Path, shelf: Shelf, from: &str, to: &str) -> Result<(), Str
     fs::rename(source, place).map_err(|error| describe("rename", from, &error))
 }
 
+/// Fills a draft beside a file and puts it in its place, so a crash cannot leave half a file.
+/// False from `fill` changes nothing.
+fn replace(path: &Path, name: &str, fill: impl FnOnce(&mut File) -> io::Result<bool>) -> Result<bool, String> {
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let draft = path.with_file_name(format!(".{file}.tmp"));
+    let replaced = (|| {
+        // A project can bring a link in the place of the draft, which must not be written through.
+        match fs::remove_file(&draft) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let mut open = File::options().write(true).create_new(true).open(&draft)?;
+        if !fill(&mut open)? {
+            return Ok(false);
+        }
+        open.sync_all()?;
+        fs::rename(&draft, path)?;
+        Ok(true)
+    })();
+    if !matches!(replaced, Ok(true)) {
+        // What stays is a hidden draft, which the next save removes.
+        let _ = fs::remove_file(&draft);
+    }
+    replaced.map_err(|error| describe("save", name, &error))
+}
+
 pub fn move_to_trash(root: &Path, shelf: Shelf, name: &str) -> Result<(), String> {
-    trash::delete(existing(root, shelf, name)?)
-        .map_err(|error| format!("Could not move “{name}” to the Trash: {error}"))
+    check(name)?;
+    // A link in the place of the folder is left alone.
+    let files = if shelf == Shelf::Chats { chat_files(root, name).ok().flatten() } else { None };
+    let delete = |path: PathBuf| {
+        trash::delete(path).map_err(|error| format!("Could not move “{name}” to the Trash: {error}"))
+    };
+    let is_there = folder(root, shelf.folder())?
+        .is_some_and(|folder| folder.join(format!("{name}{}", shelf.ending())).symlink_metadata().is_ok());
+    // The chat goes first, so that a crash never leaves one without its pictures.
+    if is_there || files.is_none() {
+        delete(existing(root, shelf, name)?)?;
+    }
+    files.map_or(Ok(()), delete)
+}
+
+/// The folder with the files of a chat. A link in its place is refused, because it can lead anywhere.
+fn chat_files(root: &Path, chat: &str) -> Result<Option<PathBuf>, String> {
+    check(chat)?;
+    let Some(chats) = folder(root, Shelf::Chats.folder())? else { return Ok(None) };
+    let path = chats.join(format!("{chat}{FILES}"));
+    match path.symlink_metadata() {
+        Ok(details) if details.is_dir() => Ok(Some(path)),
+        Ok(_) => Err(format!("“{chat}{FILES}” in “.kraken/chats” is not a folder. Move it away, and try again.")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(describe("open", chat, &error)),
+    }
+}
+
+fn created_chat_files(root: &Path, chat: &str) -> Result<PathBuf, String> {
+    check(chat)?;
+    let path = created(root, Shelf::Chats.folder())?.join(format!("{chat}{FILES}"));
+    match fs::create_dir(&path) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(describe("create", chat, &error)),
+        _ => {}
+    }
+    chat_files(root, chat)?.ok_or_else(|| format!("Could not create the files folder of “{chat}”."))
+}
+
+pub fn write_file(root: &Path, chat: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
+    check(file)?;
+    let path = created_chat_files(root, chat)?.join(file);
+    replace(&path, file, |open| open.write_all(bytes).map(|()| true))?;
+    Ok(())
+}
+
+pub fn read_file(root: &Path, chat: &str, file: &str) -> Result<Vec<u8>, String> {
+    check(file)?;
+    let folder = chat_files(root, chat)?.ok_or_else(|| format!("“{file}” does not exist."))?;
+    let path = folder.join(file);
+    let details = path.symlink_metadata().map_err(|error| describe("open", file, &error))?;
+    if !details.is_file() {
+        return Err(format!("“{file}” is not a file."));
+    }
+    fs::read(path).map_err(|error| describe("open", file, &error))
+}
+
+/// Gives another chat, or the same one in another project, copies of the files. Links are not followed.
+pub fn copy_files(root: &Path, chat: &str, into_root: &Path, into_chat: &str) -> Result<(), String> {
+    let Some(source) = chat_files(root, chat)? else { return Ok(()) };
+    let was_there = chat_files(into_root, into_chat)?.is_some();
+    let target = created_chat_files(into_root, into_chat)?;
+    let copied = (|| {
+        for entry in fs::read_dir(&source).map_err(|error| describe("open", chat, &error))? {
+            let entry = entry.map_err(|error| describe("open", chat, &error))?;
+            let Ok(file) = entry.file_name().into_string() else { continue };
+            // Drafts begin with a dot.
+            if check(&file).is_err() || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let mut from = File::open(entry.path()).map_err(|error| describe("open", &file, &error))?;
+            replace(&target.join(&file), &file, |open| io::copy(&mut from, open).map(|_| true))?;
+        }
+        Ok(())
+    })();
+    if copied.is_err() && !was_there {
+        // Only copies are in it. The error of the copy is the one to tell.
+        let _ = fs::remove_dir_all(&target);
+    }
+    copied
 }
 
 /// The skills in `.kraken/skills`, one folder with a `SKILL.md` each, and then those
@@ -293,6 +453,113 @@ mod tests {
         assert!(rename(&folder.0, Shelf::Drawings, "Other", "Plan").is_err());
         rename(&folder.0, Shelf::Drawings, "Other", "New").unwrap();
         assert_eq!(read(&folder.0, Shelf::Drawings, "New").unwrap().text, "2");
+    }
+
+    #[test]
+    fn opens_a_chat_of_any_size() {
+        let folder = Folder::new("large");
+        write(&folder.0, Shelf::Chats, "one", "", None).unwrap();
+        write(&folder.0, Shelf::Notes, "one", "", None).unwrap();
+        // Sparse, so it takes no room on the disk.
+        for path in [".kraken/chats/one.jsonl", ".kraken/notes/one.json"] {
+            File::options().write(true).open(folder.0.join(path)).unwrap().set_len(LARGEST + 1).unwrap();
+        }
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text.len() as u64, LARGEST + 1);
+        assert!(read(&folder.0, Shelf::Notes, "one").is_err());
+    }
+
+    #[test]
+    fn keeps_the_files_of_a_chat() {
+        let (folder, other) = (Folder::new("files"), Folder::new("files-other"));
+        write(&folder.0, Shelf::Chats, "one", "{}", None).unwrap();
+        write_file(&folder.0, "one", "a.png", b"picture").unwrap();
+        assert_eq!(read_file(&folder.0, "one", "a.png").unwrap(), b"picture");
+        assert_eq!(list(&folder.0, Shelf::Chats).unwrap().len(), 1);
+        assert_eq!(super::super::files::all(&folder.0), [".kraken/.gitignore"]);
+        copy_files(&folder.0, "one", &other.0, "one").unwrap();
+        copy_files(&folder.0, "one", &folder.0, "two").unwrap();
+        write_file(&folder.0, "one", "a.png", b"changed").unwrap();
+        assert_eq!(read_file(&other.0, "one", "a.png").unwrap(), b"picture");
+        assert_eq!(read_file(&folder.0, "two", "a.png").unwrap(), b"picture");
+        copy_files(&folder.0, "none", &other.0, "none").unwrap();
+    }
+
+    #[test]
+    fn takes_only_plain_names_for_files() {
+        let folder = Folder::new("files-names");
+        for name in ["../x", "a/b", "", ".hidden", "..", "a\\b", "c:x"] {
+            assert!(write_file(&folder.0, "one", name, b"x").is_err(), "{name}");
+            assert!(write_file(&folder.0, name, "a", b"x").is_err(), "{name}");
+            assert!(read_file(&folder.0, "one", name).is_err(), "{name}");
+            assert!(copy_files(&folder.0, "one", &folder.0, name).is_err() || chat_files(&folder.0, "one").unwrap().is_none());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_follow_a_link_among_the_files() {
+        use std::os::unix::fs::symlink;
+        let (folder, other) = (Folder::new("files-link"), Folder::new("files-link-other"));
+        fs::write(other.0.join("secret"), "secret").unwrap();
+        write_file(&folder.0, "one", "a", b"x").unwrap();
+        let chats = folder.0.join(".kraken/chats");
+        symlink(other.0.join("secret"), chats.join("one.files/link")).unwrap();
+        symlink(&other.0, chats.join("two.files")).unwrap();
+        assert!(read_file(&folder.0, "one", "link").is_err());
+        assert!(read_file(&folder.0, "two", "secret").is_err());
+        assert!(write_file(&folder.0, "two", "a", b"x").is_err());
+        assert!(copy_files(&folder.0, "two", &folder.0, "three").is_err());
+        copy_files(&folder.0, "one", &folder.0, "three").unwrap();
+        assert!(read_file(&folder.0, "three", "link").is_err());
+        // Neither the draft nor the file is written through a link.
+        symlink(other.0.join("secret"), chats.join("one.files/.b.tmp")).unwrap();
+        symlink(other.0.join("secret"), chats.join("one.files/b")).unwrap();
+        write_file(&folder.0, "one", "b", b"mine").unwrap();
+        assert_eq!(fs::read_to_string(other.0.join("secret")).unwrap(), "secret");
+    }
+
+    fn version_of(written: Written) -> String {
+        match written {
+            Written::Saved { version, .. } => version,
+            Written::Changed => panic!("not saved"),
+        }
+    }
+
+    #[test]
+    fn appends_after_the_kept_lines() {
+        let folder = Folder::new("append");
+        // Longer than the buffer of the reader.
+        let long = "x".repeat(200_000);
+        let text = format!("head\n{long}\ntwo\nthree\n");
+        let first = version_of(write(&folder.0, Shelf::Chats, "one", &text, None).unwrap());
+        let second = version_of(append(&folder.0, "one", "new head", 2, "3\n4\n", &first).unwrap());
+        let file = read(&folder.0, Shelf::Chats, "one").unwrap();
+        assert_eq!((file.text, file.version), (format!("new head\n{long}\ntwo\n3\n4\n"), second.clone()));
+        let third = version_of(append(&folder.0, "one", "head", 0, "", &second).unwrap());
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text, "head\n");
+        assert_eq!(append(&folder.0, "one", "h", 0, "", &first).unwrap(), Written::Changed);
+        assert_eq!(append(&folder.0, "one", "h", 1, "", &third).unwrap(), Written::Changed);
+        assert_eq!(append(&folder.0, "gone", "h", 0, "", &third).unwrap(), Written::Changed);
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text, "head\n");
+        // A line that was cut off is not one to keep.
+        let cut = version_of(write(&folder.0, Shelf::Chats, "cut", "head\nhalf", None).unwrap());
+        assert_eq!(append(&folder.0, "cut", "h", 1, "", &cut).unwrap(), Written::Changed);
+        assert_eq!(fs::read_dir(folder.0.join(".kraken/chats")).unwrap().count(), 2);
+        assert!(append(&folder.0, "../one", "h", 0, "", &third).is_err());
+        assert!(append(&folder.0, "one", "h\nh", 0, "", &third).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn does_not_append_through_a_link_out() {
+        let (folder, other) = (Folder::new("append-link"), Folder::new("append-link-other"));
+        write(&folder.0, Shelf::Chats, "one", "head\n", None).unwrap();
+        fs::write(other.0.join("secret"), "secret\n").unwrap();
+        let link = folder.0.join(".kraken/chats/two.jsonl");
+        std::os::unix::fs::symlink(other.0.join("secret"), &link).unwrap();
+        let version = version(&fs::metadata(&link).unwrap());
+        assert!(append(&folder.0, "two", "h", 0, "", &version).is_err());
+        assert_eq!(fs::read_to_string(other.0.join("secret")).unwrap(), "secret\n");
     }
 
     #[test]
