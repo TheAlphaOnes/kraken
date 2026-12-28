@@ -5,6 +5,7 @@
 use std::{path::PathBuf, process::Command, time::Duration};
 
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::{agents::environment, project::program};
 
@@ -28,6 +29,17 @@ fn home() -> Result<PathBuf, String> {
 
 pub fn run(args: &[&str]) -> Result<Vec<u8>, String> {
     program::run(PROGRAM, &mut command(args)?, Some(PATIENCE), b"").map_err(|error| plain(&error))
+}
+
+/// One request to `hop api`, for what must not stand in an argument.
+pub fn ask(request: &Value) -> Result<Value, String> {
+    let output = program::run(PROGRAM, &mut command(&["api"])?, Some(PATIENCE), format!("{request}\n").as_bytes()).map_err(|error| plain(&error))?;
+    let answer = output.split(|byte| *byte == b'\n').next().and_then(|line| serde_json::from_slice::<Value>(line).ok());
+    let answer = answer.ok_or("hop gave no answer. Update it.")?;
+    match answer.get("error") {
+        None => Ok(answer),
+        Some(error) => Err(plain(error.get("message").and_then(Value::as_str).or(error.as_str()).unwrap_or("It failed and gave no reason."))),
+    }
 }
 
 pub fn read<T: DeserializeOwned>(args: &[&str]) -> Result<T, String> {

@@ -106,7 +106,7 @@ impl Driver {
             if self.id.contains('@') {
                 return Err(format!("{} is an account on this computer. Choose another agent, or let the chat work here.", self.name));
             }
-            let mut command = start::program(&place, root, &self.program, self.environment.iter().map(|(name, _)| name.as_str()))?;
+            let mut command = start::command(&place, root, &self.program, self.environment.iter().map(|(name, _)| name.as_str()))?;
             command.envs(self.environment.iter().cloned());
             return Ok(command);
         }

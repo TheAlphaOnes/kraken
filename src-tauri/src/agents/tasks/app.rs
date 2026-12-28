@@ -12,7 +12,10 @@ use std::{
 use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
 
 use super::{Job, LONGEST_TITLE, MARK, MOST_LOOKS, Printed, Status, Tasks, now, processes};
-use crate::agents::environment;
+use crate::{
+    agents::environment,
+    machines::{places, start},
+};
 
 pub const MOST_AT_ONCE: usize = 8;
 /// What the processes of a task inherit: the mark of the session, a dot, and the id of the task.
@@ -34,6 +37,17 @@ pub(super) struct App {
     pub is_read: bool,
     /// It was told in a message.
     pub is_told: bool,
+    /// The machine that it runs on, and its mark there.
+    pub far: Option<(String, String)>,
+}
+
+impl App {
+    /// On a machine it goes on without the terminal here.
+    pub fn end_there(&self) {
+        if let Some((machine, mark)) = &self.far {
+            start::end(machine, mark);
+        }
+    }
 }
 
 /// A task that ended without the agent knowing.
@@ -82,7 +96,9 @@ impl Tasks {
                 return Err(format!("{MOST_AT_ONCE} tasks run already. Stop one first."));
             }
             let id = (state.last_id + 1).to_string();
-            let (master, reader, mut child) = spawn(command, folder, &format!("{}.{id}", state.mark))?;
+            let mark = format!("{}.{id}", state.mark);
+            let far = places::of(folder).map(|place| (place.machine, far_mark(&mark)));
+            let (master, reader, mut child) = spawn(command, folder, &mark)?;
             // Without it, what it starts could not be found again.
             let Some(leader) = child.process_id().filter(|leader| *leader > 1) else {
                 let _ = child.kill();
@@ -107,7 +123,7 @@ impl Tasks {
                 shown.job = job;
                 // Its output is here, so no file is looked for.
                 shown.looks = MOST_LOOKS;
-                shown.app = Some(App { leader, command: command.to_owned(), exit: None, is_read: false, is_told: false });
+                shown.app = Some(App { leader, command: command.to_owned(), exit: None, is_read: false, is_told: false, far });
             }
             state.has_run_app = true;
             Ok((id, leader, master, reader, child))
@@ -138,6 +154,9 @@ impl Tasks {
             let is_stopped = shown.is_some_and(|shown| shown.task.status == Status::Stopping);
             (state.agent, is_stopped.then(|| format!("{}{id}", session_mark(&state.mark))))
         };
+        if let Some(app) = self.state().shown.iter().find(|shown| shown.task.id == id).and_then(|shown| shown.app.as_ref()) {
+            app.end_there();
+        }
         let mut rest = self.state().jobs.get(&leader).map(|job| job.members.clone()).unwrap_or_default();
         rest.extend(processes::family(Some(leader), mark.as_deref()));
         if !processes::living(&rest).is_empty() {
@@ -232,14 +251,22 @@ fn last_lines(output: &Printed) -> String {
     text.lines().skip(skipped).collect::<Vec<_>>().join("\n")
 }
 
+fn far_mark(mark: &str) -> String {
+    format!("kraken-{mark}")
+}
+
 type Spawned = (Box<dyn MasterPty + Send>, Box<dyn Read + Send>, Box<dyn Child + Send + Sync>);
 
 fn spawn(command: &str, folder: &Path, mark: &str) -> Result<Spawned, String> {
     let size = PtySize { rows: 40, cols: 120, ..PtySize::default() };
     let pair = native_pty_system().openpty(size).map_err(|error| format!("Could not create a terminal: {error}"))?;
     // The same shell and environment as for the agents, see `environment.rs`.
+    let place = places::of(folder);
     let mut program = CommandBuilder::new(CommandBuilder::new_default_prog().get_shell());
     program.args([if cfg!(windows) { "/c" } else { "-c" }, command]);
+    if let Some(place) = &place {
+        program = start::builder(&start::terminal(place, folder, &far_mark(mark), Some(command))?);
+    }
     program.env_clear();
     let variables = environment::variables();
     for (name, value) in variables {

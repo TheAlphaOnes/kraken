@@ -218,6 +218,37 @@ mod tests {
         *,
     };
 
+    /// A terminal on a machine ends with everything in it: `KRAKEN_MACHINE=<name> cargo test ends_there -- --ignored`
+    #[test]
+    #[ignore = "needs a machine"]
+    fn what_the_app_runs_ends_there() {
+        use crate::machines::start;
+        let machine = std::env::var("KRAKEN_MACHINE").expect("KRAKEN_MACHINE");
+        let root = std::env::temp_dir().join("kraken-far-task");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let place = on_machine(&root, machine.clone());
+        let tasks = Tasks::new(0, "0123".into(), None, Arc::new(|_| {}));
+        let (sender, ended) = channel();
+        let id = tasks.run("pwd; echo out-$((40 + 2)); (sleep 31234 &) ; sleep 31234", "Test", &root, move || drop(sender.send(()))).unwrap();
+        thread::sleep(Duration::from_secs(2));
+        let look = tasks.read(&id).unwrap();
+        println!("{}", look.lines);
+        assert!(look.is_running && look.lines.contains("out-42") && look.lines.contains("krakencode-turn/"));
+        let count = || start::command(&place, &root, "sh", std::iter::empty()).unwrap().args(["-c", "pgrep -f '^sleep 31234' | wc -l"]).output().unwrap();
+        let count = || String::from_utf8(count().stdout).unwrap().trim().to_owned();
+        assert_eq!(count(), "2");
+        tasks.stop(&id, |_| Ok(false)).unwrap();
+        ended.recv_timeout(Duration::from_secs(5)).unwrap();
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(count(), "0");
+        // Its own way out.
+        let id = tasks.run("exit 3", "Test", &root, || {}).unwrap();
+        tasks.wait_end(&id, Duration::from_secs(5));
+        assert_eq!(tasks.read(&id).unwrap().exit.unwrap(), "exit code 3");
+        crate::project::mirror::leave(&place).unwrap();
+    }
+
     /// The folder of the test, as the worktree of a chat on that machine.
     fn on_machine(root: &Path, machine: String) -> places::Place {
         let git = |args: &[&str]| {

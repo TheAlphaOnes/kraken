@@ -2,6 +2,7 @@
 # Says "moved" when somebody changed the same files here meanwhile, and then changes nothing.
 set -e
 project=$1 name=$2 branch=$3 known=$4 now=$5 head=$6 person=$7 mail=$8
+command -v git >/dev/null || { echo "Install Git on the machine first." >&2; exit 1; }
 mkdir -p "$project"
 cd "$project"
 if [ ! -d repo.git ]; then

@@ -245,7 +245,7 @@ impl Projects {
     }
 
     /// Where the app keeps the worktrees that it made.
-    fn worktrees(&self) -> Result<PathBuf, String> {
+    pub fn worktrees(&self) -> Result<PathBuf, String> {
         let folder = self.lock()?.worktrees.clone();
         if folder.as_os_str().is_empty() {
             return Err("The app has no folder for worktrees. Restart the app.".to_owned());
@@ -488,14 +488,14 @@ fn watch_for(root: &Path, report: impl Fn() + Send + 'static) -> notify::Result<
     Ok(watcher)
 }
 
-fn config_folder(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn config_folder(app: &AppHandle) -> Result<PathBuf, String> {
     let folder = app.path().app_config_dir().map_err(|error| error.to_string())?;
     fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     Ok(folder)
 }
 
 /// Runs file work away from the async threads.
-async fn with_root<T: Send + 'static>(
+pub async fn with_root<T: Send + 'static>(
     projects: State<'_, Projects>,
     project: String,
     work: impl FnOnce(&Path) -> Result<T, String> + Send + 'static,
