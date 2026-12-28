@@ -36,36 +36,49 @@ export function overlaps(one: string, other: string): boolean {
   return a.startsWith(b) || b.startsWith(a);
 }
 
+/** When a chat file was written last, from its version (`version` in `files.rs`). */
+export const savedAt = (version: string): number => Number.parseInt(version, 10) / 1e6 || Infinity;
+
 /**
  * The files that a chat may have changed since a time, by whole path. Null when
- * that cannot be told. `copied` are replies that are also in the chat that asks.
+ * that cannot be told for `folder`. `copied` are replies that are also in the
+ * chat that asks, and `saved` is when its file was written last.
  */
-export function changedSince(chat: Chat, since: number, copied: ReadonlySet<string>): Set<string> | null {
+export function changedSince(
+  chat: Pick<Chat, "messages" | "project" | "worktree">,
+  folder: string,
+  since: number,
+  copied: ReadonlySet<string>,
+  saved: number,
+): Set<string> | null {
   const paths = new Set<string>();
   for (const [index, message] of chat.messages.entries()) {
-    if (message.role !== "agent" || copied.has(message.id) || endOf(message, chat.messages[index + 1]) < since) {
-      continue;
-    }
+    if (message.role !== "agent" || copied.has(message.id)) continue;
+    if (endOf(message, chat.messages[index + 1], saved) < since) continue;
     const { files } = message;
     // It was cut off, so what it changed last is not known.
-    if (files && !files.after && message.status !== "working") return null;
-    const folder = files?.place ?? chat.worktree ?? chat.project;
+    if (files && !files.after && message.status !== "working" && overlaps(files.place, folder)) return null;
+    const place = files?.place ?? chat.worktree ?? chat.project;
     if (files) {
       if (!Array.isArray(files.paths)) return null;
-      for (const path of [...files.paths, ...(files.renamed ?? [])]) paths.add(wholePath(folder, path));
+      for (const path of [...files.paths, ...(files.renamed ?? [])]) paths.add(wholePath(place, path));
     }
     // A subagent can edit after the reply took its last look at the files.
-    for (const target of editsOf(message.parts)) paths.add(wholePath(folder, target));
+    for (const target of editsOf(message.parts)) paths.add(wholePath(place, target));
   }
   return paths;
 }
 
-/** A subagent can end long after its reply. One that was cut off ended before what came next. */
-function endOf({ status, endedAt, parts }: AgentMessage, next?: Message): number {
+/**
+ * A subagent can end long after its reply. A reply that was cut off ended before
+ * what came next, or before its chat was written for the last time.
+ */
+function endOf({ status, endedAt, parts }: AgentMessage, next: Message | undefined, saved: number): number {
   if (status === "working") return Infinity;
   const nextAt = next?.role === "user" ? next.sentAt : next?.startedAt;
-  const ends = parts.flatMap((part) => (part.type === "subagents" ? part.agents : []));
-  return Math.max(endedAt ?? nextAt ?? Infinity, ...ends.map((subagent) => subagent.endedAt ?? Infinity));
+  const end = endedAt ?? nextAt ?? saved;
+  const subagents = parts.flatMap((part) => (part.type === "subagents" ? part.agents : []));
+  return Math.max(end, ...subagents.map((one) => (one.status === "running" ? Infinity : (one.endedAt ?? end))));
 }
 
 function editsOf(parts: Part[]): string[] {

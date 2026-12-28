@@ -14,7 +14,7 @@ import { releasePreview } from "./attachments";
 import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession, type IdleRule } from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
 import { recalledMessages } from "./recall";
-import { changedSince, overlaps, wholePath, type Undo, type Undoable } from "./undo";
+import { changedSince, overlaps, savedAt, wholePath, type Undo, type Undoable } from "./undo";
 import { useWorktreesStore } from "./worktrees-store";
 import {
   applyEvent,
@@ -289,16 +289,12 @@ export const useChatsStore = defineStore("chats", () => {
   }
   beforeLeaving(() => Promise.all([...timers.keys()].map(save)));
 
-  const loaded = new Map<string, Promise<void>>();
+  const loaded = new Set<string>();
 
   /** Lists the chats of a project. Reads each project once. */
-  function load(project: string): Promise<void> {
-    const listing = loaded.get(project) ?? list(project);
-    loaded.set(project, listing);
-    return listing;
-  }
-
-  async function list(project: string): Promise<void> {
+  async function load(project: string): Promise<void> {
+    if (loaded.has(project)) return;
+    loaded.add(project);
     try {
       for (const { name, firstLine } of await filesOf(project).list()) {
         if (all.has(name)) continue;
@@ -1142,9 +1138,65 @@ export const useChatsStore = defineStore("chats", () => {
     );
 
   /**
-   * What editing the message `from` can undo. Null when the replies from there on changed no files. Every chat that
-   * may have worked since then is read, because a chat can have moved.
+   * What the other chats may have changed in `folder` since then, by their titles. A chat that is not in memory is
+   * read and let go again, one after the other, because it can be large.
    */
+  async function changesOfOthers(chat: Chat, folder: string, since: number) {
+    const own = new Set(chat.messages.map((message) => message.id));
+    const unread: string[] = [];
+    // A chat that cannot be read counts where it can have worked in the folder. Only a moved one could elsewhere.
+    const isNear = (project: string, place = project) => project === chat.project || overlaps(place, folder);
+    const saved = new Map<string, { project: string; firstLine: string | null; at: number }>();
+    for (const { path, name, isMissing } of useProjectStore().places) {
+      if (isMissing) continue;
+      try {
+        for (const { name, firstLine, version } of await filesOf(path).list()) {
+          saved.set(name, { project: path, firstLine, at: savedAt(version) });
+        }
+      } catch (reason) {
+        console.error("Could not list the chats.", reason);
+        if (isNear(path)) unread.push(`the chats of “${name}”`);
+      }
+    }
+
+    const changes = new Map<string, { title: string; paths: Set<string> | null }>();
+    for (;;) {
+      // Asked again each time, because a chat can get loaded or leave the memory meanwhile.
+      const next = [...saved].find(
+        ([id, { at }]) => id !== chat.id && at >= since && !changes.has(id) && !all.get(id)?.isLoaded,
+      );
+      if (!next) break;
+      const [id, { project, firstLine, at }] = next;
+      const header = readHeader(firstLine);
+      const title = header ? header.title : "Damaged chat";
+      const worktree = header?.worktree;
+      try {
+        const { messages, queue } = readMessages((await filesOf(project).read(id)).text);
+        for (const message of [...messages, ...queue]) {
+          if (message.role === "user") message.attachments.forEach(releasePreview);
+        }
+        changes.set(id, { title, paths: changedSince({ messages, project, worktree }, folder, since, own, at) });
+      } catch (reason) {
+        console.error("Could not read what a chat changed.", reason);
+        changes.set(id, { title, paths: isNear(project, worktree) ? null : new Set() });
+      }
+    }
+    // Those in memory are newer than their files. They come last, so that nothing happens between them and the answer.
+    for (const other of all.values()) {
+      if (other.id === chat.id || !other.isLoaded) continue;
+      const { id, title } = other;
+      try {
+        const at = saved.get(id)?.at ?? Infinity;
+        changes.set(id, { title, paths: changedSince(other, folder, since, own, at) });
+      } catch (reason) {
+        console.error("Could not read what a chat changed.", reason);
+        changes.set(id, { title, paths: isNear(other.project, other.worktree) ? null : new Set() });
+      }
+    }
+    return { changes: [...changes.values()], unread };
+  }
+
+  /** What editing the message `from` can undo. Null when the replies from there on changed no files. */
   async function lookAtUndo(id: string, from: string): Promise<Undoable | null> {
     const chat = all.get(id);
     const index = chat?.messages.findIndex((message) => message.id === from) ?? -1;
@@ -1158,41 +1210,21 @@ export const useChatsStore = defineStore("chats", () => {
     const touched = await gitOf(place).touched(spans.map(({ before, after }) => ({ before, after })));
     const since = Math.min(...spans.map(({ startedAt }) => startedAt));
 
-    const unread: string[] = [];
-    const projects = useProjectStore().places.filter(({ isMissing }) => !isMissing);
-    for (const { path, name } of projects) {
-      await load(path);
-      if (!loaded.has(path)) unread.push(`the chats of “${name}”`);
-    }
-    // A damaged one has no time.
-    const mayMatter = ({ isLoaded, updatedAt, savedSubagents }: Chat) =>
-      isLoaded ||
-      updatedAt >= since ||
-      updatedAt === 0 ||
-      savedSubagents.some(({ endedAt = Infinity }) => endedAt >= since);
-    const own = new Set(chat.messages.map((message) => message.id));
+    const { changes, unread } = await changesOfOthers(chat, place, since);
     const by: string[] = [];
     const others = new Set<string>();
     const wanted = new Set(touched.map(({ path }) => wholePath(place, path)));
-    await Promise.all(
-      [...all.values()]
-        .filter((other) => other.id !== id && mayMatter(other))
-        .map(async (other) => {
-          const title = `“${other.title || "New chat"}”`;
-          try {
-            await loadMessages(other);
-            const changed = other.isLoaded ? changedSince(other, since, own) : null;
-            if (!changed) return void unread.push(title);
-            const both = [...changed].filter((path) => wanted.has(path));
-            if (both.length === 0) return;
-            by.push(title);
-            both.forEach((path) => others.add(path));
-          } catch (reason) {
-            console.error("Could not read what a chat changed.", reason);
-            unread.push(title);
-          }
-        }),
-    );
+    for (const { title, paths } of changes) {
+      const name = `“${title || "New chat"}”`;
+      if (!paths) {
+        unread.push(name);
+        continue;
+      }
+      const both = [...paths].filter((path) => wanted.has(path));
+      if (both.length === 0) continue;
+      by.push(name);
+      both.forEach((path) => others.add(path));
+    }
     const isShared = (path: string) => unread.length > 0 || others.has(wholePath(place, path));
     return {
       safe: touched.filter(({ path }) => !isShared(path)),
