@@ -65,6 +65,11 @@ pub fn script_in(machine: &str, folder: &str, script: &str, values: &[&str]) -> 
     Ok(command)
 }
 
+/// Whether a job there is one of them, and not what the user or an agent runs.
+pub fn is_script(command: &[String]) -> bool {
+    command.get(2).is_some_and(|text| text.starts_with(FOLDERS))
+}
+
 pub fn run_script(machine: &str, text: &str, values: &[&str]) -> Result<Vec<u8>, String> {
     program::run(PROGRAM, &mut script(machine, text, values)?, Some(PATIENCE * 4), b"").map_err(|error| plain(&error))
 }
@@ -80,4 +85,18 @@ pub fn plain(error: &str) -> String {
     let words = error.trim_start_matches("hop: ");
     let mut letters = words.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_the_jobs_of_our_own_scripts() {
+        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let own = format!("{FOLDERS}\n# Tells how the folder of a chat is now");
+        assert!(is_script(&words(&["/bin/sh", "-c", &own, "sh"])));
+        assert!(!is_script(&words(&["/bin/sh", "-c", "sleep 60", "sh"])));
+        assert!(!is_script(&words(&["/bin/sh", "-c"])));
+    }
 }

@@ -76,16 +76,18 @@ async function stop({ id }: Job) {
 }
 
 const newName = shallowRef(name);
+const nameProblem = shallowRef("");
 const isRenaming = shallowRef(false);
 async function rename() {
   const wanted = newName.value.trim();
   if (isRenaming.value || !wanted || wanted === name) return;
   isRenaming.value = true;
+  nameProblem.value = "";
   try {
     await machines.rename(name, wanted);
     emit("renamed", wanted);
   } catch (reason) {
-    problem.value = String(reason);
+    nameProblem.value = String(reason);
   } finally {
     isRenaming.value = false;
   }
@@ -167,6 +169,7 @@ async function remove() {
         />
         <Button type="submit" :disabled="isRenaming || !newName.trim() || newName.trim() === name">Rename</Button>
       </div>
+      <p v-if="nameProblem" class="problem" role="alert">{{ nameProblem }}</p>
     </form>
 
     <div class="part">
