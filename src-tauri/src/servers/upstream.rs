@@ -116,7 +116,7 @@ impl Upstream {
                     .envs(environment::variables())
                     .envs(filled)
                     .envs(browser.map(Browser::variables).into_iter().flatten())
-                    .current_dir(root);
+                    .current_dir(environment::plain(root));
                 let (process, received) =
                     Process::spawn(&mut command).map_err(|error| format!("Could not start “{program}”: {error}"))?;
                 thread::spawn(move || {

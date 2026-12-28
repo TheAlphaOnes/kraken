@@ -14,6 +14,8 @@ use std::{
 
 use serde_json::Value;
 
+use super::environment;
+
 /// How long a closed agent may take to save its work.
 pub const GRACE: Duration = Duration::from_secs(2);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
@@ -39,6 +41,7 @@ impl Process {
     pub fn spawn(command: &mut Command) -> Result<(Self, Receiver<Received>), String> {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
+        environment::hide_window(command);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -117,8 +120,14 @@ fn kill_group(id: u32) {
         .args(["-KILL", "--", &format!("-{id}")])
         .stderr(Stdio::null())
         .status();
+    // What npm installed is only a launcher, and the agent would stay without it.
     #[cfg(not(unix))]
-    let _ = id;
+    {
+        let mut command = Command::new("taskkill");
+        command.args(["/PID", &id.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+        environment::hide_window(&mut command);
+        let _ = command.status();
+    }
 }
 
 /// Writes on its own thread, so a program that does not read cannot block the app.

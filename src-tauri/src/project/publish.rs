@@ -204,7 +204,7 @@ pub(super) fn command(root: &Path) -> Command {
 pub(super) fn plain_command(program: &Path, root: &Path) -> Command {
     let mut command = Command::new(program);
     command
-        .current_dir(root)
+        .current_dir(environment::plain(root))
         .env_clear()
         .envs(environment::variables())
         .env_remove("GIT_DIR")

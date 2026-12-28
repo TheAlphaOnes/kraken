@@ -18,6 +18,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::agents::environment;
+
 use super::{
     Projects,
     github::{self, BAD_ADDRESS, full_address, parts_of},
@@ -340,8 +342,7 @@ fn run_command(
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // No window.
+    environment::hide_window(command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return Attempt { success: false, cancelled: false, reason: format!("Could not start Git: {error}") },

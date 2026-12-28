@@ -25,6 +25,7 @@ pub fn curl(largest: usize) -> Command {
         // Has the proxy of the user.
         .envs(environment::variables())
         .stdin(Stdio::null());
+    environment::hide_window(&mut command);
     command
 }
 

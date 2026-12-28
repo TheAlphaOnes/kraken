@@ -12,6 +12,7 @@ use super::{
     bridge::Bridge,
     credit::Credit,
     driver::Driver,
+    environment,
     past::check_id,
     process::{GRACE, Process, Received},
     protocol::{Choice, Event, Output, Prompt, Protocol},
@@ -38,6 +39,7 @@ pub struct Session {
 impl Session {
     pub fn open(driver: &Driver, root: &Path, credits: bool, earlier: Option<&str>, bridges: &[Bridge], report: Report) -> Result<Arc<Self>, String> {
         let credit = credits.then_some(driver.credit);
+        let root = &environment::plain(root);
         let mut command = driver.command(root)?;
         if let Some(credit) = credit {
             credit.add_to_command(&mut command);

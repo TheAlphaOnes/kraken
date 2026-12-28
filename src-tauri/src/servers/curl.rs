@@ -111,6 +111,7 @@ pub fn send(request: &Request, started: impl FnOnce(Call)) -> Result<Response, S
     if is_here(request.url) {
         command.args(["--noproxy", "*"]);
     }
+    environment::hide_window(&mut command);
     let mut child = command.spawn().map_err(|error| format!("Could not start curl: {error}"))?;
     let (Some(mut input), Some(output), Some(mut errors)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {

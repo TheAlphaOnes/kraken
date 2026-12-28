@@ -572,7 +572,7 @@ pub(super) fn run_for(patience: Duration, root: &Path, index: Option<&Index>, ar
     command
         // An app that Finder starts would miss the filters of the user, such as Git LFS.
         .env("PATH", environment::variables().get("PATH").map_or("", String::as_str))
-        .current_dir(root)
+        .current_dir(environment::plain(root))
         // Nothing of the repository may run here.
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "--literal-pathspecs"])
         .args(args)

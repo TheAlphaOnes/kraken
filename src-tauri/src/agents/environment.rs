@@ -5,7 +5,8 @@ use std::{
     collections::HashMap,
     env,
     io::Read,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{OnceLock, mpsc::channel},
     thread,
     time::Duration,
@@ -21,17 +22,42 @@ const PATIENCE: Duration = Duration::from_secs(6);
 /// Where installers put programs, for when the profile cannot be read.
 const USUAL_FOLDERS: [&str; 4] = [".local/bin", ".bun/bin", ".opencode/bin", ".grok/bin"];
 const SHARED_FOLDERS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+/// The same on Windows, each below the folder that a variable names. Claude does not add its own to the PATH,
+/// and an app that was open before an installer ran does not see what it added.
+const WINDOWS_FOLDERS: [(&str, &str); 14] = [
+    ("USERPROFILE", r".local\bin"),
+    ("LOCALAPPDATA", r"Programs\OpenAI\Codex\bin"),
+    ("LOCALAPPDATA", "cursor-agent"),
+    ("LOCALAPPDATA", r"agy\bin"),
+    ("USERPROFILE", r".grok\bin"),
+    ("USERPROFILE", r".opencode\bin"),
+    ("APPDATA", "npm"),
+    ("PNPM_HOME", ""),
+    ("LOCALAPPDATA", r"pnpm\bin"),
+    ("LOCALAPPDATA", "pnpm"),
+    ("USERPROFILE", r".bun\bin"),
+    ("USERPROFILE", r"scoop\shims"),
+    ("LOCALAPPDATA", r"Volta\bin"),
+    ("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
+];
+/// What Windows starts without its ending. npm makes a `.cmd`, beside a file without an ending that is only for Unix.
+const WINDOWS_ENDINGS: [&str; 3] = [".exe", ".cmd", ".bat"];
+/// Longer ones work on Windows only with the prefix.
+const LONGEST_PLAIN_PATH: usize = 259;
 
 pub fn variables() -> &'static HashMap<String, String> {
     static VARIABLES: OnceLock<HashMap<String, String>> = OnceLock::new();
     VARIABLES.get_or_init(|| {
-        let mut variables = from_login_shell().unwrap_or_else(|| {
-            eprintln!("could not read the environment of the login shell");
-            env::vars_os()
-                .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-                .collect()
+        // On Windows every app has the environment of the user, and there is no login shell.
+        let from_shell = if cfg!(windows) { None } else { from_login_shell() };
+        let mut variables = from_shell.unwrap_or_else(|| {
+            if !cfg!(windows) {
+                eprintln!("could not read the environment of the login shell");
+            }
+            let own = env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+            if cfg!(windows) { with_one_path(own) } else { own.collect() }
         });
-        let path = with_usual_folders(variables.get("PATH").map_or("", String::as_str));
+        let path = with_usual_folders(&variables);
         variables.insert("PATH".to_owned(), path);
         variables
     })
@@ -39,16 +65,66 @@ pub fn variables() -> &'static HashMap<String, String> {
 
 /// Looks again each time, because the user may install a program meanwhile.
 pub fn find(program: &str) -> Option<PathBuf> {
-    env::split_paths(variables().get("PATH")?)
-        .map(|folder| folder.join(program))
-        .find(|path| path.is_file())
+    let names = if cfg!(windows) { windows_names(program) } else { vec![program.to_owned()] };
+    find_in(env::split_paths(variables().get("PATH")?), &names)
 }
 
-fn with_usual_folders(path: &str) -> String {
+fn find_in(mut folders: impl Iterator<Item = PathBuf>, names: &[String]) -> Option<PathBuf> {
+    folders.find_map(|folder| names.iter().map(|name| folder.join(name)).find(|path| path.is_file()))
+}
+
+fn windows_names(program: &str) -> Vec<String> {
+    let lower = program.to_ascii_lowercase();
+    if WINDOWS_ENDINGS.iter().any(|ending| lower.ends_with(ending)) {
+        return vec![program.to_owned()];
+    }
+    WINDOWS_ENDINGS.iter().map(|ending| format!("{program}{ending}")).collect()
+}
+
+/// Windows does not care how a name is written, and usually has `Path`.
+fn with_one_path(variables: impl Iterator<Item = (String, String)>) -> HashMap<String, String> {
+    variables.map(|(name, value)| (if name.eq_ignore_ascii_case("PATH") { "PATH".to_owned() } else { name }, value)).collect()
+}
+
+/// A folder as other programs understand it. On Windows, the paths of the app begin with `\\?\`, and `cmd.exe`, which
+/// runs what npm installed, then works in the folder of Windows.
+pub fn plain(folder: &Path) -> PathBuf {
+    match folder.to_str() {
+        Some(path) if cfg!(windows) => without_prefix(path).into(),
+        _ => folder.to_owned(),
+    }
+}
+
+fn without_prefix(path: &str) -> &str {
+    let is_drive = |rest: &str| rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && rest[1..].starts_with(r":\");
+    path.strip_prefix(r"\\?\").filter(|rest| is_drive(rest) && rest.len() <= LONGEST_PLAIN_PATH).unwrap_or(path)
+}
+
+/// On Windows, each program of the console would open a black window.
+pub fn hide_window(command: &mut Command) {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
+fn windows_folders(variables: &HashMap<String, String>) -> Vec<PathBuf> {
+    let known = WINDOWS_FOLDERS.iter().filter_map(|(variable, folder)| {
+        let base = variables.get(*variable).filter(|base| !base.is_empty())?;
+        Some(if folder.is_empty() { PathBuf::from(base) } else { Path::new(base).join(folder) })
+    });
+    known.collect()
+}
+
+fn unix_folders() -> Vec<PathBuf> {
     let home = env::home_dir().unwrap_or_default();
+    USUAL_FOLDERS.iter().map(|folder| home.join(folder)).chain(SHARED_FOLDERS.iter().map(PathBuf::from)).collect()
+}
+
+fn with_usual_folders(variables: &HashMap<String, String>) -> String {
+    let path = variables.get("PATH").map_or("", String::as_str);
     let mut folders: Vec<PathBuf> = env::split_paths(path).collect();
-    let usual = USUAL_FOLDERS.iter().map(|folder| home.join(folder));
-    for folder in usual.chain(SHARED_FOLDERS.iter().map(PathBuf::from)) {
+    for folder in if cfg!(windows) { windows_folders(variables) } else { unix_folders() } {
         if !folders.contains(&folder) {
             folders.push(folder);
         }
@@ -114,6 +190,46 @@ mod tests {
         assert_eq!(variables["NOTE"], "a=b\nc");
         assert!(!variables.contains_key("TERM"));
         assert!(parse(&format!("{MARK}PATH=/bin\0")).is_none());
+    }
+
+    #[test]
+    fn finds_what_windows_would_start() {
+        let folder = env::temp_dir().join(format!("kraken-find-{}", std::process::id()));
+        let (first, second) = (folder.join("first"), folder.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        // As npm leaves them, and then the maker's own installer.
+        for file in [first.join("codex"), first.join("codex.cmd"), second.join("codex.exe"), second.join("claude.exe")] {
+            std::fs::write(file, "").unwrap();
+        }
+        let look = |program: &str| find_in([first.clone(), second.clone()].into_iter(), &windows_names(program));
+        assert_eq!(look("codex"), Some(first.join("codex.cmd")));
+        assert_eq!(look("claude"), Some(second.join("claude.exe")));
+        assert_eq!(look("claude.exe"), Some(second.join("claude.exe")));
+        assert_eq!(look("grok"), None);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn reads_the_path_of_windows() {
+        let own = [("Path", r"C:\Windows"), ("USERPROFILE", r"C:\Users\a"), ("APPDATA", "")];
+        let variables = with_one_path(own.into_iter().map(|(name, value)| (name.to_owned(), value.to_owned())));
+        assert_eq!(variables["PATH"], r"C:\Windows");
+        assert!(!variables.contains_key("Path"));
+        let folders = windows_folders(&variables);
+        assert!(folders.contains(&Path::new(r"C:\Users\a").join(r".local\bin")));
+        // Without the variable there is no such folder, and not one beside the app.
+        assert_eq!(folders.len(), 5);
+    }
+
+    #[test]
+    fn other_programs_get_a_plain_path() {
+        assert_eq!(without_prefix(r"\\?\C:\work\app"), r"C:\work\app");
+        assert_eq!(without_prefix(r"C:\work"), r"C:\work");
+        assert_eq!(without_prefix(r"\\?\UNC\server\share"), r"\\?\UNC\server\share");
+        assert_eq!(without_prefix("/home/a"), "/home/a");
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(without_prefix(&long), long);
     }
 
     #[cfg(unix)]
