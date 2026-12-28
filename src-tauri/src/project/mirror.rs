@@ -6,9 +6,8 @@
 //! cannot be done, the file of the user stays.
 
 use std::{
-    collections::HashMap,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         PoisonError,
@@ -39,6 +38,11 @@ pub struct Brought {
     large: Vec<String>,
     /// A branch with the commits of the agent, when both sides have new ones.
     branch: Option<String>,
+}
+
+/// The whole worktree that a folder is in.
+pub fn top(folder: &Path) -> Result<PathBuf, String> {
+    git::top(folder)?.canonicalize().map_err(|error| format!("Could not open the worktree: {error}"))
 }
 
 /// Brings here what the agent did on the machine. Nothing before the first `send`.
@@ -216,12 +220,12 @@ fn pipe(from: &mut Command, input: &[u8], to: &mut Command) -> Result<Vec<u8>, S
 
 /// Removes the folder on the machine. What was not brought here is lost.
 pub fn leave(place: &Place) -> Result<(), String> {
-    hop::run_script(&place.machine, LEAVE, &[&place.project, &place.name])?;
-    if place.top.is_dir() {
-        // Not there before the first `send`.
-        let _ = run(&place.top, None, &["update-ref", "-d", &place.mark()], b"");
-    }
-    Ok(())
+    hop::run_script(&place.machine, LEAVE, &[&place.project, &place.name]).map(drop)
+}
+
+/// Forgets what the machine had.
+pub fn unmark(place: &Place) -> Result<(), String> {
+    run(&place.top, None, &["update-ref", "-d", &place.mark()], b"").map(drop)
 }
 
 /// Commits of the agent that are not in the branch here would be lost there.
@@ -342,6 +346,7 @@ mod tests {
         there(&place, "head -c 11000000 /dev/zero > large.bin");
         assert_eq!(bring(&place).unwrap().large, ["large.bin"]);
 
+        unmark(&place).unwrap();
         leave(&place).unwrap();
         assert!(bring(&place).is_ok(), "nothing is known any more");
         let left = hop::run_script(&machine, "ls krakencode-test; rmdir krakencode-test", &[]).unwrap();

@@ -20,7 +20,11 @@ use super::{
     publish::plain_command,
     remote, with_root,
 };
-use crate::{agents::environment, saving};
+use crate::{
+    agents::environment,
+    machines::{self, places},
+    saving,
+};
 
 const SETUPS: &str = "worktrees.json";
 const PREFIX: &str = "kraken/";
@@ -186,8 +190,13 @@ fn latest(root: &Path, base: &str) -> Result<(String, Option<String>), String> {
 
 /// Where the worktrees of a project are. Two projects can have the same name.
 fn home_of(root: &Path, home: &Path) -> PathBuf {
+    home.join(own_name(root))
+}
+
+/// A name for a project that no other one has.
+pub fn own_name(root: &Path) -> String {
     let project = slug(&root.file_name().unwrap_or_default().to_string_lossy(), "project");
-    home.join(format!("{project}-{:08x}", hash(root) as u32))
+    format!("{project}-{:08x}", hash(root) as u32)
 }
 
 /// The same for the same folder, also in later versions of the app.
@@ -541,7 +550,17 @@ pub async fn git_remove_worktree(
     let home = projects.worktrees()?;
     // Its folder can be gone already.
     let folder = projects.root(&worktree).unwrap_or_else(|_| PathBuf::from(&worktree));
-    with_root(projects.clone(), project, move |root| remove(root, &home, &worktree, force)).await?;
+    let place = places::of(&folder);
+    with_root(projects.clone(), project, move |root| {
+        remove(root, &home, &worktree, force)?;
+        // The other side goes too, when its machine answers.
+        if let Some(place) = place {
+            run(root, None, &["update-ref", "-d", &place.mark()], b"")?;
+            machines::give_up(place)?;
+        }
+        Ok(())
+    })
+    .await?;
     projects.doubt_again(&app, &folder)
 }
 
