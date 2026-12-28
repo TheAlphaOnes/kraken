@@ -5,7 +5,11 @@ import IconButton from "../../ui/IconButton.vue";
 import ImageViewer from "../../ui/ImageViewer.vue";
 import type { Attachment } from "./conversation";
 
-const { attachments, removable = false, large = false } = defineProps<{
+const {
+  attachments,
+  removable = false,
+  large = false,
+} = defineProps<{
   attachments: Attachment[];
   removable?: boolean;
   /** In a sent message, pictures keep their shape instead of a small square crop. */

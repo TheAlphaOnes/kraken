@@ -46,7 +46,7 @@ pub use bridge::{SERVER as OWN_NAME, run_if_asked as ran_as_bridge};
 pub use driver::Driver;
 use history::{Day, Spent};
 use past::{PastSession, Said};
-use protocol::{Choice, Event, Limits, Listing, Offer, Prompt};
+use protocol::{Choice, Earlier, Event, Limits, Listing, Offer, Prompt};
 use session::Session;
 use tasks::Follower;
 use team::{Team, Work};
@@ -254,7 +254,7 @@ pub async fn agent_recall(
 }
 
 /// Starts an agent in the project folder. `credits` names KrakenCode in its commits.
-/// `earlier` is the id of a session to go on with. `others` are the agents that may work for it, see `team.rs`,
+/// `earlier` is the id of a session to go on with, or in a copy of it with `is_copy`. `others` are the agents that may work for it, see `team.rs`,
 /// and `retired` are those that did so before and can go on.
 #[tauri::command]
 pub async fn agent_open(
@@ -266,6 +266,7 @@ pub async fn agent_open(
     agent: String,
     credits: bool,
     earlier: Option<String>,
+    is_copy: bool,
     others: Vec<String>,
     retired: Vec<team::Retired>,
     events: Channel<Event>,
@@ -300,8 +301,9 @@ pub async fn agent_open(
             bridges.push(tools.bridge(&team)?);
         }
         let listener = team.clone();
+        let earlier = earlier.as_deref().map(|session| Earlier { session, is_copy });
         let session =
-            Session::open(driver, &root, credits, earlier.as_deref(), &bridges, Box::new(move |event| listener.pass_on(event)))?;
+            Session::open(driver, &root, credits, earlier, &bridges, Box::new(move |event| listener.pass_on(event)))?;
         team.attach(&session);
         Ok(Arc::new(Running { agent: own, session, team }))
     })

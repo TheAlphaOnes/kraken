@@ -402,11 +402,25 @@ impl Output {
     }
 }
 
+/// A session that is there already, whose id was checked.
+#[derive(Clone, Copy, Debug)]
+pub struct Earlier<'a> {
+    pub session: &'a str,
+    /// Goes on in a copy, and leaves the session as it is.
+    pub is_copy: bool,
+}
+
+impl<'a> From<&'a str> for Earlier<'a> {
+    fn from(session: &'a str) -> Self {
+        Self { session, is_copy: false }
+    }
+}
+
 /// The language an agent speaks. It starts no process and does no I/O, so each
 /// one can be tested with plain messages. One prompt runs at a time.
 pub trait Protocol: Send {
-    /// Goes on with an earlier session, whose id was checked. Before the program starts.
-    fn resume(&mut self, session: &str, program: &mut Program);
+    /// Goes on with an earlier session. Before the program starts.
+    fn resume(&mut self, earlier: Earlier, program: &mut Program);
     /// Gives the agent the tools of the app, before the program starts.
     fn connect(&mut self, _bridge: &Bridge, _program: &mut Program) {}
     fn start(&mut self, out: &mut Output);
