@@ -18,6 +18,7 @@ use super::{
     protocol::{Choice, Event, Output, Prompt, Protocol},
     tasks::{FAREWELL, Follower, MARK, Tasks},
 };
+use crate::machines::{door::Door, places};
 
 pub type Report = Box<dyn Fn(Event) + Send + Sync>;
 
@@ -34,6 +35,8 @@ pub struct Session {
     /// Whether it was told to draw the architecture first.
     draws_first: Mutex<bool>,
     name: String,
+    /// To the tools of the app, for an agent on a machine.
+    _door: Option<Door>,
 }
 
 impl Session {
@@ -49,7 +52,9 @@ impl Session {
             check_id(session)?;
             protocol.resume(session, &mut command);
         }
-        for bridge in bridges {
+        let place = places::of(root).filter(|_| !bridges.is_empty());
+        let (door, there) = place.map(|place| Door::open(&place, bridges)).transpose()?.unzip();
+        for bridge in there.as_deref().unwrap_or(bridges) {
             protocol.connect(bridge, &mut command);
         }
         let mut mark = [0; 8];
@@ -62,7 +67,7 @@ impl Session {
         let app = bridges.iter().any(Bridge::is_own).then(|| bridges.iter().any(|bridge| bridge.name == crate::servers::BROWSER));
         let report: Arc<dyn Fn(Event) + Send + Sync> = report.into();
         let tasks = Tasks::new(process.id(), mark, driver.task_logs.and_then(|logs| logs(driver)), report.clone());
-        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), has_app: app.is_some(), draws_first: Mutex::default(), name: driver.name.clone() });
+        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), has_app: app.is_some(), draws_first: Mutex::default(), name: driver.name.clone(), _door: door });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));
@@ -213,6 +218,28 @@ mod tests {
         *,
     };
 
+    /// The folder of the test, as the worktree of a chat on that machine.
+    fn on_machine(root: &Path, machine: String) -> places::Place {
+        let git = |args: &[&str]| {
+            let own = ["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "commit.gpgsign=false"];
+            assert!(std::process::Command::new("git").current_dir(root).args(own).args(args).status().unwrap().success());
+        };
+        let _ = std::fs::remove_dir_all(root.join(".git"));
+        for file in std::fs::read_dir(root).unwrap() {
+            let _ = std::fs::remove_file(file.unwrap().path());
+        }
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        let config = std::env::temp_dir().join("kraken-real-turn-config");
+        std::fs::create_dir_all(&config).unwrap();
+        places::restore(&config).unwrap();
+        let name = std::process::id().to_string();
+        let place = places::Place { top: root.to_owned(), machine, project: "krakencode-turn".into(), name, there: None, is_left: false };
+        places::keep(place.clone()).unwrap();
+        crate::project::mirror::send(&place).unwrap();
+        place
+    }
+
     /// One short turn of a real agent, which uses the plan of the user:
     /// `KRAKEN_AGENT=antigravity KRAKEN_EFFORT=low cargo test real_turn -- --ignored --nocapture`
     /// `KRAKEN_TEAM=codex` lets it use Codex, and `KRAKEN_PROMPT` asks something else.
@@ -226,6 +253,7 @@ mod tests {
     /// `KRAKEN_WRITE=0` with `KRAKEN_ASSIGN` writes to that subagent after so many seconds, while it works.
     /// `KRAKEN_DRAW=1` also asks to draw the architecture first.
     /// `KRAKEN_CREDIT=1` names KrakenCode in the commits, as the setting does.
+    /// `KRAKEN_MACHINE=<name>` lets it work on that machine of hop, and its files have to come here.
     /// The bridge is the program of the app, so build that first.
     #[test]
     #[ignore = "asks a real model"]
@@ -239,6 +267,8 @@ mod tests {
         let has_bridge = has_app || !team.is_empty();
         let root = std::env::temp_dir().join("kraken-real-turn");
         std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let place = std::env::var("KRAKEN_MACHINE").ok().map(|machine| on_machine(&root, machine));
         let (sender, events) = channel();
         let report = Box::new(move |event| drop(sender.send(event)));
         let team = Team::new(root.clone(), false, team, driver.tool_time, report);
@@ -350,6 +380,10 @@ mod tests {
                 Event::Failed { message } | Event::Exited { message } => panic!("{message}"),
                 _ => {}
             }
+        }
+        if let Some(place) = &place {
+            println!("{:?}", crate::project::mirror::bring(place).unwrap());
+            println!("files here: {:?}", std::fs::read_dir(&root).unwrap().map(|file| file.unwrap().file_name()).collect::<Vec<_>>());
         }
         assert_eq!(is_steered, has_read || is_back, "the second message");
         assert_eq!(is_back, takes_back);

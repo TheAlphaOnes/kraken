@@ -18,6 +18,7 @@ use super::{
     tasks::logs::Logs,
     writer::OneShot,
 };
+use crate::machines::{places, start};
 
 /// Those that come with the app. The user can add others, see `added.rs`.
 pub fn built_in() -> [Driver; 7] {
@@ -71,10 +72,15 @@ impl Driver {
     }
 
     pub fn list(&self, root: &Path) -> Result<Listing, String> {
-        if !self.is_installed() {
+        let place = places::of(root);
+        let is_there = match &place {
+            Some(place) => start::has(place, root, &self.program)?,
+            None => self.is_installed(),
+        };
+        if !is_there {
             return Ok(Listing::Missing {
                 install_url: self.install_url.clone(),
-                install_command: self.install_command.filter(|_| cfg!(unix)),
+                install_command: self.install_command.filter(|_| cfg!(unix) || place.is_some()),
             });
         }
         if let Some(login) = &self.login {
@@ -94,8 +100,16 @@ impl Driver {
             .map_err(|error| format!("Could not list the models of {}. {error}", self.name))
     }
 
-    /// The program alone, in the user's environment.
+    /// The program alone, in the user's environment. When the folder is also on a machine, it runs there.
     pub fn program(&self, root: &Path) -> Result<Command, String> {
+        if let Some(place) = places::of(root) {
+            if self.id.contains('@') {
+                return Err(format!("{} is an account on this computer. Choose another agent, or let the chat work here.", self.name));
+            }
+            let mut command = start::program(&place, root, &self.program, self.environment.iter().map(|(name, _)| name.as_str()))?;
+            command.envs(self.environment.iter().cloned());
+            return Ok(command);
+        }
         let path = environment::find(&self.program)
             .ok_or_else(|| format!("{} is not installed.", self.name))?;
         let mut command = Command::new(path);

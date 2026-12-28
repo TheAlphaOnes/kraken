@@ -15,6 +15,7 @@ use std::{
 use serde_json::Value;
 
 use super::environment;
+use crate::machines::start::{self, Paths};
 
 /// How long a closed agent may take to save its work.
 pub const GRACE: Duration = Duration::from_secs(2);
@@ -42,6 +43,7 @@ impl Process {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
         environment::hide_window(command);
+        let paths = start::paths_of(command);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -55,8 +57,8 @@ impl Process {
         };
         let id = child.id();
         let child = Arc::new(Mutex::new(Some(child)));
-        let received = start_reader(output, errors, child.clone());
-        Ok((Self { input: Mutex::new(Some(start_writer(input))), child, id }, received))
+        let received = start_reader(output, errors, child.clone(), paths.clone());
+        Ok((Self { input: Mutex::new(Some(start_writer(input, paths))), child, id }, received))
     }
 
     /// Also that of its group. It is used again after the program has ended.
@@ -131,10 +133,11 @@ fn kill_group(id: u32) {
 }
 
 /// Writes on its own thread, so a program that does not read cannot block the app.
-fn start_writer(mut input: ChildStdin) -> Sender<Value> {
+fn start_writer(mut input: ChildStdin, paths: Option<Paths>) -> Sender<Value> {
     let (sender, messages) = channel::<Value>();
     thread::spawn(move || {
-        for message in messages {
+        for mut message in messages {
+            paths.iter().for_each(|paths| paths.to_there(&mut message));
             if writeln!(input, "{message}").and_then(|()| input.flush()).is_err() {
                 return;
             }
@@ -147,6 +150,7 @@ fn start_reader(
     output: impl Read + Send + 'static,
     errors: impl Read + Send + 'static,
     child: SharedChild,
+    paths: Option<Paths>,
 ) -> Receiver<Received> {
     let (complaints, last_complaint) = channel();
     thread::spawn(move || {
@@ -163,7 +167,11 @@ fn start_reader(
     thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
             // Some programs also print plain text, which is not for this app.
-            if let Ok(message) = serde_json::from_str(&line)
+            if let Ok(mut message) = serde_json::from_str(&line)
+                && {
+                    paths.iter().for_each(|paths| paths.to_here(&mut message));
+                    true
+                }
                 && sender.send(Received::Message(message)).is_err()
             {
                 break;
