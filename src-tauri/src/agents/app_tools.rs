@@ -47,8 +47,8 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
          - {OPEN_TERMINAL} writes a command in a terminal for the user, who runs it. Use it for what only the user can do, \
          such as a login or a password. {READ_TERMINAL} reads what it printed.\n\
          - {} runs a command for you in a terminal that the user sees. For what goes on for long or stays, such as a server, \
-         a watcher or a long build, use it and not your own background commands. {} reads it, {} stops it. \
-         Run short commands yourself.{browser}\n\
+         a watcher or a long build, use it and not your own background commands: you are told when it ends. {} reads it, \
+         {} stops it. Run short commands yourself.{browser}\n\
          </krakencode_note>",
         app_tasks::RUN,
         app_tasks::READ,
