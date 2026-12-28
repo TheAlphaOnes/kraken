@@ -113,6 +113,11 @@ export interface Context {
   size: number | null;
 }
 
+/** So that going back and forth between chats is instant. */
+const KEPT_BEFORE = 2;
+/** After a change, so that what leaves the screen is gone first. */
+const LET_GO_DELAY = 1000;
+
 /** While an agent writes, the chat is saved this often. */
 const SAVE_DELAY = 2000;
 /** And rests this many times as long as a save takes. */
@@ -262,20 +267,27 @@ export const useChatsStore = defineStore("chats", () => {
     return next;
   }
 
+  /** Chats whose last save is not done, or did not work. They keep their messages. */
+  const unsaved = new Map<string, symbol>();
+
   function save(id: string): Promise<void> {
     window.clearTimeout(timers.get(id));
     timers.delete(id);
+    const mine = Symbol();
+    unsaved.set(id, mine);
     return inOrder(async () => {
       const chat = all.get(id);
-      if (!chat || !chat.isLoaded || chat.messages.length === 0) return;
-      const start = performance.now();
-      await filesOf(chat.project).write(
-        id,
-        await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
-      );
-      saveTime = performance.now() - start;
-      chat.isSaved = true;
-      if (error.value === fileProblem) error.value = null;
+      if (chat?.isLoaded && chat.messages.length > 0) {
+        const start = performance.now();
+        await filesOf(chat.project).write(
+          id,
+          await writeChat({ ...chat, archived: chat.isArchived }, chat.messages, chat.queue),
+        );
+        saveTime = performance.now() - start;
+        chat.isSaved = true;
+        if (error.value === fileProblem) error.value = null;
+      }
+      if (unsaved.get(id) === mine) unsaved.delete(id);
     });
   }
 
@@ -323,13 +335,52 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }
 
-  async function loadMessages(chat: Chat): Promise<void> {
-    if (chat.isLoaded) return;
-    const { messages, queue } = readMessages((await filesOf(chat.project).read(chat.id)).text);
-    if (chat.isLoaded) return; // Asked for twice.
-    chat.messages = messages;
-    chat.queue = queue;
-    chat.isLoaded = true;
+  /** Those that are read now. A second read could bring back an older file later. */
+  const loading = new Map<Chat, Promise<void>>();
+
+  function loadMessages(chat: Chat): Promise<void> {
+    if (chat.isLoaded) return Promise.resolve();
+    const known = loading.get(chat);
+    if (known) return known;
+    const read = filesOf(chat.project)
+      .read(chat.id)
+      .then(({ text }) => {
+        const { messages, queue } = readMessages(text);
+        chat.messages = messages;
+        chat.queue = queue;
+        chat.isLoaded = true;
+      })
+      .finally(() => loading.delete(chat));
+    loading.set(chat, read);
+    return read;
+  }
+
+  /** For a change that is saved, which needs all messages, because the file is written as a whole. */
+  function whenLoaded(id: string, change: (chat: Chat) => void): void {
+    const chat = all.get(id);
+    if (!chat) return;
+    if (chat.isLoaded) return change(chat);
+    loadMessages(chat)
+      .then(() => {
+        if (all.get(id) === chat) change(chat);
+      })
+      .catch((reason) => {
+        error.value = `Could not change “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
+      });
+  }
+
+  /** Chats with work that waits for something, and goes on with their messages after it. */
+  const held = new Map<string, number>();
+
+  async function hold<T>(id: string, work: () => Promise<T>): Promise<T> {
+    held.set(id, (held.get(id) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      const others = (held.get(id) ?? 1) - 1;
+      if (others > 0) held.set(id, others);
+      else held.delete(id);
+    }
   }
 
   // The list
@@ -513,6 +564,7 @@ export const useChatsStore = defineStore("chats", () => {
     error.value = null;
     chat.isNaming = true;
     try {
+      await loadMessages(chat);
       const title = await agentApi.writeTitle(chat.project, chat.setup.agent, gistOf(chat.messages));
       // A name that the user gave meanwhile stays.
       if (chat.title === before) await rename(id, title);
@@ -525,8 +577,11 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Changes who answers the next message. A running reply goes on as it began. */
   function setUp(id: string, setup: Setup): void {
-    const chat = all.get(id);
-    if (!chat) return;
+    whenLoaded(id, (chat) => changeSetup(chat, setup));
+  }
+
+  function changeSetup(chat: Chat, setup: Setup): void {
+    const { id } = chat;
     if (chat.setup.agent !== setup.agent) {
       // Another agent has other limits. The one that reached its limit still goes on when it is chosen again.
       const last = chat.messages[chat.messages.length - 1];
@@ -551,9 +606,12 @@ export const useChatsStore = defineStore("chats", () => {
         await save(id);
       } else if (chat.isSaved) {
         const files = filesOf(chat.project);
-        const text = (await files.read(id)).text;
-        const header = readHeader(text.split("\n")[0] ?? null);
-        if (header) await files.write(id, replaceHeader(text, { ...header, archived }));
+        // In line with the saves, so that neither writes over the other.
+        await inOrder(async () => {
+          const text = (await files.read(id)).text;
+          const header = readHeader(text.split("\n")[0] ?? null);
+          if (header) await files.write(id, replaceHeader(text, { ...header, archived }));
+        });
       }
     } catch (reason) {
       error.value = String(reason);
@@ -564,10 +622,8 @@ export const useChatsStore = defineStore("chats", () => {
     // Free the messages; they are read again when the chat is opened.
     stop(id);
     disconnect(id);
-    release(chat);
-    chat.messages = [];
-    chat.queue = [];
-    chat.isLoaded = false;
+    // A stopped reply still writes its end, and a save can have failed. Then they go later.
+    if (!running.has(id) && !timers.has(id) && !unsaved.has(id)) unload(chat);
     chat.tasks = [];
     if (activeIds.get(chat.project) === id) create(chat.project);
   }
@@ -594,12 +650,13 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Goes on in another folder. Without a worktree, that is the one of the project. */
   function moveTo(id: string, worktree?: string): void {
-    const chat = all.get(id);
-    if (!chat || !canMove(chat)) return;
-    placed.add(id);
-    placing.delete(id);
-    chat.worktreeFrom = undefined;
-    if (chat.worktree !== worktree) settleIn(chat, worktree);
+    whenLoaded(id, (chat) => {
+      if (!canMove(chat)) return;
+      placed.add(id);
+      placing.delete(id);
+      chat.worktreeFrom = undefined;
+      if (chat.worktree !== worktree) settleIn(chat, worktree);
+    });
   }
 
   function settleIn(chat: Chat, worktree: string | undefined): void {
@@ -614,9 +671,10 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat || !canMove(chat)) return;
     error.value = null;
-    // Nothing may begin in the old folder meanwhile. When it fails, the session goes on there.
-    disconnect(id);
     try {
+      await loadMessages(chat);
+      // Nothing may begin in the old folder meanwhile. When it fails, the session goes on there.
+      disconnect(id);
       await makeWorktree(chat, commit, withChanges);
     } catch (reason) {
       error.value = `The chat stays where it is, because the worktree was not made. ${String(reason)}`;
@@ -837,6 +895,7 @@ export const useChatsStore = defineStore("chats", () => {
     };
     const waiting = [...connections.keys()].filter(isIdle);
     waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
+    letGoSoon();
   }
 
   /** An agent can work without it, so a failure only takes the undo away. */
@@ -1110,8 +1169,11 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   function send(id: string, draft: Draft): void {
-    const chat = all.get(id);
-    if (!chat?.isLoaded) return;
+    whenLoaded(id, (chat) => post(chat, draft));
+  }
+
+  function post(chat: Chat, draft: Draft): void {
+    const { id } = chat;
     error.value = null;
     ruled.delete(id);
     const message: UserMessage = { id: crypto.randomUUID(), role: "user", ...draft, sentAt: Date.now() };
@@ -1220,7 +1282,7 @@ export const useChatsStore = defineStore("chats", () => {
     if (!message) return;
     chat.queue = chat.queue.filter((other) => other !== message);
     try {
-      await hand(chat, message, to);
+      await hold(chat.id, () => hand(chat, message, to));
     } catch (reason) {
       chat.queue = [...chat.queue.slice(0, index), message, ...chat.queue.slice(index)];
       error.value = `The message was not given to a subagent. ${reason instanceof Error ? reason.message : reason}`;
@@ -1231,7 +1293,11 @@ export const useChatsStore = defineStore("chats", () => {
   /** Gives a message to a subagent that did not wait in the queue. Rejects when that does not work. */
   async function assignDraft(id: string, draft: Draft, to: Assignee): Promise<void> {
     const chat = all.get(id);
-    if (chat) await hand(chat, { id: crypto.randomUUID(), role: "user", ...draft }, to);
+    if (!chat) return;
+    await hold(id, async () => {
+      await loadMessages(chat);
+      await hand(chat, { id: crypto.randomUUID(), role: "user", ...draft }, to);
+    });
   }
 
   async function hand(chat: Chat, message: UserMessage, to: Assignee): Promise<void> {
@@ -1261,8 +1327,13 @@ export const useChatsStore = defineStore("chats", () => {
    * Writes to a subagent, at work or not. One that the agent of the chat runs inside itself can only be reached through
    * it, so that gets the message: then this is false. Rejects when it does not work.
    */
-  async function writeToSubagent(id: string, subagent: string, text: string): Promise<boolean> {
+  function writeToSubagent(id: string, subagent: string, text: string): Promise<boolean> {
+    return hold(id, () => passToSubagent(id, subagent, text));
+  }
+
+  async function passToSubagent(id: string, subagent: string, text: string): Promise<boolean> {
     const chat = all.get(id);
+    if (chat) await loadMessages(chat);
     const turns = chat ? threadOf(chat, subagent) : [];
     const last = turns[turns.length - 1];
     if (!chat || !last) throw new Error("This subagent is gone.");
@@ -1332,9 +1403,19 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /** Plans it at the wish of the user, also when the setting is off or an earlier plan was cancelled. */
-  async function goOnAfterLimit(id: string): Promise<void> {
+  function goOnAfterLimit(id: string): Promise<void> {
+    return hold(id, () => planAfterLimit(id));
+  }
+
+  async function planAfterLimit(id: string): Promise<void> {
     const chat = all.get(id);
     if (!chat || chat.goesOnAt) return;
+    try {
+      await loadMessages(chat);
+    } catch (reason) {
+      error.value = `Could not open “${chat.title}”: ${reason instanceof Error ? reason.message : String(reason)}`;
+      return;
+    }
     const agent = agents.agentOf(chat.setup);
     const last = chat.messages[chat.messages.length - 1];
     if (chat.isWorking || last?.role !== "agent" || last.status !== "failed") {
@@ -1362,7 +1443,7 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat) return;
     chat.goesOnAt = undefined;
-    void save(id);
+    whenLoaded(id, () => void save(id));
   }
 
   // What is planned after this, the user asked for.
@@ -1400,13 +1481,13 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   function setIdleRule(id: string, rule: IdleRule | undefined): void {
-    const chat = all.get(id);
-    if (!chat) return;
-    chat.idleRule = rule;
-    ruled.delete(id);
-    const last = chat.messages[chat.messages.length - 1];
-    if (!chat.isWorking && last?.role === "agent" && last.status === "done") waitForIdle(chat);
-    void save(id);
+    whenLoaded(id, (chat) => {
+      chat.idleRule = rule;
+      ruled.delete(id);
+      const last = chat.messages[chat.messages.length - 1];
+      if (!chat.isWorking && last?.role === "agent" && last.status === "done") waitForIdle(chat);
+      void save(id);
+    });
   }
 
   /** The user does something in the chat, so it is not idle. */
@@ -1471,6 +1552,75 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }
 
+  // Memory
+
+  /** The chats that were shown, the last first. */
+  let shownLast: string[] = [];
+  let lettingGo: number | undefined;
+
+  /** Nothing goes on with it, and all that it has can come back from its file. */
+  const canLetGo = (chat: Chat): boolean =>
+    chat.isLoaded &&
+    chat.isSaved &&
+    chat.messages.length > 0 &&
+    !isActive(chat) &&
+    !running.has(chat.id) &&
+    // Its agent can go on by itself, and that reply would be all that the file has.
+    !connections.has(chat.id) &&
+    runningTasks(chat).length === 0 &&
+    !chat.messages.some((message) => message.role === "agent" && message.approvals.length > 0) &&
+    chat.queue.length === 0 &&
+    chat.steering.length === 0 &&
+    !wantedBack.has(chat.id) &&
+    !making.has(chat.id) &&
+    !placing.has(chat.id) &&
+    !held.has(chat.id) &&
+    // The message box can show the thumbnails of the message.
+    !chat.editing &&
+    !chat.isNaming &&
+    !chat.idleAt &&
+    !chat.goesOnAt &&
+    !chat.browser &&
+    wanted.value?.chat !== chat.id;
+
+  /** Leaves what a chat has after the start of the app. */
+  function unload(chat: Chat): void {
+    chat.savedSubagents = chatSubagents(chat.messages).map(({ parts: _, ...subagent }) => subagent);
+    release(chat);
+    chat.messages = [];
+    chat.queue = [];
+    chat.isLoaded = false;
+  }
+
+  /** Gives back the memory of the chats that nobody needs. They are read again when opened. */
+  function letGo(): void {
+    const shown = new Set([active.value?.id, ...aside, ...seenIds.value]);
+    const before = shownLast.filter((id) => !shown.has(id) && all.has(id)).slice(0, KEPT_BEFORE);
+    for (const chat of all.values()) {
+      const { id } = chat;
+      if (shown.has(id) || before.includes(id) || !canLetGo(chat)) continue;
+      if (!timers.has(id) && !unsaved.has(id)) unload(chat);
+      // All is checked again after the save. One that failed is not tried in a circle.
+      else void (timers.has(id) ? save(id) : last).then(() => unsaved.has(id) || letGoSoon());
+    }
+  }
+
+  function letGoSoon(): void {
+    lettingGo ??= window.setTimeout(() => {
+      lettingGo = undefined;
+      letGo();
+    }, LET_GO_DELAY);
+  }
+
+  watch(
+    () => [active.value?.id, ...aside],
+    (ids) => {
+      shownLast = [...new Set([...ids.filter((id) => id !== undefined), ...shownLast])];
+      letGoSoon();
+    },
+    { immediate: true },
+  );
+
   watch(
     openPath,
     (project) => {
@@ -1498,6 +1648,7 @@ export const useChatsStore = defineStore("chats", () => {
     createAside,
     readSoon,
     loadMessages,
+    hold,
     allChats,
     archivedChats,
     setArchived,
