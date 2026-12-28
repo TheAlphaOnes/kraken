@@ -35,7 +35,7 @@ const stops = computed(() => {
   return [tasks && "background tasks", subagents && "subagents"].filter(Boolean).join(" and ");
 });
 
-const count = (files: Touched[]) => (files.length === 1 ? "1 file" : `${files.length} files`);
+const count = (files: Touched[], more = "") => `${files.length} ${more}${files.length === 1 ? "file" : "files"}`;
 const names = (files: Touched[]) => files.map(({ path }) => path).join("\n");
 const isBusy = computed(() => (found.value?.busy.length ?? 0) > 0);
 const others = computed(() => {
@@ -125,8 +125,8 @@ watch([busy, () => chat.isWorking], () => void look(), { immediate: true });
           @toggle="wanted = { ...wanted, shared: wanted.shared.length > 0 ? [] : found.shared }"
         />
         <span class="text">
-          {{ count(found.shared) }}{{ found.safe.length > 0 ? " more" : "" }} may also have been changed in
-          {{ others }}. Undo {{ found.shared.length === 1 ? "it" : "them" }} too
+          {{ count(found.shared, found.safe.length > 0 ? "more " : "") }} may also have been changed in {{ others }}.
+          Undo {{ found.shared.length === 1 ? "it" : "them" }} too
         </span>
       </label>
       <p v-if="found.shared.length > 0 && found.unread.length > 0" class="line" role="status">
