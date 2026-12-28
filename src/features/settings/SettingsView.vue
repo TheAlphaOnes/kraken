@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
-import { ChevronDown, Magnifier } from "reicon-vue";
+import { Magnifier } from "reicon-vue";
 import { version } from "../../../package.json";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
@@ -10,7 +10,7 @@ import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
-import ContextMenu from "../../ui/ContextMenu.vue";
+import MenuPicker from "../../ui/MenuPicker.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
@@ -113,22 +113,6 @@ const settings = useSettingsStore();
 const agents = useAgentsStore();
 const query = shallowRef("");
 const confirmingReset = shallowRef(false);
-
-const catHome = computed(() => CAT_HOMES.find(({ value }) => value === settings.catPlace)?.label);
-const catItems = CAT_HOMES.map(({ value, label }) => ({ label, run: () => (settings.catPlace = value) }));
-const catMenu = shallowRef<{ x: number; y: number } | null>(null);
-let catButton: HTMLElement | null = null;
-
-function chooseCatHome(event: MouseEvent) {
-  catButton = event.currentTarget as HTMLElement;
-  const { left, bottom } = catButton.getBoundingClientRect();
-  catMenu.value = { x: left, y: bottom + 4 };
-}
-
-function closeCatMenu(cancelled: boolean) {
-  catMenu.value = null;
-  if (cancelled) catButton?.focus();
-}
 
 const matches = (...texts: string[]) => texts.join(" ").toLowerCase().includes(query.value.trim().toLowerCase());
 
@@ -252,17 +236,7 @@ function restart() {
             <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
           </SettingRow>
           <SettingRow v-if="settings.cat" v-bind="ROWS.catPlace">
-            <Button aria-haspopup="menu" @click="chooseCatHome">
-              {{ catHome }}
-              <ChevronDown :size="12" aria-hidden="true" />
-            </Button>
-            <ContextMenu
-              v-if="catMenu"
-              v-bind="catMenu"
-              :items="catItems"
-              :label="ROWS.catPlace.title"
-              @close="closeCatMenu"
-            />
+            <MenuPicker v-model="settings.catPlace" :options="CAT_HOMES" :label="ROWS.catPlace.title" />
           </SettingRow>
         </div>
       </section>

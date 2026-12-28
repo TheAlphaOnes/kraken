@@ -21,7 +21,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { action: "Go to Terminal", keys: shortcutLabel("5") },
   { action: "Go to Editor", keys: shortcutLabel("6") },
   { action: "Open settings", keys: shortcutLabel(",") },
-  { action: "Speak in the message box, and write it", keys: shortcutLabel("D", { shift: true }) },
+  { action: "Start speaking, or finish", keys: shortcutLabel("D", { shift: true }) },
   { action: "Find a file in the project", keys: shortcutLabel("P") },
   { action: "Save the open file", keys: shortcutLabel("S") },
   { action: "Search in the project", keys: shortcutLabel("F", { shift: true }) },

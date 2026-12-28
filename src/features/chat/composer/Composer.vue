@@ -19,7 +19,9 @@ import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import VoiceButton from "../../voice/VoiceButton.vue";
-import { useVoiceStore } from "../../voice/voice-store";
+import { createLiveWords } from "../../voice/live-words";
+import { isBusy, useVoiceStore } from "../../voice/voice-store";
+import VoiceBar from "../../voice/VoiceBar.vue";
 import AttachmentList from "../AttachmentList.vue";
 import {
   attachmentFromFile,
@@ -111,6 +113,7 @@ const Chip = MentionNode.extend({
 });
 
 const isEmpty = shallowRef(true);
+const liveWords = createLiveWords((text) => drafts.append(chatId, [text]));
 
 const editor = useEditor({
   content: savedDocument.value,
@@ -120,6 +123,7 @@ const editor = useEditor({
     Text,
     HardBreak,
     UndoRedo,
+    liveWords.extension,
     Placeholder.configure({
       placeholder: "Plan, build, / for commands, @ for context, $ for skills",
     }),
@@ -150,9 +154,7 @@ const editor = useEditor({
 });
 
 const sendLabel = computed(() => (isWorking && !agents.agentOf(setup).canSteer ? "Send after this reply" : "Send"));
-const canSend = computed(
-  () => !isEmpty.value || attachments.value.length > 0 || (!!dictation.value && !dictation.value.problem),
-);
+const canSend = computed(() => !isEmpty.value || attachments.value.length > 0 || isBusy(dictation.value));
 
 // The focus stays in the editor, so it must name the highlighted option.
 watchEffect(() => {
@@ -167,32 +169,26 @@ watchEffect(() => {
   }
 });
 
-/** What the user says goes to the cursor, or to the unsent message when the box is gone. */
+/** What the user says shows at the cursor. It goes to the unsent message when the box is gone. */
 const voice = useVoiceStore();
 const dictation = computed(() => voice.dictationOf(chatId));
-voice.writesTo(chatId, (text) => {
-  const current = editor.value;
-  if (!current || current.isDestroyed) return drafts.append(chatId, [text]);
-  const { from } = current.state.selection;
-  const before = current.state.doc.textBetween(Math.max(0, from - 1), from, " ", " ");
-  current.commands.insertContent({ type: "text", text: before.trim() ? ` ${text}` : text });
-});
+voice.writesTo(chatId, liveWords.writer);
+watch([() => dictation.value?.turns, editor], ([turns]) => liveWords.show(turns ?? []));
+watch(
+  () => !dictation.value,
+  (isOver) => isOver && liveWords.end(),
+);
 // Nobody would see that it still records. What was said goes to the unsent message.
 onBeforeUnmount(() => voice.recording === chatId && voice.stop());
 /** The user sent it while they still spoke. It goes out when all of it is written. */
 const sendsWhenWritten = shallowRef(false);
 watch(dictation, (now) => {
-  if (!sendsWhenWritten.value || now?.isWriting || now?.isRecording) return;
+  if (!sendsWhenWritten.value || isBusy(now)) return;
   sendsWhenWritten.value = false;
   if (!now?.problem) send();
 });
 
 function handleKey(event: KeyboardEvent): boolean {
-  if (event.code === "KeyD" && event.shiftKey && !event.altKey && hasMainModifier(event)) {
-    if (voice.recording === chatId) voice.stop();
-    else if (!event.repeat) void voice.start(chatId);
-    return true;
-  }
   if (event.key === "Escape" && voice.recording === chatId) {
     // Else it would also stop the agent.
     event.stopPropagation();
@@ -221,7 +217,7 @@ function keepLines(text: string, { doc }: ResolvedPos): Slice {
 }
 
 function send() {
-  if (dictation.value && !dictation.value.problem) {
+  if (isBusy(dictation.value)) {
     sendsWhenWritten.value = true;
     return voice.stop();
   }
@@ -383,12 +379,18 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
       <p>{{ dictation.problem.message }}</p>
       <span class="ways">
         <Button v-if="dictation.problem.needsKey" @click="voice.isSettingUp = true">Open settings</Button>
-        <Button v-else-if="dictation.parts.length > 0" @click="voice.retry(chatId)">Try again</Button>
+        <Button v-else-if="dictation.turns.length > 0" @click="voice.retry(chatId)">Try again</Button>
         <IconButton small :icon="X" label="Discard" @click="(voice.cancel(chatId), focus())" />
       </span>
     </div>
     <EditorContent class="editor" :editor="editor" />
-    <div class="row">
+    <div v-if="dictation && isBusy(dictation)" class="row">
+      <VoiceBar :id="chatId" :dictation="dictation" @used="focus" />
+      <button type="button" class="send" :aria-label="sendLabel" :title="sendLabel" @click="send">
+        <ArrowUp :size="18" aria-hidden="true" />
+      </button>
+    </div>
+    <div v-else class="row">
       <IconButton :icon="Add" label="Attach" aria-haspopup="menu" @click="openAttachMenu" />
       <ContextMenu
         v-if="attachMenu"
@@ -455,7 +457,8 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   position: relative;
   padding: var(--space-2);
   border-radius: 16px;
-  background: var(--bg-root);
+  --composer-surface: var(--bg-root);
+  background: var(--composer-surface);
   box-shadow: var(--shadow-panel);
   transition:
     background-color var(--duration-fast) var(--ease-out),
@@ -464,12 +467,12 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 
 /* The sidebar has the color that it has in the center. */
 [data-beside] .composer {
-  background: var(--bg-panel);
+  --composer-surface: var(--bg-panel);
 }
 
 /* No change on focus. The cursor already shows it. */
 .composer.drop-target {
-  background: var(--bg-raised);
+  --composer-surface: var(--bg-raised);
 }
 
 /* One surface with an open drawer. */
@@ -538,6 +541,39 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 
 .editor :deep(p) {
   margin: 0;
+}
+
+/* Heard, but not in the message yet. */
+.editor :deep(.live-word) {
+  color: var(--text-secondary);
+  animation: arrive 0.22s var(--ease-out) backwards;
+}
+
+/* The sentence is over, and its clean text comes. */
+.editor :deep(.live-word.over) {
+  color: var(--text-tertiary);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.editor :deep(.said) {
+  animation: settle 0.36s var(--ease-out);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+
+@keyframes settle {
+  from {
+    color: var(--accent-text);
+  }
+}
+
+.editor:has(:deep(.live-word)) :deep(p.is-editor-empty:first-child::before) {
+  content: none;
 }
 
 .editor :deep(p.is-editor-empty:first-child::before) {

@@ -57,6 +57,11 @@ sha2 = "0.11"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 listeners = "0.6"
 
+# What the user says goes to Sarvam while they speak, and `curl` of the system has no WebSocket.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-native-roots"] }
+# Only to choose its cryptography, which `tungstenite` leaves open. This one needs no other tools to build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
 # Process groups, to stop a background task with everything that it started.
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "process"] }

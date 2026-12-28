@@ -23,12 +23,6 @@ export type Place = "project" | "worktree";
 export const VOICE_WRITES = ["spoken", "english", "mixed", "latin"] as const;
 export const VOICE_CLEANS = ["none", "light", "clean"] as const;
 
-/** An entry of the user's dictionary: how it is written, and how it may be heard. */
-export interface VoiceWord {
-  word: string;
-  sounds: string[];
-}
-
 /** How the app writes what the user says. Rust reads the same names. */
 export interface VoiceSettings {
   /** Such as `hi-IN`, or `auto`. */
@@ -36,7 +30,8 @@ export interface VoiceSettings {
   writes: (typeof VOICE_WRITES)[number];
   /** Leaves out “um”, repeated words and false starts. */
   cleans: (typeof VOICE_CLEANS)[number];
-  words: VoiceWord[];
+  /** The user's dictionary: names and words that are written this way. The newest first. */
+  words: string[];
 }
 
 export interface Settings {
@@ -187,13 +182,13 @@ function load(): Settings {
 function asVoice(value: unknown): VoiceSettings {
   const saved = (value ?? {}) as Partial<Record<keyof VoiceSettings, unknown>>;
   const { voice } = DEFAULTS;
-  const isWord = (entry: unknown): entry is VoiceWord =>
-    typeof (entry as VoiceWord | null)?.word === "string" && isIdList((entry as VoiceWord).sounds);
+  // Version 0.2.27 also kept how a word sounds.
+  const wordOf = (entry: unknown) => (typeof entry === "string" ? entry : (entry as { word?: unknown } | null)?.word);
   return {
     language: typeof saved.language === "string" ? saved.language : voice.language,
     writes: VOICE_WRITES.find((one) => one === saved.writes) ?? voice.writes,
     cleans: VOICE_CLEANS.find((one) => one === saved.cleans) ?? voice.cleans,
-    words: Array.isArray(saved.words) ? saved.words.filter(isWord) : [],
+    words: Array.isArray(saved.words) ? saved.words.map(wordOf).filter((word) => typeof word === "string") : [],
   };
 }
 

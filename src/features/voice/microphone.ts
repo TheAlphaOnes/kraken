@@ -1,5 +1,5 @@
 import { isMac } from "../../lib/platform";
-import { RATE } from "./cutter";
+import { RATE } from "./ear";
 // A file of its own, because the security policy of the app refuses a data address here.
 import worklet from "./microphone-worklet.js?url&no-inline";
 
