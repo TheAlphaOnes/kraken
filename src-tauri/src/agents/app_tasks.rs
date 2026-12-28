@@ -207,7 +207,10 @@ fn note(ends: &[End]) -> String {
 fn check(command: &str) -> Result<(), String> {
     app_tools::check_command(command)?;
     // These turn or hide the letters around them.
-    let is_hidden = |c| matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+    let is_hidden = |c| {
+        matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}')
+            || matches!(c, '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e007f}')
+    };
     if command.chars().any(is_hidden) {
         return Err("The command has characters that cannot be seen. Write it without them.".to_owned());
     }
@@ -644,7 +647,7 @@ mod tests {
 
     #[test]
     fn only_a_command_that_can_be_seen_runs() {
-        for command in ["", "a\nb", "echo \u{202e}fdp", "-i", "  --version"] {
+        for command in ["", "a\nb", "echo \u{202e}fdp", "echo a\u{200d}b", "echo \u{2060}", "echo \u{3164}", "-i", "  --version"] {
             assert!(check(command).is_err(), "{command:?}");
         }
         assert_eq!(check("echo ü && ls -a"), Ok(()));
