@@ -24,14 +24,14 @@ interface View {
   shortcut?: string;
 }
 
-/** The views of the center space, in the order the bottom bar shows them. */
+/** The views of the center space, in the order the bottom bar shows them: ask, plan, review, try, run, edit by hand. */
 export const VIEWS: readonly View[] = [
   { id: "agent", label: "Agent", icon: RecordCircle3, shortcut: shortcutLabel("1") },
-  { id: "editor", label: "Editor", icon: Code, shortcut: shortcutLabel("2") },
+  { id: "graph", label: "Graph", icon: Hierarchy, shortcut: shortcutLabel("2") },
   { id: "changes", label: "Changes", icon: PlusMinus, shortcut: shortcutLabel("3") },
-  { id: "graph", label: "Graph", icon: Hierarchy, shortcut: shortcutLabel("4") },
+  { id: "web", label: "Web", icon: Globe, shortcut: shortcutLabel("4") },
   { id: "terminal", label: "Terminal", icon: TerminalSquare, shortcut: shortcutLabel("5") },
-  { id: "web", label: "Web", icon: Globe, shortcut: shortcutLabel("6") },
+  { id: "editor", label: "Editor", icon: Code, shortcut: shortcutLabel("6") },
 ];
 
 /** These open from the left sidebar, so the bottom bar has no button for them. */
