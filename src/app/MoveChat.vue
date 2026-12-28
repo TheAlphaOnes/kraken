@@ -147,7 +147,9 @@ function chooseOwn() {
 onMounted(async () => {
   field.value?.focus({ preventScroll: true });
   try {
-    await Promise.all([chats.loadMessages(chat), drawings.load()]);
+    await drawings.load();
+    // Right before they are looked at, because a chat that is not in front can give them back.
+    await chats.loadMessages(chat);
     chooseOwn();
     hasNotes.value = await (await loadNotes()).hasNotes(chat.project);
   } catch (reason) {

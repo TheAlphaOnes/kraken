@@ -15,7 +15,12 @@ export function useShownMessages(chat: () => Chat, scroller: Readonly<Ref<HTMLEl
   const first = shallowRef(place?.first ?? lastPage());
   watch(
     () => chat().isLoaded,
-    () => (first.value = lastPage()),
+    async () => {
+      first.value = place?.first ?? lastPage();
+      if (!place) return;
+      await nextTick();
+      if (scroller.value) scroller.value.scrollTop = place.top;
+    },
   );
   const start = computed(() => Math.min(first.value, lastPage()));
   const shown = computed(() => chat().messages.slice(start.value));
@@ -39,7 +44,9 @@ export function useShownMessages(chat: () => Chat, scroller: Readonly<Ref<HTMLEl
 
   /** For the next time that this chat is opened. */
   function keepPlace(isFollowing: boolean): void {
-    const { id } = chat();
+    const { id, isLoaded } = chat();
+    // Left before it was read, so the place from before stays.
+    if (!isLoaded) return;
     if (isFollowing || !scroller.value) places.delete(id);
     else places.set(id, { first: start.value, top: scroller.value.scrollTop });
   }

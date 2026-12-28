@@ -253,7 +253,7 @@ async function assign(to: Assignee) {
   const draft = composer.value?.take();
   if (!draft) return;
   try {
-    await chats.assignDraft(chat.id, await read(draft), to);
+    await chats.assignDraft(chat.id, await chats.hold(chat.id, () => read(draft)), to);
   } catch (reason) {
     composer.value?.restore({ ...draft, id: "", role: "user" });
     chats.error = `The message was not given to a subagent. ${reason instanceof Error ? reason.message : reason}`;
@@ -266,7 +266,8 @@ function closeAssignMenu(isCancelled: boolean) {
 }
 
 async function send(draft: Draft) {
-  const whole = await read(draft);
+  // The user can open another chat while the mentions are read.
+  const whole = await chats.hold(chat.id, () => read(draft));
   if (chat.editing && !chat.isWorking) {
     try {
       await chats.sendInstead(chat.id, chat.editing.id, whole, filesToUndo.value);
