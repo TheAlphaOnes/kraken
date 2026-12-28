@@ -5,6 +5,7 @@ import { SidebarLeft, SidebarRight } from "reicon-vue";
 import IconButton from "../../ui/IconButton.vue";
 import { baseName, useProjectStore } from "../../features/project/project-store";
 import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
+import UpdateNotice from "../../features/updates/UpdateNotice.vue";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import { viewLabel, type ViewId } from "../views";
 import SessionNews from "./SessionNews.vue";
@@ -65,6 +66,7 @@ const place = computed(() => {
       <span class="view" :title="place.title">{{ place.label }}</span>
       <span v-if="place.isUnsaved" class="unsaved">Not saved</span>
     </div>
+    <UpdateNotice @open="activeView = 'settings'" />
     <CatPerch place="bar" :drop="6" />
     <ViewSwitcher v-model="activeView" />
     <span class="divider" aria-hidden="true" />
