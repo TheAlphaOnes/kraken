@@ -17,6 +17,7 @@ import AddAgent from "../chat/AddAgent.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
 import { useAgentsStore } from "../chat/agents/agents-store";
 import ThemePicker from "../themes/ThemePicker.vue";
+import VoiceSettings from "../voice/VoiceSettings.vue";
 import WebSettings from "../web/WebSettings.vue";
 import CommitCredit from "./CommitCredit.vue";
 import { SHORTCUTS } from "./shortcuts";
@@ -155,6 +156,7 @@ const shown = computed(() => ({
   copy: showsRow("copy", "Terminal"),
   ctrl: !isMac && showsRow("ctrl", "Terminal"),
   web: matches("Web", "Browser", "Search engine", "New page", "Clear cookies, logins and cache", "Home", "Profiles"),
+  voice: matches("Voice", "Speak", "Microphone", "Dictation", "Dictionary", "Sarvam key", "Clean up", "Language"),
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
 }));
@@ -301,6 +303,11 @@ function restart() {
         </div>
       </section>
 
+      <section v-if="shown.voice" class="section">
+        <h2 class="section-title">Voice</h2>
+        <VoiceSettings class="rows" />
+      </section>
+
       <section v-if="showsNotifications" class="section">
         <h2 class="section-title">Notifications</h2>
         <div class="rows">
@@ -400,7 +407,7 @@ function restart() {
       @confirm="reset"
       @cancel="confirmingReset = false"
     >
-      Every setting on this page goes back to its first value. Your own themes stay in the list.
+      Every setting on this page goes back to its first value. Your own themes and your dictionary stay.
     </ConfirmDialog>
   </div>
 </template>

@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- macOS shows it when the user first speaks into the message box. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>KrakenCode writes what you say into the message box, when you press the microphone.</string>
 	<!-- Without this, macOS refuses every http page in the Web view, also those of a local server. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

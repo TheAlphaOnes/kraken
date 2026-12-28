@@ -27,6 +27,7 @@ import type { Match } from "../features/project/api";
 import { useProjectStore } from "../features/project/project-store";
 import { useTaskTerminalsStore } from "../features/terminal/task-terminals-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
+import { useVoiceStore } from "../features/voice/voice-store";
 import { useWebStore } from "../features/web/web-store";
 import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
@@ -190,6 +191,8 @@ const { isProposing } = storeToRefs(usePublishStore());
 watch(isProposing, (isProposing) => isProposing && (activeView.value = "changes"));
 
 // These can be asked for from any view.
+const { isSettingUp } = storeToRefs(useVoiceStore());
+watch(isSettingUp, (isSettingUp) => isSettingUp && (activeView.value = "settings"));
 const { isAdding } = storeToRefs(useAgentsStore());
 const terminals = useTerminalsStore();
 const taskTerminals = useTaskTerminalsStore();

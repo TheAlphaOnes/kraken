@@ -153,7 +153,7 @@ fn head(body: &mut impl BufRead) -> Option<(u16, Vec<(String, String)>)> {
 }
 
 /// For the settings of `curl`. A line break would begin another one.
-fn quoted(text: &str) -> Result<String, String> {
+pub fn quoted(text: &str) -> Result<String, String> {
     if text.chars().any(char::is_control) {
         return Err("The address or a value has a line break or a character that cannot be sent.".to_owned());
     }

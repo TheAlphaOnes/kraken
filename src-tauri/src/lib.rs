@@ -10,6 +10,7 @@ mod servers;
 mod skills;
 mod terminal;
 mod themes;
+mod voice;
 mod web;
 mod web_pages;
 mod window_controls;
@@ -212,6 +213,8 @@ pub fn run() {
             agents::agent_stop_task,
             agents::agent_task_output,
             agents::agent_close,
+            voice::voice_set_key,
+            voice::voice_hear,
             servers::browser_settings,
             servers::browser_change,
             servers::browser_step,
