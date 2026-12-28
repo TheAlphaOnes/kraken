@@ -3,6 +3,7 @@ mod downloads;
 mod dropped_files;
 mod key_repeat;
 mod leaving;
+mod machines;
 mod notify;
 mod project;
 mod saving;
