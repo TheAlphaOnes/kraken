@@ -344,7 +344,6 @@ fn load(config: &Path, data: &Path) -> (Contents, Option<PathBuf>) {
     };
     // An empty or relative path is no folder that the user chose.
     saved.projects.retain(|project| project.is_absolute());
-    let open = saved.open.filter(|open| open.is_dir() && saved.projects.contains(open));
     let mut contents = Contents {
         trusted: saved.trusted.unwrap_or_else(|| saved.projects.clone()),
         doubted: saved.doubted,
@@ -357,6 +356,7 @@ fn load(config: &Path, data: &Path) -> (Contents, Option<PathBuf>) {
     };
     contents.known.push(home.clone());
     contents.home = home;
+    let open = saved.open.filter(|open| open.is_dir() && contents.known.contains(open));
     contents.problem = trouble.map(|trouble| match trouble {
         Trouble::Unreadable(file, error) => format!(
             "Could not read your projects from “{}”: {error}. Check the file and restart the app.",
@@ -933,6 +933,20 @@ mod tests {
         let (projects, open) = launch.run();
         assert!(open.is_none() && projects.trusted_root(&launch.project()).is_ok());
         assert_closed(&projects);
+    }
+
+    #[test]
+    fn opens_the_home_again() {
+        let launch = Launch::new("home");
+        let (projects, _) = launch.run();
+        let home = {
+            let mut state = projects.lock().unwrap();
+            let home = state.home.clone();
+            state.open = Some(Open { root: home.clone(), _watcher: None });
+            state.write(&launch.0.join("config")).unwrap();
+            home
+        };
+        assert_eq!(launch.run().1, Some(home));
     }
 
     #[test]
