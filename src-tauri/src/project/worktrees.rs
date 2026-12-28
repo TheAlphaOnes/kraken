@@ -6,7 +6,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
+    fs, io,
     path::{Component, Path, PathBuf},
     time::Duration,
 };
@@ -20,7 +20,7 @@ use super::{
     publish::plain_command,
     remote, with_root,
 };
-use crate::agents::environment;
+use crate::{agents::environment, saving};
 
 const SETUPS: &str = "worktrees.json";
 const PREFIX: &str = "kraken/";
@@ -329,7 +329,7 @@ fn change_setup(config: &Path, root: &Path, mut setup: Setup) -> Result<(), Stri
     let mut all = setups(config)?;
     if setup == Setup::default() { all.remove(&path_text(root)) } else { all.insert(path_text(root), setup) };
     let text = serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?;
-    fs::write(config.join(SETUPS), text).map_err(|error| format!("Could not save what new worktrees get: {error}"))
+    saving::write(&config.join(SETUPS), &text).map_err(|error| format!("Could not save what new worktrees get: {error}"))
 }
 
 /// The files with the settings of this computer.
@@ -346,6 +346,15 @@ pub fn project_of<'a>(projects: &'a [PathBuf], home: &Path, worktree: &Path) -> 
 }
 
 // Those that are there, and those that are gone
+
+/// Every folder of a worktree, of all projects. When they cannot be listed, the place of all of them.
+pub fn all_there(home: &Path) -> Vec<PathBuf> {
+    let inside = |folder: &Path| -> io::Result<Vec<PathBuf>> {
+        fs::read_dir(folder)?.map(|entry| Ok(entry?.path())).filter(|path| path.as_ref().map_or(true, |path| path.is_dir())).collect()
+    };
+    let all = inside(home).and_then(|projects| projects.iter().map(|project| inside(project)).collect::<io::Result<Vec<_>>>());
+    all.map_or_else(|_| vec![home.to_owned()], |all| all.concat())
+}
 
 /// The folder that Git knows, from the path that a chat remembers. It need not be there.
 fn top_of(root: &Path, home: &Path, path: &str) -> Result<PathBuf, String> {
@@ -501,13 +510,18 @@ pub async fn git_restore_worktree(
     worktree: String,
 ) -> Result<Worktree, String> {
     let (home, config) = (projects.worktrees()?, config_folder(&app)?);
-    with_root(projects, project, move |root| {
+    let made = with_root(projects.clone(), project, move |root| {
         let mut made = restore(root, &home, &worktree)?;
         prepare(root, &mut made, setup_of(&config, root));
         hold_command(&mut made);
         Ok(made)
     })
-    .await
+    .await?;
+    // With a lost list, nobody knows whether it was somebody else's work.
+    if projects.is_rebuilt()? {
+        projects.doubt(&app, projects.root(&made.path)?)?;
+    }
+    Ok(made)
 }
 
 #[tauri::command]

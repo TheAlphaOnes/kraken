@@ -135,6 +135,7 @@ export const useProjectStore = defineStore("project", () => {
     const list = await projectApi.list();
     places.value = list.projects;
     openPath.value = list.open;
+    error.value = list.problem;
   }).finally(() => (isReady.value = true));
   projectApi
     .onChange((path) => {
