@@ -50,6 +50,7 @@ import SideApps from "./side/SideApps.vue";
 import { useSpacesStore } from "./side/spaces-store";
 import CloseTerminal from "../features/terminal/CloseTerminal.vue";
 import ViewStage from "./ViewStage.vue";
+import { useUpdatesStore } from "../features/updates/updates-store";
 import { isOwnView, type ViewId } from "./views";
 
 // Loaded on first use, because the drawing engine is large.
@@ -68,6 +69,7 @@ const GithubView = defineAsyncComponent(() => import("../features/github/GithubV
 const activeView = shallowRef<ViewId>("agent");
 const chatActions = useChatActions(activeView);
 setUpAgentTools(activeView);
+useUpdatesStore().watchForUpdates();
 
 const shell = useTemplateRef("shell");
 const sideApps = useTemplateRef("sideApps");

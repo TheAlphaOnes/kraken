@@ -19,6 +19,7 @@ import MachinePages from "../machines/MachinePages.vue";
 import MachineSettings from "../machines/MachineSettings.vue";
 import { useMachinesStore } from "../machines/machines-store";
 import ThemePicker from "../themes/ThemePicker.vue";
+import UpdateSettings from "../updates/UpdateSettings.vue";
 import VoiceSettings from "../voice/VoiceSettings.vue";
 import WebSettings from "../web/WebSettings.vue";
 import CatHome from "./CatHome.vue";
@@ -144,6 +145,7 @@ const shown = computed(() => ({
   voice: matches("Voice", "Speak", "Microphone", "Dictation", "Dictionary", "Sarvam key", "Clean up", "Language"),
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
+  updates: matches("App", "Updates", "Newer version", "What is new", "Download", "Release"),
 }));
 const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)));
 const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy || shown.value.ctrl);
@@ -363,13 +365,14 @@ function restart() {
         <WebSettings class="rows" />
       </section>
 
-      <section v-if="shown.restart" class="section">
+      <section v-if="shown.restart || shown.splash || shown.updates" class="section">
         <h2 class="section-title">App</h2>
         <div class="rows">
+          <UpdateSettings v-if="shown.updates" />
           <SettingRow v-if="shown.splash" v-bind="ROWS.splash">
             <Switch v-model="settings.splash" :aria-label="ROWS.splash.title" />
           </SettingRow>
-          <SettingRow title="Restart KrakenCode" description="Closes the app and opens it again.">
+          <SettingRow v-if="shown.restart" title="Restart KrakenCode" description="Closes the app and opens it again.">
             <Button @click="restart">Restart</Button>
           </SettingRow>
         </div>

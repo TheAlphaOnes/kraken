@@ -86,6 +86,10 @@ export interface Settings {
   theme: string;
   /** Off makes every movement happen at once, except what shows that work goes on. */
   animations: boolean;
+  /** Asks GitHub now and then for a newer version of the app. */
+  looksForUpdates: boolean;
+  /** The version that the user does not want to hear about. */
+  skippedUpdate: string;
   /** Shows the animated kraken while the app opens. */
   splash: boolean;
   /** A cat lives in the app. */
@@ -126,6 +130,8 @@ const DEFAULTS: Settings = {
   voice: { language: "auto", writes: "spoken", cleans: "clean", words: [] },
   theme: "Kraken",
   animations: true,
+  looksForUpdates: true,
+  skippedUpdate: "",
   splash: true,
   cat: true,
   catPlace: "message",
@@ -173,6 +179,8 @@ function load(): Settings {
     voice: asVoice(saved.voice),
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
+    looksForUpdates: asBoolean(saved.looksForUpdates, DEFAULTS.looksForUpdates),
+    skippedUpdate: typeof saved.skippedUpdate === "string" ? saved.skippedUpdate : DEFAULTS.skippedUpdate,
     splash: asBoolean(saved.splash, DEFAULTS.splash),
     cat: asBoolean(saved.cat, DEFAULTS.cat),
     catPlace: CAT_PLACES.find((place) => place === saved.catPlace) ?? DEFAULTS.catPlace,

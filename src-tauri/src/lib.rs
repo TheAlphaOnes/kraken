@@ -11,6 +11,7 @@ mod servers;
 mod skills;
 mod terminal;
 mod themes;
+mod updates;
 mod voice;
 mod web;
 mod web_pages;
@@ -54,6 +55,7 @@ pub fn run() {
             leaving::restart_app,
             leaving::leave_now,
             leaving::leave_later,
+            updates::update_find,
             notify::notify,
             notify::notify_count,
             notify::notify_settings,
