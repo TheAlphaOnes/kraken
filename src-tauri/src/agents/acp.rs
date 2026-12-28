@@ -21,7 +21,7 @@ use super::{
     preview::{changes, short_path},
     process::{Process, Received},
     protocol::{
-        Approval, ApprovalOption, Choice, Command, Event, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt,
+        Approval, ApprovalOption, Choice, Command, Event, LimitWindow, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt,
         Protocol, SignIn, StepStatus, ToolKind, list, text,
     },
     rpc::{self, Calls, Incoming},
@@ -85,6 +85,11 @@ pub trait Dialect: Send {
     /// A notice of its own, as the updates of the protocol. Each has its session.
     fn translate(&self, _root: &str, _method: &str, _params: &Value) -> Vec<(String, Value)> {
         Vec::new()
+    }
+
+    /// The limit that ended a reply, when its error tells when that starts again.
+    fn limit_of(&self, _error: &Value) -> Option<LimitWindow> {
+        None
     }
 
     /// A tool that only starts a subagent, which has a row of its own.
@@ -1363,6 +1368,10 @@ impl Protocol for Acp {
         match rpc::read(message) {
             Some(Incoming::Reply { id, result }) => {
                 if let Some(call) = self.calls.finish(id) {
+                    let limit = message.get("error").and_then(|error| self.dialect.limit_of(error));
+                    if let (Call::Prompt, Some(limit)) = (&call, limit) {
+                        out.emit(Event::Limits { windows: vec![limit] });
+                    }
                     let needs_sign_in = message.pointer("/error/code").and_then(Value::as_i64) == Some(AUTH_REQUIRED);
                     self.reply(call, result, needs_sign_in, out);
                 }

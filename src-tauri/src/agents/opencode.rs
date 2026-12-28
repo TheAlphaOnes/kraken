@@ -1,6 +1,6 @@
 //! OpenCode, through the Agent Client Protocol and its own service.
 
-use std::{path::{Path, PathBuf}, thread, time::Duration};
+use std::{path::{Path, PathBuf}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 use serde_json::{Value, json};
 
@@ -9,7 +9,7 @@ use super::{
     credit::Credit,
     driver::Driver,
     history, past,
-    protocol::{Command, Listing, Mode, Model, Offer, Skill, list, text},
+    protocol::{Command, LimitWindow, Limits, Listing, Mode, Model, Offer, Skill, list, text},
 };
 
 pub fn driver() -> Driver {
@@ -33,7 +33,7 @@ pub fn driver() -> Driver {
         },
         listing,
         offer,
-        limits: None,
+        limits: Some(limits),
         history: Some(history::opencode),
         past: acp::past_sessions,
         recall: acp::recall,
@@ -42,11 +42,23 @@ pub fn driver() -> Driver {
     }
 }
 
-const RULES: &str = r#"{"permissions":[
-    {"action":"edit","resource":"*","effect":"ask"},
-    {"action":"shell","resource":"*","effect":"ask"},
-    {"action":"external_directory","resource":"*","effect":"ask"}
-]}"#;
+/// The last rule that fits counts, and these come after those of each agent. So without its own rules here, the
+/// agent that only plans could edit after a question. It still writes its plans. OpenCode has a to-do list only
+/// when asked.
+const RULES: &str = r#"{
+    "permissions":[
+        {"action":"edit","resource":"*","effect":"ask"},
+        {"action":"shell","resource":"*","effect":"ask"},
+        {"action":"external_directory","resource":"*","effect":"ask"}
+    ],
+    "agents":{"plan":{"permissions":[
+        {"action":"edit","resource":"*","effect":"deny"},
+        {"action":"edit","resource":"~/.opencode/plan/*","effect":"allow"}
+    ]}},
+    "experimental":{"todo":true}
+}"#;
+
+const LIMITS: &str = "/api/experimental/usage/limits";
 
 /// The agent that OpenCode starts with.
 const BUILD: &str = "build";
@@ -144,6 +156,21 @@ impl Dialect for OpenCode {
         Some(("_session/steering", json!({ "sessionId": session, "prompt": [image] })))
     }
 
+    /// Its service does not list the limit of the free models, or of a provider. Only the error tells when it ends.
+    fn limit_of(&self, error: &Value) -> Option<LimitWindow> {
+        let wait = i64::try_from(error.pointer("/data/retryAfterMs")?.as_u64()?).ok()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_millis();
+        let kind = text(error, "/data/errorName");
+        let name = if kind == "provider.free-limit" { "Free models" } else { "Usage limit" };
+        Some(LimitWindow {
+            id: kind.to_owned(),
+            name: name.to_owned(),
+            used: 100.0,
+            resets_at: Some(i64::try_from(now).ok()?.checked_add(wait)?),
+            is_reached: true,
+        })
+    }
+
     fn says_busy(&self, error: &str) -> bool {
         error.contains(BUSY)
     }
@@ -177,6 +204,34 @@ fn models(driver: &Driver, root: &Path) -> Result<Vec<Model>, String> {
         .collect();
     models.sort_by(|a, b| (&a.detail, &a.name).cmp(&(&b.detail, &b.name)));
     Ok(models)
+}
+
+/// Those of the OpenCode Go plan. OpenCode asks with its own login, so the app sees none.
+fn limits(driver: &Driver, root: &Path) -> Result<Limits, String> {
+    // Starts the service when it does not run yet.
+    run(driver, root, &["models"])?;
+    match run(driver, root, &["api", "GET", LIMITS]) {
+        Ok(answer) => Ok(read_limits(&serde_json::from_slice(&answer).map_err(|error| error.to_string())?)),
+        // An older version.
+        Err(error) if error.contains("404") => Ok(Limits { plan: None, windows: Vec::new() }),
+        Err(error) => Err(error),
+    }
+}
+
+/// Nothing without a login or without the plan.
+fn read_limits(answer: &Value) -> Limits {
+    let plan = &answer["data"]["go"];
+    let windows = [("rolling", "5 hours"), ("weekly", "7 days"), ("monthly", "Month")].into_iter().filter_map(|(id, name)| {
+        let window = &plan[id];
+        Some(LimitWindow {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            used: window["percent"].as_f64()?,
+            resets_at: window["resetsAt"].as_i64(),
+            is_reached: window["limited"] == true,
+        })
+    });
+    Limits { plan: plan.is_object().then(|| "Go".to_owned()), windows: windows.collect() }
 }
 
 /// The agents that a person can talk to, also the user's own.
@@ -353,6 +408,37 @@ mod tests {
         opencode.prompt(prompt("plan"), &mut out);
         assert_eq!(out.messages[0]["params"]["value"], "plan");
         assert_eq!(receive(&mut opencode, ask).events.len(), 1, "it asks again in another mode");
+    }
+
+    #[test]
+    fn reads_the_limits_of_the_plan() {
+        let window = |percent: f64, limited: bool| json!({ "percent": percent, "limited": limited, "resetsAt": 5 });
+        let go = json!({ "rolling": window(100.0, true), "weekly": window(40.5, false), "monthly": window(20.0, false) });
+        let limits = read_limits(&json!({ "data": { "go": go, "budgets": [] } }));
+        assert_eq!(limits.plan.as_deref(), Some("Go"));
+        let read: Vec<_> = limits.windows.iter().map(|w| (w.name.as_str(), w.used, w.resets_at, w.is_reached)).collect();
+        assert_eq!(read, [("5 hours", 100.0, Some(5), true), ("7 days", 40.5, Some(5), false), ("Month", 20.0, Some(5), false)]);
+        for nothing in [json!({ "data": null }), json!({ "data": { "budgets": [] } })] {
+            assert_eq!(read_limits(&nothing), Limits { plan: None, windows: Vec::new() });
+        }
+    }
+
+    /// The error of OpenCode 2.5.1, as it came.
+    #[test]
+    fn tells_when_the_limit_of_the_free_models_ends() {
+        let error = json!({ "code": -32603, "message": "Internal error: Free usage limit reached.",
+            "data": { "service": "session", "errorName": "provider.free-limit", "status": 429, "retryAfterMs": 4_071_000 } });
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
+        let events = receive(&mut running(), json!({ "id": 5, "error": error })).events;
+        let [Event::Limits { windows }, Event::Failed { message }] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!(message, "Free usage limit reached.");
+        assert!(windows[0].is_reached && windows[0].resets_at.unwrap() - before - 4_071_000 < 10_000);
+    }
+
+    #[test]
+    fn the_rules_can_be_read() {
+        let rules: Value = serde_json::from_str(RULES).unwrap();
+        assert_eq!(rules["agents"]["plan"]["permissions"][0]["effect"], "deny");
     }
 
     #[test]
