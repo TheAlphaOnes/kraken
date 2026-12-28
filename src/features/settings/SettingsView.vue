@@ -10,7 +10,6 @@ import { useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
-import MenuPicker from "../../ui/MenuPicker.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
@@ -22,6 +21,7 @@ import { useMachinesStore } from "../machines/machines-store";
 import ThemePicker from "../themes/ThemePicker.vue";
 import VoiceSettings from "../voice/VoiceSettings.vue";
 import WebSettings from "../web/WebSettings.vue";
+import CatHome from "./CatHome.vue";
 import CommitCredit from "./CommitCredit.vue";
 import { SHORTCUTS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
@@ -29,17 +29,6 @@ import TextSize from "./TextSize.vue";
 const PLACES = [
   { value: "project", label: "Project folder" },
   { value: "worktree", label: "New worktree" },
-] as const;
-
-const CAT_HOMES = [
-  { value: "message", label: "On the message box" },
-  { value: "title", label: "Beside the title of the chat" },
-  { value: "bar", label: "In the bottom bar" },
-  { value: "tabs", label: "Beside the open files" },
-  { value: "name", label: "Beside the name of the app" },
-  { value: "sessions", label: "Above the sessions" },
-  { value: "left", label: "At the bottom left" },
-  { value: "right", label: "At the bottom right" },
 ] as const;
 
 const ROWS = {
@@ -53,7 +42,7 @@ const ROWS = {
   },
   catPlace: {
     title: "Where it lives",
-    description: "You can also pick it up and drop it there. It now and then visits another free place on its own.",
+    description: "Drag it to another place, here or in the app. It now and then visits a free one on its own.",
   },
   credits: {
     title: "Credit KrakenCode",
@@ -261,9 +250,10 @@ function restart() {
           <SettingRow v-bind="ROWS.cat">
             <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
           </SettingRow>
-          <SettingRow v-if="settings.cat" v-bind="ROWS.catPlace">
-            <MenuPicker v-model="settings.catPlace" :options="CAT_HOMES" :label="ROWS.catPlace.title" />
-          </SettingRow>
+          <template v-if="settings.cat">
+            <SettingRow v-bind="ROWS.catPlace" />
+            <CatHome />
+          </template>
         </div>
       </section>
 
@@ -272,7 +262,7 @@ function restart() {
         <AgentSettings ref="agentSettings" class="agents" @add="isAddingAgent = true" />
       </section>
 
-      <section v-if="shown.machines" class="section">
+      <section v-if="shown.machines" class="section wide">
         <h2 class="section-title">Machines</h2>
         <MachineSettings ref="machineSettings" />
       </section>
@@ -485,6 +475,12 @@ function restart() {
 .section {
   padding-block: var(--space-6);
   border-top: 1px solid var(--border-default);
+}
+
+/* A map needs the whole width. */
+.wide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
 
 .section-title {

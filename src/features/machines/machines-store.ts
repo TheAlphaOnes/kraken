@@ -1,9 +1,18 @@
 import { defineStore } from "pinia";
 import { shallowReactive, shallowRef } from "vue";
-import { machineApi, type Brought, type Machine, type MachineState } from "./api";
+import { machineApi, type About, type Brought, type Machine, type MachineState } from "./api";
 
 /** What the settings show: the list, the page to add one, or the page of one. */
 export type MachinePage = { type: "add" } | { type: "machine"; name: string } | null;
+
+const SYSTEMS: Record<string, string> = { darwin: "macOS", linux: "Linux", windows: "Windows" };
+export const systemName = (system: string): string => SYSTEMS[system] ?? system;
+export const memoryText = (bytes: number): string => `${Math.round(bytes / 1024 ** 3)} GB`;
+
+/** What it is, in one short line. */
+export function factsOf({ system, cores, memory }: About): string {
+  return [systemName(system), cores && `${cores} cores`, memory && memoryText(memory)].filter(Boolean).join(", ");
+}
 
 /** The other computers of the user, and which worktrees have their agent on one of them. */
 export const useMachinesStore = defineStore("machines", () => {
@@ -11,6 +20,8 @@ export const useMachinesStore = defineStore("machines", () => {
   const isInstalled = shallowRef<boolean | null>(null);
   const machines = shallowRef<Machine[]>([]);
   const states = shallowReactive(new Map<string, MachineState>());
+  /** What each one told about itself and its agents, the last time that it was asked. */
+  const looks = shallowReactive(new Map<string, About>());
   const isAsking = shallowRef(false);
   /** Why the list is not there. */
   const error = shallowRef("");
@@ -58,6 +69,13 @@ export const useMachinesStore = defineStore("machines", () => {
     } finally {
       isAsking.value = false;
     }
+  }
+
+  /** Takes some seconds. Rejects when it does not answer. */
+  async function look(name: string): Promise<About> {
+    const about = await machineApi.look(name);
+    looks.set(name, about);
+    return about;
   }
 
   /** In a few words. Empty while nobody knows. */
@@ -127,11 +145,13 @@ export const useMachinesStore = defineStore("machines", () => {
 
   async function rename(machine: string, name: string): Promise<void> {
     await machineApi.rename(machine, name);
+    looks.delete(machine);
     await Promise.all([loadPlaces(), load()]);
   }
 
   async function remove(machine: string): Promise<void> {
     await machineApi.remove(machine);
+    looks.delete(machine);
     await Promise.all([loadPlaces(), load()]);
   }
 
@@ -139,6 +159,7 @@ export const useMachinesStore = defineStore("machines", () => {
     isInstalled,
     machines,
     states,
+    looks,
     isAsking,
     error,
     page,
@@ -148,6 +169,7 @@ export const useMachinesStore = defineStore("machines", () => {
     ready,
     machineOf,
     load,
+    look,
     stateText,
     send,
     bring,
