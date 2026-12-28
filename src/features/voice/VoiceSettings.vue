@@ -1,30 +1,39 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, shallowRef, useTemplateRef } from "vue";
-import { Check, ChevronDown, X } from "reicon-vue";
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
+import { Check, X } from "reicon-vue";
+import { shortcutLabel } from "../../lib/platform";
 import { useSettingsStore, type VoiceSettings } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
-import ContextMenu from "../../ui/ContextMenu.vue";
-import IconButton from "../../ui/IconButton.vue";
+import MenuPicker from "../../ui/MenuPicker.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import { voiceApi } from "./api";
 import { LANGUAGES } from "./languages";
 import { useVoiceStore } from "./voice-store";
+import VoiceTry from "./VoiceTry.vue";
 
+const SPOKEN = LANGUAGES.map((language) => ({ ...language, startsGroup: language.value === "as-IN" }));
 const WRITES = [
-  { value: "spoken", label: "As spoken" },
-  { value: "english", label: "English" },
-  { value: "mixed", label: "Mixed" },
-  { value: "latin", label: "Latin" },
+  { value: "spoken", label: "The language I speak" },
+  { value: "english", label: "English, translated" },
+  { value: "mixed", label: "Mixed, English words in English" },
+  { value: "latin", label: "Latin letters, such as Hinglish" },
 ] as const;
 const CLEANS = [
   { value: "none", label: "Off" },
   { value: "light", label: "Light" },
   { value: "clean", label: "Full" },
 ] as const;
+const CLEANS_WHAT = {
+  none: "Every word stays as it was heard.",
+  light: "Corrects only the words of your dictionary.",
+  clean: "Leaves out “um”, repeated words and what you took back.",
+};
 /** Sarvam takes no more. */
 const MOST_WORDS = 1000;
 const LONGEST_WORD = 64;
+/** More than these need a search. */
+const MANY = 24;
 
 const settings = useSettingsStore();
 const voice = useVoiceStore();
@@ -32,13 +41,18 @@ const change = (next: Partial<VoiceSettings>) => (settings.voice = { ...settings
 
 const root = useTemplateRef<HTMLElement>("root");
 const keyField = useTemplateRef<HTMLInputElement>("keyField");
-onMounted(async () => {
-  if (!voice.isSettingUp) return;
-  voice.isSettingUp = false;
-  await nextTick();
-  root.value?.scrollIntoView({ block: "center" });
-  keyField.value?.focus({ preventScroll: true });
-});
+// Also when the settings are open already.
+watch(
+  () => voice.isSettingUp,
+  async (isSettingUp) => {
+    if (!isSettingUp) return;
+    voice.isSettingUp = false;
+    await nextTick();
+    root.value?.scrollIntoView({ block: "center" });
+    keyField.value?.focus({ preventScroll: true });
+  },
+  { immediate: true },
+);
 
 const key = shallowRef("");
 const isSaving = shallowRef(false);
@@ -57,47 +71,28 @@ async function saveKey(next: string | null) {
   }
 }
 
-const language = computed(() => LANGUAGES.find(({ value }) => value === settings.voice.language) ?? LANGUAGES[0]);
-const menu = shallowRef<{ x: number; y: number } | null>(null);
-let opener: HTMLElement | null = null;
-const choices = LANGUAGES.map(({ value, label }) => ({
-  label,
-  startsGroup: value === "as-IN",
-  run: () => change({ language: value }),
-}));
-const items = computed(() =>
-  choices.map((item) => ({ ...item, icon: item.label === language.value.label ? Check : undefined })),
-);
-function openMenu(event: MouseEvent) {
-  opener = event.currentTarget as HTMLElement;
-  const { left, bottom } = opener.getBoundingClientRect();
-  menu.value = { x: left, y: bottom + 4 };
-}
-function closeMenu(isCancelled: boolean) {
-  menu.value = null;
-  if (isCancelled) opener?.focus();
-}
-
 const word = shallowRef("");
-const sounds = shallowRef("");
 const wordField = useTemplateRef<HTMLInputElement>("wordField");
-const query = shallowRef("");
+const words = computed(() => settings.voice.words);
+/** The field also searches, so that nobody adds a word twice. */
 const shown = computed(() => {
-  const wanted = query.value.trim().toLowerCase();
-  return settings.voice.words.filter(({ word, sounds }) => [word, ...sounds].join(" ").toLowerCase().includes(wanted));
+  const wanted = word.value.trim().toLowerCase();
+  if (!wanted || words.value.length <= MANY) return words.value;
+  return words.value.filter((one) => one.toLowerCase().includes(wanted));
 });
-function addWord() {
-  const next = word.value.trim();
-  if (!next) return;
-  // The same word again gets the new sounds.
-  const others = settings.voice.words.filter((entry) => entry.word.toLowerCase() !== next.toLowerCase());
-  const heard = sounds.value.split(",").flatMap((sound) => sound.trim().slice(0, LONGEST_WORD) || []);
-  change({ words: [{ word: next, sounds: heard.slice(0, 5) }, ...others].slice(0, MOST_WORDS) });
-  word.value = sounds.value = query.value = "";
-  wordField.value?.focus();
+const isFull = computed(() => words.value.length >= MOST_WORDS);
+
+function addWords() {
+  const added = word.value.split(",").flatMap((one) => one.trim().slice(0, LONGEST_WORD) || []);
+  if (added.length === 0 || isFull.value) return;
+  // The same word again gets the new spelling.
+  const next = new Map(added.map((one) => [one.toLowerCase(), one]));
+  const others = words.value.filter((one) => !next.has(one.toLowerCase()));
+  change({ words: [...next.values(), ...others].slice(0, MOST_WORDS) });
+  word.value = "";
 }
 function removeWord(gone: string) {
-  change({ words: settings.voice.words.filter((entry) => entry.word !== gone) });
+  change({ words: words.value.filter((one) => one !== gone) });
   wordField.value?.focus();
 }
 </script>
@@ -108,11 +103,14 @@ function removeWord(gone: string) {
       title="Sarvam key"
       :description="
         voice.hasKey
-          ? 'It is in the keychain of this computer. What you say goes to Sarvam, and they charge your account.'
-          : 'What you say goes to Sarvam, which writes it down with your own key and charges your account. The key stays in the keychain of this computer.'
+          ? 'In the keychain of this computer. Sarvam hears what you say and charges your account.'
+          : 'Sarvam writes down what you say, with your own key. The key stays in the keychain of this computer.'
       "
     >
-      <Button v-if="voice.hasKey" :disabled="isSaving" @click="saveKey(null)">Remove key</Button>
+      <template v-if="voice.hasKey">
+        <span class="connected"><Check :size="14" aria-hidden="true" />Connected</span>
+        <Button :disabled="isSaving" @click="saveKey(null)">Remove</Button>
+      </template>
       <form v-else class="key" @submit.prevent="saveKey(key)">
         <input
           ref="keyField"
@@ -124,88 +122,67 @@ function removeWord(gone: string) {
           autocomplete="off"
         />
         <Button v-if="key.trim()" type="submit" variant="primary" :disabled="isSaving">
-          {{ isSaving ? "Checking…" : "Save" }}
+          {{ isSaving ? "Checking…" : "Connect" }}
         </Button>
         <Button v-else @click="voiceApi.openKeyPage()">Get a key</Button>
       </form>
     </SettingRow>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <SettingRow title="You speak" description="Naming it helps with short messages.">
-      <Button aria-haspopup="menu" @click="openMenu">
-        {{ language.label }}
-        <ChevronDown :size="12" aria-hidden="true" />
-      </Button>
-      <ContextMenu v-if="menu" v-bind="menu" :items="items" label="You speak" @close="closeMenu" />
-    </SettingRow>
-    <SettingRow
-      title="Write it"
-      description="Mixed leaves English words in English. Latin writes every language in Latin letters."
-    >
-      <ChoiceGroup
-        :model-value="settings.voice.writes"
-        :options="WRITES"
-        label="Write it"
-        @update:model-value="change({ writes: $event })"
-      />
-    </SettingRow>
-    <SettingRow
-      title="Clean up"
-      description="Full leaves out “um”, repeated words and false starts. Light only corrects words from your dictionary. Off does neither."
-    >
-      <ChoiceGroup
-        :model-value="settings.voice.cleans"
-        :options="CLEANS"
-        label="Clean up"
-        @update:model-value="change({ cleans: $event })"
-      />
-    </SettingRow>
-    <SettingRow
-      title="Dictionary"
-      description="Names and words that should be written your way. Add how they sound when they come out wrong."
-    >
-      <input
-        v-if="settings.voice.words.length > 8"
-        v-model="query"
-        class="input search"
-        type="text"
-        placeholder="Search"
-        aria-label="Search the dictionary"
-        autocomplete="off"
-        spellcheck="false"
-        @keydown.esc="query = ''"
-      />
-    </SettingRow>
-    <form class="entry" @submit.prevent="addWord">
-      <input
-        ref="wordField"
-        v-model="word"
-        class="input"
-        type="text"
-        :maxlength="LONGEST_WORD"
-        placeholder="KrakenCode"
-        aria-label="Word"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <input
-        v-model="sounds"
-        class="input sounds"
-        type="text"
-        placeholder="Sounds like: cracking code, crack and code"
-        aria-label="Sounds like, separated by commas"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <Button type="submit" :disabled="!word.trim() || settings.voice.words.length >= MOST_WORDS">Add</Button>
-    </form>
-    <ul v-if="shown.length > 0" class="words" aria-label="Dictionary">
-      <li v-for="entry in shown" :key="entry.word" class="entry word">
-        <span class="name">{{ entry.word }}</span>
-        <span class="heard">{{ entry.sounds.join(", ") }}</span>
-        <IconButton small :icon="X" :label="`Remove ${entry.word}`" @click="removeWord(entry.word)" />
-      </li>
-    </ul>
-    <p v-else-if="query" class="none">No word matches your search.</p>
+
+    <template v-if="voice.hasKey">
+      <SettingRow title="Shortcut" description="Starts from any view, and finishes. You can also hold the microphone.">
+        <kbd class="keys">{{ shortcutLabel("D", { shift: true }) }}</kbd>
+      </SettingRow>
+      <SettingRow title="I speak" description="Naming the language helps with short messages.">
+        <MenuPicker
+          :model-value="settings.voice.language"
+          :options="SPOKEN"
+          label="I speak"
+          @update:model-value="change({ language: $event })"
+        />
+      </SettingRow>
+      <SettingRow title="Write it in">
+        <MenuPicker
+          :model-value="settings.voice.writes"
+          :options="WRITES"
+          label="Write it in"
+          @update:model-value="change({ writes: $event })"
+        />
+      </SettingRow>
+      <SettingRow title="Clean up" :description="CLEANS_WHAT[settings.voice.cleans]">
+        <ChoiceGroup
+          :model-value="settings.voice.cleans"
+          :options="CLEANS"
+          label="Clean up"
+          @update:model-value="change({ cleans: $event })"
+        />
+      </SettingRow>
+      <VoiceTry />
+      <SettingRow title="Dictionary" description="Names and words to write your way, such as KrakenCode.">
+        <form @submit.prevent="addWords">
+          <input
+            ref="wordField"
+            v-model="word"
+            class="input"
+            type="text"
+            :placeholder="isFull ? 'The dictionary is full' : 'Add a word, then Enter'"
+            aria-label="Add a word to the dictionary"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.esc="word = ''"
+          />
+        </form>
+      </SettingRow>
+      <TransitionGroup v-if="shown.length > 0" tag="ul" name="word" class="words" aria-label="Dictionary">
+        <li v-for="one in shown" :key="one" class="word">
+          <span class="name">{{ one }}</span>
+          <button type="button" class="remove" :aria-label="`Remove ${one}`" title="Remove" @click="removeWord(one)">
+            <X :size="12" aria-hidden="true" />
+          </button>
+        </li>
+      </TransitionGroup>
+      <p v-else-if="words.length > 0" class="none">Not in the dictionary yet. Press Enter to add it.</p>
+    </template>
   </div>
 </template>
 
@@ -213,6 +190,14 @@ function removeWord(gone: string) {
 .key {
   display: flex;
   gap: var(--space-2);
+}
+
+.connected {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: calc(-1 * var(--space-3));
+  color: var(--text-success);
 }
 
 .input {
@@ -237,6 +222,12 @@ function removeWord(gone: string) {
   color: var(--text-tertiary);
 }
 
+.keys {
+  color: var(--text-secondary);
+  font: inherit;
+  letter-spacing: 0.04em;
+}
+
 .problem,
 .none {
   margin: 0;
@@ -249,44 +240,58 @@ function removeWord(gone: string) {
   color: var(--text-tertiary);
 }
 
-.entry {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding-block: var(--space-1);
-}
-
-.sounds,
-.heard {
-  flex: 1;
-}
-
 .words {
-  max-height: 260px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 200px;
   margin: 0;
-  padding: 0;
+  padding: var(--space-1) 0 var(--space-2);
   overflow-y: auto;
   list-style: none;
 }
 
 .word {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  height: 26px;
+  padding-left: var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--bg-hover);
   font-size: var(--text-small);
 }
 
 .name {
-  width: 200px;
-  padding-inline: var(--space-3);
-}
-
-.name,
-.heard {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.heard {
-  padding-inline: var(--space-3);
+.remove {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
   color: var(--text-tertiary);
+}
+
+.remove:hover {
+  color: var(--text-danger);
+}
+
+.word-enter-active {
+  transition:
+    opacity 0.22s var(--ease-out),
+    transform 0.22s var(--ease-out);
+}
+
+.word-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
 }
 </style>

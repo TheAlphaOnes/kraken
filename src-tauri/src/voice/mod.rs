@@ -1,5 +1,8 @@
 //! Turns what the user says into text with Sarvam, with the user's own key. The key is only in
-//! the keychain, and the page can set it but never read it.
+//! the keychain, and the page can set it but never read it. `live.rs` writes while the user
+//! speaks. The requests here write what that missed.
+
+pub mod live;
 
 use std::{
     fs,
@@ -27,9 +30,14 @@ const LONGEST_KEY: usize = 200;
 const LARGEST_SOUND: usize = 10_000_000;
 const MOST_WORDS: usize = 1000;
 const LONGEST_WORD: usize = 64;
-const MOST_SOUNDS: usize = 5;
+/// The rules are read with each sentence, so they name only the newest words.
+const MOST_NAMED: usize = 100;
 const TIME: &str = "60";
 const TO_ENGLISH: &str = "Translate everything into natural English. Keep names, code, commands and file names as they are.";
+/// Their clean-up alone keeps repeated words in mixed and Latin text.
+const TO_CLEAN: &str = "Leave out hesitations, repeated words and false starts, also when a comma stands between them. \
+                        When the speaker corrects themself, keep only the correction.";
+const AS_SPOKEN: &str = "Keep the languages and the scripts as they are.";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,7 +60,8 @@ pub struct Wishes {
     language: String,
     writes: Writes,
     cleans: Cleans,
-    words: Vec<Word>,
+    /// The user's dictionary, the newest first.
+    words: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -72,42 +81,67 @@ enum Cleans {
     Clean,
 }
 
-/// An entry of the user's dictionary.
-#[derive(Debug, Deserialize)]
-struct Word {
-    word: String,
-    /// How it may be heard.
-    sounds: Vec<String>,
-}
-
 impl Wishes {
-    /// The fields of the form, beside the sound.
-    fn fields(&self) -> Result<Vec<(&'static str, String)>, String> {
-        let is_language = self.language == "auto" || self.language.len() <= 8 && self.language.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-');
-        if !is_language {
-            return Err("There is no such language.".to_owned());
-        }
-        let mode = match self.writes {
+    fn language(&self) -> Result<&str, String> {
+        let is_code = self.language.len() <= 8 && self.language.bytes().all(|byte| byte.is_ascii_alphabetic() || byte == b'-');
+        if is_code { Ok(&self.language) } else { Err("There is no such language.".to_owned()) }
+    }
+
+    fn mode(&self) -> &'static str {
+        match self.writes {
             Writes::Spoken | Writes::English => "transcribe",
             Writes::Mixed => "codemix",
             Writes::Latin => "translit",
-        };
+        }
+    }
+
+    fn style(&self) -> Value {
         let preset = match self.cleans {
-            Cleans::None => "none",
-            Cleans::Light => "light",
+            // Without a clean-up, Sarvam does not translate either.
+            Cleans::None if self.writes != Writes::English => "none",
+            Cleans::None | Cleans::Light => "light",
             Cleans::Clean => "clean",
         };
         let mut style = json!({ "preset": preset });
+        let mut rules = Vec::new();
         if self.writes == Writes::English {
-            style["rules"] = json!(TO_ENGLISH);
+            rules.push(TO_ENGLISH.to_owned());
         }
-        let mut fields = vec![("language_code", self.language.clone()), ("mode", mode.to_owned()), ("style", style.to_string())];
-        let short = |text: &str| -> String { text.trim().chars().take(LONGEST_WORD).collect() };
-        let words: Vec<_> = self.words.iter().filter(|entry| !entry.word.trim().is_empty()).take(MOST_WORDS).map(|entry| {
-            let sounds: Vec<_> = entry.sounds.iter().map(|sound| short(sound)).filter(|sound| !sound.is_empty()).take(MOST_SOUNDS).collect();
-            // An empty list is no value for them.
-            if sounds.is_empty() { json!({ "word": short(&entry.word) }) } else { json!({ "word": short(&entry.word), "sounds_like": sounds }) }
-        }).collect();
+        if matches!(self.cleans, Cleans::Clean) {
+            rules.push(TO_CLEAN.to_owned());
+            if self.writes != Writes::English {
+                rules.push(AS_SPOKEN.to_owned());
+            }
+        }
+        let names: Vec<_> = self.dictionary().take(MOST_NAMED).collect();
+        // The vocabulary alone misses a name that was heard as common words, such as “cracking code”.
+        if !names.is_empty() {
+            rules.push(format!(
+                "Names that may be misheard as other words: {}. Write the name where the sentence needs a name there, \
+                 such as a product or a project. Keep ordinary words that make sense, such as verbs.",
+                names.join(", ")
+            ));
+        }
+        if !rules.is_empty() {
+            style["rules"] = json!(rules.join(" "));
+        }
+        style
+    }
+
+    fn dictionary(&self) -> impl Iterator<Item = String> {
+        let words = self.words.iter().map(|word| word.trim().chars().take(LONGEST_WORD).collect::<String>());
+        words.filter(|word| !word.is_empty()).take(MOST_WORDS)
+    }
+
+    fn vocabulary(&self) -> Vec<Value> {
+        self.dictionary().map(|word| json!({ "word": word })).collect()
+    }
+
+    /// The fields of the form, beside the sound.
+    fn fields(&self) -> Result<Vec<(&'static str, String)>, String> {
+        let mut fields =
+            vec![("language_code", self.language()?.to_owned()), ("mode", self.mode().to_owned()), ("style", self.style().to_string())];
+        let words = self.vocabulary();
         if !words.is_empty() {
             fields.push(("vocabulary", Value::from(words).to_string()));
         }
@@ -201,15 +235,18 @@ fn hear(sound: &[u8], wishes: &Wishes) -> Result<String, Failure> {
     if sound.len() > LARGEST_SOUND || !sound.starts_with(b"RIFF") {
         return Err("This is not a sound that can be written.".to_owned().into());
     }
-    let values = vault::read(ID)?;
-    let key = values.get(NAME).ok_or_else(|| Failure { message: "Set your Sarvam key first.".to_owned(), needs_key: true })?;
+    let key = key()?.ok_or_else(|| Failure { message: "Set your Sarvam key first.".to_owned(), needs_key: true })?;
     let kept = Sound::keep(sound)?;
-    let (status, answer) = ask(&settings(key, Some(&kept.0), &wishes.fields()?)?)?;
+    let (status, answer) = ask(&settings(&key, Some(&kept.0), &wishes.fields()?)?)?;
     if status != 200 {
         return Err(refused(status, &answer));
     }
     let text = answer["text"].as_str().or(answer["transcript"].as_str());
     text.map(|text| text.trim().to_owned()).ok_or_else(|| "Sarvam answered without a text.".to_owned().into())
+}
+
+fn key() -> Result<Option<String>, String> {
+    Ok(vault::read(ID)?.remove(NAME))
 }
 
 fn set_key(key: Option<&str>) -> Result<(), String> {
@@ -252,16 +289,17 @@ mod tests {
 
     #[test]
     fn the_wishes_become_fields() {
-        let all = wishes(json!({ "language": "hi-IN", "writes": "english", "cleans": "clean", "words": [
-            { "word": "Tauri", "sounds": ["tory", " ", "tauree"] }, { "word": " ", "sounds": [] }, { "word": "क्रैकन", "sounds": [] },
-        ] }));
+        let all = wishes(json!({ "language": "hi-IN", "writes": "english", "cleans": "clean", "words": ["Tauri", " ", "क्रैकन "] }));
         let fields = all.fields().unwrap();
         assert_eq!(fields[..2], [("language_code", "hi-IN".to_owned()), ("mode", "transcribe".to_owned())]);
         let read = |at: usize| serde_json::from_str::<Value>(&fields[at].1).unwrap();
-        assert_eq!(read(2), json!({ "preset": "clean", "rules": TO_ENGLISH }));
-        assert_eq!(read(3), json!([{ "word": "Tauri", "sounds_like": ["tory", "tauree"] }, { "word": "क्रैकन" }]));
+        assert_eq!(read(2)["preset"], "clean");
+        let rules = read(2)["rules"].as_str().unwrap().to_owned();
+        assert!(rules.starts_with(TO_ENGLISH) && rules.contains(TO_CLEAN) && !rules.contains(AS_SPOKEN) && rules.contains(": Tauri, क्रैकन. "), "{rules}");
+        assert_eq!(read(3), json!([{ "word": "Tauri" }, { "word": "क्रैकन" }]));
         let plain = wishes(json!({ "language": "auto", "writes": "latin", "cleans": "none", "words": [] })).fields().unwrap();
         assert_eq!(plain.len(), 3);
+        assert_eq!(plain[2].1, r#"{"preset":"none"}"#);
         assert!(wishes(json!({ "language": "a;b", "writes": "mixed", "cleans": "light", "words": [] })).fields().is_err());
     }
 
@@ -304,7 +342,7 @@ mod tests {
         set_key(Some(&key)).unwrap();
         let sound = fs::read(std::env::var("KRAKEN_SOUND").unwrap()).unwrap();
         for (writes, cleans) in [("spoken", "clean"), ("spoken", "none"), ("english", "clean"), ("mixed", "clean"), ("latin", "clean")] {
-            let words = json!([{ "word": "KrakenCode", "sounds": ["cracking code"] }, { "word": "Tauri", "sounds": ["tory"] }]);
+            let words = json!(["KrakenCode", "Tauri"]);
             let wishes = wishes(json!({ "language": "auto", "writes": writes, "cleans": cleans, "words": words }));
             println!("{writes}, {cleans}: {:?}", hear(&sound, &wishes));
         }

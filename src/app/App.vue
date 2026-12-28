@@ -32,6 +32,7 @@ import { useWebStore } from "../features/web/web-store";
 import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
 import { useSettingsStore } from "../lib/settings";
+import { isBeside } from "../ui/beside";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
 import { commentsAsContent, findMentions, readMention, useChatActions } from "./chat-context";
 import { setUpAgentTools } from "./agent-tools";
@@ -215,6 +216,19 @@ function findFile() {
   void sideApps.value?.findFile();
 }
 
+/** Starts in the chat that the user is in, from any view, or ends what records now. */
+function speak(event: KeyboardEvent) {
+  const voice = useVoiceStore();
+  if (event.repeat || document.querySelector("dialog[open]")) return;
+  if (voice.recording) return voice.stop();
+  const beside = isBeside(event.target as Element) && side.shown?.app === "chat" ? side.shown.target : undefined;
+  const id = beside ?? chat.value?.id;
+  if (!id) return showChat();
+  // Without a key, it opens the settings.
+  if (!beside && voice.hasKey) showChat();
+  void voice.start(id);
+}
+
 const SIDE_STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
 
 function handleShortcut(event: KeyboardEvent) {
@@ -223,6 +237,7 @@ function handleShortcut(event: KeyboardEvent) {
     if (event.shiftKey || !(event.code in SIDE_STEPS) || !side.isShown) return;
     side.step(SIDE_STEPS[event.code]);
   } else if (event.code === "KeyP" && !event.shiftKey) findFile();
+  else if (event.code === "KeyD" && event.shiftKey) speak(event);
   // In a terminal of Windows and Linux, these keys look in its output.
   else if (event.code === "KeyF" && event.shiftKey && (isMac || activeView.value !== "terminal")) searchProject();
   else return;

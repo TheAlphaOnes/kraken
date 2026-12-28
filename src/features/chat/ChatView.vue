@@ -22,6 +22,7 @@ import IconButton from "../../ui/IconButton.vue";
 import CatPerch from "../pet/CatPerch.vue";
 import { filesOf } from "../project/api";
 import { baseName, useProjectStore } from "../project/project-store";
+import { useVoiceStore } from "../voice/voice-store";
 import { useAgentsStore } from "./agents/agents-store";
 import { useLimitsStore } from "./agents/limits-store";
 import AgentMessage from "./AgentMessage.vue";
@@ -179,8 +180,14 @@ function isFree(event: KeyboardEvent): boolean {
   return !event.defaultPrevented && !target.closest("input, textarea, select, [contenteditable]");
 }
 
+const voice = useVoiceStore();
+
 function handleEscape(event: KeyboardEvent) {
   if (event.repeat || !isFree(event)) return;
+  if (voice.recording === chat.id) {
+    event.preventDefault();
+    return voice.cancel(chat.id);
+  }
   // Without a view, another page is in the place of the chat.
   if (turns.value.length > 0) pages.shownSubagent = null;
   else if (!view.value) return;

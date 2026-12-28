@@ -1,6 +1,6 @@
 /** What Sarvam understands. The names are how their speakers may look for them. */
 export const LANGUAGES: readonly { value: string; label: string }[] = [
-  { value: "auto", label: "Find out by itself" },
+  { value: "auto", label: "Detect automatically" },
   { value: "en-IN", label: "English" },
   { value: "hi-IN", label: "Hindi" },
   { value: "as-IN", label: "Assamese" },
