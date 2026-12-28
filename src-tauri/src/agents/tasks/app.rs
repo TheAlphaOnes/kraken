@@ -253,7 +253,7 @@ fn spawn(command: &str, folder: &Path, mark: &str) -> Result<Spawned, String> {
     if !variables.contains_key("LANG") {
         program.env("LANG", "en_US.UTF-8");
     }
-    program.cwd(folder);
+    program.cwd(environment::plain(folder));
     let child = pair.slave.spawn_command(program).map_err(|error| format!("Could not start your shell: {error}"))?;
     // Without this the reader never sees the end of the output.
     drop(pair.slave);

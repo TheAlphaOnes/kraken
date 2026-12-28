@@ -202,6 +202,7 @@ fn ask(settings: &str) -> Result<(u16, Value), String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    environment::hide_window(&mut command);
     let mut child = command.spawn().map_err(|error| format!("Could not start curl: {error}"))?;
     if let Some(mut input) = child.stdin.take() {
         // Fails only when it has ended, and then it has said why.

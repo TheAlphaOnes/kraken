@@ -103,7 +103,8 @@ impl Driver {
         for name in &self.hidden_environment {
             command.env_remove(name);
         }
-        command.current_dir(root);
+        command.current_dir(environment::plain(root));
+        environment::hide_window(&mut command);
         Ok(command)
     }
 

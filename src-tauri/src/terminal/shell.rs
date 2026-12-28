@@ -9,6 +9,8 @@ use std::{
 
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::agents::environment;
+
 pub struct Shell {
     program: Option<Program>,
 }
@@ -55,7 +57,7 @@ impl Shell {
             command.env(name, place);
         }
         if let Some(folder) = folder.or_else(std::env::home_dir) {
-            command.cwd(folder);
+            command.cwd(environment::plain(&folder));
         }
 
         let child = pair

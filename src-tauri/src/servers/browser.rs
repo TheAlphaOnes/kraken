@@ -114,6 +114,7 @@ fn command(args: &[&str]) -> Result<Command, String> {
     command.args(args).env_clear().envs(environment::variables()).stdin(Stdio::null());
     // It must not depend on a folder that can go away.
     command.current_dir(Path::new("/"));
+    environment::hide_window(&mut command);
     Ok(command)
 }
 

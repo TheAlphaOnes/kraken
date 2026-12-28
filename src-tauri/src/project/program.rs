@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::agents::environment;
+
 /// A program that was asked to end cleans up first, such as the lock of the index.
 const CLEAN_UP_TIME: Duration = Duration::from_secs(3);
 
@@ -67,8 +69,7 @@ fn run_until(
         return Err(stopped());
     }
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // No window.
+    environment::hide_window(command);
     let mut child = command.spawn().map_err(|error| format!("Could not start {name}: {error}"))?;
     let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         return Err(format!("{name} has no input or output."));

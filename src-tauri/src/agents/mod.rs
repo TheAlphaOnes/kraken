@@ -134,7 +134,7 @@ async fn with_agent<T: Send + 'static>(
 ) -> Result<T, String> {
     let driver = added::find(app, &agent)?;
     let root = projects.root(&project)?;
-    spawn_blocking(move || work(&driver, root)).await.map_err(|error| error.to_string())?
+    spawn_blocking(move || work(&driver, environment::plain(&root))).await.map_err(|error| error.to_string())?
 }
 
 /// A question that is not about the project. In a folder that the user does not trust,
@@ -149,7 +149,7 @@ async fn ask_agent<T: Send + 'static>(
     projects.root(&project)?;
     let root = projects.trusted_root(&project).or_else(|_| nowhere(app))?;
     let driver = added::find(app, &agent)?;
-    spawn_blocking(move || work(&driver, root)).await.map_err(|error| error.to_string())?
+    spawn_blocking(move || work(&driver, environment::plain(&root))).await.map_err(|error| error.to_string())?
 }
 
 /// Whether an agent can work, with its models and its modes.
