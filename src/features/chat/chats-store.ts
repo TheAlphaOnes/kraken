@@ -13,6 +13,7 @@ import { useLimitsStore } from "./agents/limits-store";
 import { releasePreview } from "./attachments";
 import { readHeader, readMessages, replaceHeader, writeChat, type AgentSession, type IdleRule } from "./chat-file";
 import { useDraftStore } from "./composer/draft-store";
+import { useOwnChats } from "./own-chats";
 import { recalledMessages } from "./recall";
 import { useWorktreesStore } from "./worktrees-store";
 import {
@@ -136,6 +137,7 @@ export const useChatsStore = defineStore("chats", () => {
   const drafts = useDraftStore();
   const limits = useLimitsStore();
   const worktrees = useWorktreesStore();
+  const own = useOwnChats();
   const { openPath, worktree } = storeToRefs(useProjectStore());
 
   const all: Map<string, Chat> = reactive(new Map<string, Chat>());
@@ -275,6 +277,8 @@ export const useChatsStore = defineStore("chats", () => {
       );
       saveTime = performance.now() - start;
       chat.isSaved = true;
+      // Only now does the file hold nothing that it brought from elsewhere.
+      own.add(id);
       if (error.value === fileProblem) error.value = null;
     });
   }
@@ -295,14 +299,18 @@ export const useChatsStore = defineStore("chats", () => {
     if (loaded.has(project)) return;
     loaded.add(project);
     try {
-      for (const { name, firstLine } of await filesOf(project).list()) {
+      const files = await filesOf(project).list();
+      // A chat that is known already came from another project.
+      own.adopt(
+        project,
+        files.flatMap(({ name }) => (all.has(name) ? [] : [name])),
+      );
+      for (const { name, firstLine } of files) {
         if (all.has(name)) continue;
-        const header = readHeader(firstLine) ?? {
-          title: "Damaged chat",
-          createdAt: 0,
-          updatedAt: 0,
-          subagents: [],
-        };
+        const header = own.headerOf(
+          name,
+          readHeader(firstLine) ?? { title: "Damaged chat", createdAt: 0, updatedAt: 0, subagents: [] },
+        );
         const { setup = agents.newSetup(), subagents, archived = false, goesOnAt, ...rest } = header;
         add(project, {
           id: name,
@@ -325,8 +333,9 @@ export const useChatsStore = defineStore("chats", () => {
 
   async function loadMessages(chat: Chat): Promise<void> {
     if (chat.isLoaded) return;
-    const { messages, queue } = readMessages((await filesOf(chat.project).read(chat.id)).text);
+    const { text } = await filesOf(chat.project).read(chat.id);
     if (chat.isLoaded) return; // Asked for twice.
+    const { messages, queue } = own.contentOf(chat.id, readMessages(text));
     chat.messages = messages;
     chat.queue = queue;
     chat.isLoaded = true;
@@ -695,6 +704,7 @@ export const useChatsStore = defineStore("chats", () => {
     void inOrder(async () => {
       const files = filesOf(project);
       if ((await files.list()).some(({ name }) => name === id)) await files.trash(id);
+      own.remove(id);
       if (!worktree) return;
       await gitOf(project)
         .removeWorktree(worktree)
@@ -714,6 +724,7 @@ export const useChatsStore = defineStore("chats", () => {
     chats.forEach(forget);
     activeIds.delete(project);
     loaded.delete(project);
+    own.leave(project);
   }
 
   // Replies
