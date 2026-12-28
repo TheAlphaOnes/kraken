@@ -490,9 +490,20 @@ function cloneAction(action: Promise<unknown>) {
 
 function addMenu(event: MouseEvent) {
   openMenu(event, "Add a project", [
-    { label: "New project", icon: FolderAdd, run: showNewProject },
-    { label: "Open a folder", icon: FolderOpen, run: () => void chooseProject() },
-    { label: "Clone a repository", icon: Github, run: showClone },
+    {
+      label: "Open a folder",
+      note: "Code that is already on this computer",
+      icon: FolderOpen,
+      run: () => void chooseProject(),
+    },
+    { label: "Clone a repository", note: "Code that is on GitHub or another server", icon: Github, run: showClone },
+    {
+      label: "Create an empty project",
+      note: "A new folder, to start from nothing",
+      icon: FolderAdd,
+      startsGroup: true,
+      run: showNewProject,
+    },
   ]);
 }
 
@@ -678,8 +689,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
 
     <div v-if="isReady && projects.length === 0 && allSessions.length === 0 && !query" class="empty">
       <p>A project is a folder. Its chats, drawings and terminals stay with it. A chat can also do without one.</p>
-      <Button @click="showNewProject">New project</Button>
-      <Button @click="chooseProject">Open a folder</Button>
+      <Button variant="primary" @click="chooseProject">Open a folder</Button>
+      <Button @click="showNewProject">Create an empty project</Button>
       <Button v-if="home" @click="newChat">New chat without a project</Button>
     </div>
     <div v-else-if="isReady && allSessions.length === 0 && emptyProjects.length === 0 && !query" class="empty">

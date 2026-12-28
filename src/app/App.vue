@@ -155,6 +155,11 @@ function showNew(project: string) {
   showChat();
 }
 
+function showOpened(project: string) {
+  if (sidebar.project) sidebar.project = project;
+  showChat();
+}
+
 /** A reply that ends meanwhile gets no mark, because the user sees it. */
 const isInFront = shallowRef(document.hasFocus());
 const lookAgain = () => (isInFront.value = document.hasFocus());
@@ -276,7 +281,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 
     <ViewStage :view="activeView">
       <template v-if="activeView === 'agent'">
-        <NewProject v-if="isBeginning" data-glide="center" @close="isBeginning = false" @made="showNew" />
+        <NewProject
+          v-if="isBeginning"
+          data-glide="center"
+          @close="isBeginning = false"
+          @made="showNew"
+          @opened="showOpened"
+        />
         <CloneRepository v-else-if="isCloning" data-glide="center" @close="isCloning = false" />
         <WorktreesPage
           v-else-if="showsWorktrees && openPath"
