@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from "vue";
+import logo from "../../assets/brand/gem.svg";
 import { isMotionOff } from "../../ui/motion";
 import { BANDS, Kraken, ROWS, type Mood } from "./kraken-figure";
 import { useVoiceStore } from "./voice-store";
 
-/** Hears the user: each pair of arms swims to one range of tones. It looks at the pointer, and blows bubbles for new words. */
+/** The Kraken of the logo hears the user: each pair of arms swims to one range of tones. It looks at the pointer, and blows bubbles for new words. */
 const { mood, words } = defineProps<{ mood: Mood; words: number }>();
 
 const voice = useVoiceStore();
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 
 /** Between two dots, in pixels. */
-const STEP = 3.5;
+const STEP = 3;
 /** The dots stand in cells of 2 by 4, as in Braille, with a little more room between them. */
 const GAP = 1;
-const placeX = (column: number) => column * STEP + Math.floor(column / 2) * GAP + 2;
-const placeY = (row: number) => row * STEP + Math.floor(row / 4) * GAP + 2;
+const placeX = (column: number) => column * STEP + Math.floor(column / 2) * GAP + 1.5;
+const placeY = (row: number) => row * STEP + Math.floor(row / 4) * GAP + 1.5;
+/** Of so many kinds of brightness, each is painted at once. */
+const SHADES = 8;
+/** About two of its points for each dot, so that the thin arms stay whole. */
+const LOGO_POINTS = 150;
 const HEIGHT = Math.ceil(placeY(ROWS));
 /** The sound comes in blocks of two parts, each this long in milliseconds. */
 const PART = 50;
@@ -62,15 +67,31 @@ function draw(now: number): void {
   context.setTransform(scale, 0, 0, scale, 0, 0);
   context.clearRect(0, 0, width, HEIGHT);
   context.fillStyle = getComputedStyle(element).color;
+  const shades = Array.from({ length: SHADES + 1 }, () => new Path2D());
   for (let row = 0; row < ROWS; row++)
     for (let column = 0; column < columns; column++) {
-      const light = kraken.dots[row * columns + column];
-      if (light < 0.12) continue;
-      context.globalAlpha = 0.25 + 0.75 * light;
-      context.beginPath();
-      context.arc(placeX(column), placeY(row), 0.7 + 0.7 * light, 0, 7);
-      context.fill();
+      const shade = Math.round(kraken.dots[row * columns + column] * SHADES);
+      if (shade === 0) continue;
+      const [x, y, radius] = [placeX(column), placeY(row), 0.6 + (0.65 * shade) / SHADES];
+      shades[shade].moveTo(x + radius, y);
+      shades[shade].arc(x, y, radius, 0, 7);
     }
+  shades.forEach((path, shade) => {
+    context.globalAlpha = 0.2 + (0.8 * shade) / SHADES;
+    context.fill(path);
+  });
+}
+
+/** The logo itself, so that it is the same character everywhere. */
+async function readLogo() {
+  const image = new Image();
+  image.src = logo;
+  await image.decode();
+  const paper = new OffscreenCanvas(LOGO_POINTS, LOGO_POINTS).getContext("2d")!;
+  paper.drawImage(image, 0, 0, LOGO_POINTS, LOGO_POINTS);
+  const { data } = paper.getImageData(0, 0, LOGO_POINTS, LOGO_POINTS);
+  const cover = Float32Array.from({ length: LOGO_POINTS ** 2 }, (_, i) => data[i * 4 + 3] / 255);
+  kraken.drawing = { size: LOGO_POINTS, cover };
 }
 
 const point = (event: PointerEvent | null) => (pointer = event && placeOf(event));
@@ -82,6 +103,8 @@ const placeOf = ({ offsetX, offsetY }: PointerEvent) => ({
 onMounted(() => {
   last = performance.now();
   frame = requestAnimationFrame(draw);
+  // The words next to it also tell that the microphone is on.
+  readLogo().catch((reason) => console.error("Could not draw the Kraken.", reason));
 });
 onBeforeUnmount(() => {
   stopListening();
