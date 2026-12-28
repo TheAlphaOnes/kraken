@@ -30,11 +30,11 @@ export interface SideApp {
 /** What the user can open in the right sidebar, in the order of the menu. */
 export const SIDE_APPS: readonly SideApp[] = [
   { id: "chat", label: "Agent", icon: RecordCircle3, view: "agent" },
-  { id: "files", label: "Files", icon: Folder, view: "editor" },
-  { id: "changes", label: "Changes", icon: PlusMinus, view: "changes", isSingle: true },
-  { id: "terminal", label: "Terminal", icon: TerminalSquare, view: "terminal" },
-  { id: "web", label: "Browser", icon: Globe, view: "web" },
   { id: "draw", label: "Draw", icon: Brush, view: "graph" },
+  { id: "changes", label: "Changes", icon: PlusMinus, view: "changes", isSingle: true },
+  { id: "web", label: "Browser", icon: Globe, view: "web" },
+  { id: "terminal", label: "Terminal", icon: TerminalSquare, view: "terminal" },
+  { id: "files", label: "Files", icon: Folder, view: "editor" },
   { id: "subagents", label: "Subagents", icon: Users, isSingle: true },
   { id: "pulls", label: "Pull requests", icon: Hierarchy },
   { id: "issues", label: "Issues", icon: Bug },
