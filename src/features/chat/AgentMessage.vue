@@ -40,6 +40,7 @@ const emit = defineEmits<{
 
 const agents = useAgentsStore();
 const isWorking = computed(() => message.status === "working");
+const canGoOn = computed(() => isLast && (message.status === "failed" || message.status === "interrupted"));
 /** The message keeps the name of its agent. */
 const provider = computed(() => agents.all.find(({ name }) => name === message.agent)?.id ?? "");
 const blocks = computed(() => toBlocks(message.parts));
@@ -113,10 +114,11 @@ function reply() {
     <PlanList v-if="message.plan?.length" :steps="message.plan" :is-working="isWorking" />
     <WorkStatus v-if="isWorking" class="status" :message="message" @stop="emit('stop')" />
     <p v-if="message.status === 'stopped'" class="note">You stopped this reply.</p>
+    <p v-else-if="message.status === 'interrupted'" class="note">KrakenCode closed during this reply.</p>
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">
       {{ message.error }}
     </p>
-    <div v-if="message.status === 'failed' && isLast" class="next">
+    <div v-if="canGoOn" class="next">
       <Button v-if="message.parts.length > 0" @click="emit('goOn')">{{
         goesOnAt ? "Continue now" : "Continue"
       }}</Button>
