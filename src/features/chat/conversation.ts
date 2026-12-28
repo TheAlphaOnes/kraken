@@ -163,7 +163,8 @@ export interface AgentMessage {
   parts: Part[];
   /** The questions that are still open. */
   approvals: Approval[];
-  status: "working" | "done" | "stopped" | "failed";
+  /** `stopped` is by the user. `interrupted` when the app closed during the reply. */
+  status: "working" | "done" | "stopped" | "failed" | "interrupted";
   error?: string;
   /** The user's plan was used up. In milliseconds, when it starts again. */
   limitedUntil?: number;
