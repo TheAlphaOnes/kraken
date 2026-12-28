@@ -636,6 +636,19 @@ pub async fn kraken_write(
     .await
 }
 
+#[tauri::command]
+pub async fn kraken_append(
+    projects: State<'_, Projects>,
+    project: String,
+    name: String,
+    header: String,
+    kept: usize,
+    lines: String,
+    version: String,
+) -> Result<Written, String> {
+    with_root(projects, project, move |root| kraken::append(root, &name, &header, kept, &lines, &version)).await
+}
+
 /// The page sends the bytes as they are, and what they are for in a header, written as in an address.
 #[tauri::command]
 pub async fn kraken_file_write(projects: State<'_, Projects>, request: Request<'_>) -> Result<(), String> {

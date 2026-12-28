@@ -140,6 +140,7 @@ pub fn run() {
             project::kraken_search,
             project::kraken_read,
             project::kraken_write,
+            project::kraken_append,
             project::kraken_file_write,
             project::kraken_file_read,
             project::kraken_files_copy,
