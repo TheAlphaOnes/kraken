@@ -5,6 +5,7 @@ mod key_repeat;
 mod leaving;
 mod notify;
 mod project;
+mod saving;
 mod servers;
 mod skills;
 mod terminal;

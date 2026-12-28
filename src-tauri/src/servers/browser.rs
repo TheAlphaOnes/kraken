@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Runs, Server};
-use crate::agents::environment;
+use crate::{agents::environment, saving};
 
 /// Also its name for the agents.
 pub const ID: &str = "browser";
@@ -71,7 +71,7 @@ impl Settings {
         }
         let text = serde_json::to_string_pretty(&self).map_err(|error| error.to_string())?;
         fs::create_dir_all(home)
-            .and_then(|()| fs::write(home.join(FILE), text))
+            .and_then(|()| saving::write(&home.join(FILE), &text))
             .map_err(|error| format!("Could not save the settings of the browser: {error}"))
     }
 }

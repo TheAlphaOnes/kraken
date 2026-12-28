@@ -8,6 +8,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State, async_runtime::spawn_blocking};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::saving;
+
 const EVENT: &str = "themes-changed";
 const FILE: &str = "themes.json";
 
@@ -41,7 +43,7 @@ pub async fn themes_read(
 
 #[tauri::command]
 pub async fn themes_write(app: AppHandle, text: String) -> Result<(), String> {
-    fs::write(place(&app)?, text).map_err(|error| format!("Could not save the themes: {error}"))
+    saving::write(&place(&app)?, &text).map_err(|error| format!("Could not save the themes: {error}"))
 }
 
 #[derive(Serialize)]

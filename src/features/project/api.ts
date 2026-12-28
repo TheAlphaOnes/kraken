@@ -99,7 +99,7 @@ export interface CloneSnapshot {
 }
 
 export const projectApi = {
-  list: () => invoke<{ projects: ProjectInfo[]; open: string | null }>("project_list"),
+  list: () => invoke<{ projects: ProjectInfo[]; open: string | null; problem: string | null }>("project_list"),
   /** Asks for a folder and adds it to the list. Null after a cancel. */
   choose: () => invoke<ProjectInfo | null>("project_choose"),
   /** The last chosen place first. */
