@@ -5,6 +5,7 @@ pub mod accounts;
 mod acp;
 pub mod added;
 mod antigravity;
+mod app_tasks;
 mod app_tools;
 mod bridge;
 mod child_files;
@@ -85,8 +86,8 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // A tool that waits for a child would keep it at work.
-        self.team.stop();
+        // A tool that waits for a child or for the user would keep it at work.
+        self.team.close();
     }
 }
 
@@ -301,6 +302,7 @@ pub async fn agent_open(
         let listener = team.clone();
         let session =
             Session::open(driver, &root, credits, earlier.as_deref(), &bridges, Box::new(move |event| listener.pass_on(event)))?;
+        team.attach(&session);
         Ok(Arc::new(Running { agent: own, session, team }))
     })
     .await?;
@@ -312,22 +314,18 @@ pub async fn agent_open(
 // Not async: Tauri runs these in the order they were sent, so a stop cannot
 // overtake its prompt. They only hand a message over, so they return fast.
 #[tauri::command]
-pub fn agent_prompt(agents: State<'_, Agents>, id: u32, mut prompt: Prompt) -> Result<(), String> {
-    let running = agents.get(id)?;
-    // What follows a command are its words.
-    if prompt.command.is_none()
-        && let Some(news) = running.team.news()
-    {
-        prompt.text = format!("{}\n\n{news}", prompt.text);
-    }
-    running.team.begin_reply(&prompt);
-    running.session.prompt(prompt)
+pub fn agent_prompt(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Result<(), String> {
+    agents.get(id)?.team.prompt(prompt)
 }
 
 /// Gives a message to the agent while it works. False when it has to stop for that.
 #[tauri::command]
 pub fn agent_steer(agents: State<'_, Agents>, id: u32, prompt: Prompt) -> Result<bool, String> {
     let running = agents.get(id)?;
+    // One that waits for its turn must be read first.
+    if running.team.holds_a_prompt() {
+        return Ok(false);
+    }
     let is_taken = running.session.steer(&prompt)?;
     if is_taken {
         running.team.nudge();
@@ -391,6 +389,7 @@ pub fn agent_app_answer(agents: State<'_, Agents>, id: u32, call: String, text: 
 #[tauri::command]
 pub fn agent_stop(agents: State<'_, Agents>, id: u32) -> Result<(), String> {
     let running = agents.get(id)?;
+    let _sending = running.team.sending();
     running.team.stop();
     running.session.stop()
 }

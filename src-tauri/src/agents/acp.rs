@@ -194,6 +194,8 @@ pub fn recall(driver: &Driver, root: &Path, id: &str) -> Result<Vec<Said>, Strin
             *text = past::spoken(text).to_owned();
         }
     }
+    // A note of the app alone, such as the end of a task, is no message of the user.
+    said.retain(|said| !matches!(said, Said::User { text } if text.is_empty()));
     Ok(past::newest(said))
 }
 

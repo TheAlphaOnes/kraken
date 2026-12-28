@@ -127,6 +127,11 @@ impl Session {
         self.tasks.output(id)
     }
 
+    /// Does not keep the session alive.
+    pub fn tasks(&self) -> Arc<Tasks> {
+        self.tasks.clone()
+    }
+
     pub fn follow_task(&self, id: String) -> Follower {
         Follower::new(&self.tasks, id)
     }
