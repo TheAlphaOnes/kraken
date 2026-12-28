@@ -1,9 +1,17 @@
 import { markRaw } from "vue";
 import { readDroppedPicture } from "../../lib/file-drop";
+import { chatFilesOf } from "../project/kraken-api";
 import type { Attachment } from "./conversation";
 
 /** The kinds that every agent can see. */
 const PICTURE = /^image\/(png|jpeg|gif|webp)$/;
+/** The ending of a stored file tells what it is, so it comes from the type and not from the name. */
+const ENDINGS: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
 /** In bytes or characters, which are close enough. */
 const LONGEST_FILE = 200_000;
 
@@ -45,8 +53,42 @@ export function releasePreview({ previewUrl }: Attachment): void {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
 }
 
+/** With the address of its thumbnail, when it is a stored picture. */
+export function withPreview(attachment: Attachment): Attachment {
+  const { stored, project, chat, type } = attachment;
+  if (!stored || !project || !chat || !PICTURE.test(type ?? "")) return attachment;
+  return { ...attachment, previewUrl: chatFilesOf(project, chat).address(stored) };
+}
+
+/** Points a stored file to where its chat is now. */
+export function relocate(attachment: Attachment, project: string, chat: string): void {
+  if (attachment.stored) Object.assign(attachment, withPreview({ ...attachment, project, chat }));
+}
+
+/** Writes the content beside the chat. After that the page holds it no more. */
+export async function storeAttachment(attachment: Attachment, project: string, chat: string): Promise<void> {
+  const { id, file } = attachment;
+  if (!file) return;
+  const stored = `${id}.${ENDINGS[file.type] ?? "bin"}`;
+  await chatFilesOf(project, chat).write(stored, new Uint8Array(await file.arrayBuffer()));
+  releasePreview(attachment);
+  Object.assign(attachment, { file: undefined, previewUrl: undefined, stored, type: file.type });
+  relocate(attachment, project, chat);
+}
+
+async function storedFile({ name, stored, project, chat, type }: Attachment): Promise<File | undefined> {
+  if (!stored || !project || !chat) return undefined;
+  try {
+    return new File([await chatFilesOf(project, chat).read(stored)], name, { type });
+  } catch (reason) {
+    throw new Error(`“${name}” could not be read. Attach it again. ${reason}`);
+  }
+}
+
 /** The content of a picked or pasted file. */
-export async function readAttachment({ name, file }: Attachment): Promise<AttachmentContent> {
+export async function readAttachment(attachment: Attachment): Promise<AttachmentContent> {
+  const { name } = attachment;
+  const file = attachment.file ?? (await storedFile(attachment));
   if (!file) throw new Error(`“${name}” could not be read. Attach it again.`);
   if (PICTURE.test(file.type)) return { type: "image", mediaType: file.type, data: await toBase64(file) };
   return { type: "text", text: asText(name, await readText(name, file)) };

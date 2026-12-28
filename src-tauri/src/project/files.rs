@@ -33,7 +33,7 @@ pub struct TextFile {
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum Written {
-    Saved { version: String },
+    Saved { version: String, size: u64 },
     /// Something else changed the file since it was read.
     Changed,
 }
@@ -119,7 +119,7 @@ pub fn write(root: &Path, file: &str, text: &str, expected: Option<&str>) -> Res
     }
     fs::write(&path, text).map_err(|error| describe("save", file, &error))?;
     let details = fs::metadata(&path).map_err(|error| describe("save", file, &error))?;
-    Ok(Written::Saved { version: version(&details) })
+    Ok(Written::Saved { version: version(&details), size: details.len() })
 }
 
 pub fn create(root: &Path, path: &str, is_folder: bool) -> Result<(), String> {

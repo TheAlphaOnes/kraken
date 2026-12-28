@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Match, TextFile, Written } from "./api";
+import { filesOf, type Match, type TextFile, type Written } from "./api";
 
 /** Mirrors `src-tauri/src/project/kraken.rs`: the `.kraken` folder of a project. */
 
@@ -38,8 +38,27 @@ export function krakenOf(project: string, shelf: Shelf) {
     /** With a version, saves only when the file is still that version. */
     write: (name: string, text: string, version: string | null = null) =>
       invoke<Written>("kraken_write", { ...where, name, text, version }),
+    /** For chats: a new first line, `kept` lines as they are, then `lines`. Only when the file is still that version. */
+    append: (name: string, header: string, kept: number, lines: string, version: string) =>
+      invoke<Written>("kraken_append", { project, name, header, kept, lines, version }),
     rename: (from: string, to: string) => invoke<void>("kraken_rename", { ...where, from, to }),
     trash: (name: string) => invoke<void>("kraken_trash", { ...where, name }),
+  };
+}
+
+/** The pictures and other attached files of one chat, in a folder beside its file. */
+export function chatFilesOf(project: string, chat: string) {
+  const where = { project, chat };
+  return {
+    read: (file: string) => invoke<ArrayBuffer>("kraken_file_read", { ...where, file }),
+    write: (file: string, bytes: Uint8Array) =>
+      invoke<void>("kraken_file_write", bytes, {
+        headers: { "kraken-file": new URLSearchParams({ ...where, file }).toString() },
+      }),
+    copy: (intoProject: string, intoChat: string) =>
+      invoke<void>("kraken_files_copy", { ...where, intoProject, intoChat }),
+    /** Where an image element gets it. A stored file never changes, so its name is its version. */
+    address: (file: string) => filesOf(project).mediaAddress(`.kraken/chats/${chat}.files/${file}`, file),
   };
 }
 
