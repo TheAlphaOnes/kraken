@@ -7,7 +7,12 @@ import { projectApi, type Place } from "./api";
 import { useProjectStore } from "./project-store";
 
 /** Makes the folder of a new project: its name, where it goes, and whether it begins with Git. */
-const emit = defineEmits<{ close: []; made: [project: string] }>();
+const emit = defineEmits<{
+  close: [];
+  made: [project: string];
+  /** The user had a folder already, which is open now. */
+  opened: [project: string];
+}>();
 
 const projects = useProjectStore();
 const id = useId();
@@ -61,6 +66,13 @@ const make = () =>
     emit("made", await projects.begin(place.value.path, name.value, withGit.value));
   });
 
+const openFolder = () =>
+  attempt(async () => {
+    const opened = await projects.choose();
+    if (opened) emit("opened", opened);
+    else problem.value = projects.error ?? "";
+  });
+
 function handleKey(event: KeyboardEvent) {
   if (event.isComposing) return;
   const count = (places.value?.length ?? 0) + 1;
@@ -89,7 +101,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="page" aria-label="New project" :aria-busy="isBusy" @keydown.esc.prevent="emit('close')">
+  <section class="page" aria-label="Create an empty project" :aria-busy="isBusy" @keydown.esc.prevent="emit('close')">
     <label class="search">
       <FolderAdd :size="16" aria-hidden="true" />
       <input
@@ -98,7 +110,7 @@ onMounted(async () => {
         class="field"
         type="text"
         role="combobox"
-        placeholder="Name of the new project"
+        placeholder="Name of the new, empty project"
         aria-label="Name of the new project, which is also its folder"
         aria-expanded="true"
         :aria-controls="id"
@@ -110,6 +122,11 @@ onMounted(async () => {
         @keydown="handleKey"
       />
     </label>
+
+    <p class="other">
+      This makes a new folder. Is your code already on this computer?
+      <button type="button" class="open" :disabled="isBusy" @click="openFolder">Open its folder</button>
+    </p>
 
     <!-- Pressing the mouse here must not take the focus out of the name. -->
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Where it goes" @mousedown.prevent>
@@ -177,6 +194,26 @@ onMounted(async () => {
 /* What comes after the places stays with them. */
 .list {
   flex: 0 1 auto;
+}
+
+.other {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-secondary);
+}
+
+.open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.open:hover {
+  text-decoration: underline;
 }
 
 .group {

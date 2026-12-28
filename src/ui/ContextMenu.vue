@@ -10,6 +10,8 @@ export interface MenuItem {
   shortcut?: string;
   /** It removes or deletes something. */
   isDanger?: boolean;
+  /** What it does, where the label alone could be mistaken for another one. */
+  note?: string;
   /** Why it cannot be chosen now. */
   reason?: string;
   /** Begins another group, with a line above it. */
@@ -119,7 +121,7 @@ onBeforeUnmount(() => {
           <component :is="item.icon" v-if="item.icon" class="icon" :size="15" aria-hidden="true" />
           <span class="label">
             <span class="name">{{ item.label }}</span>
-            <span v-if="item.reason" class="reason">{{ item.reason }}</span>
+            <span v-if="item.reason ?? item.note" class="note">{{ item.reason ?? item.note }}</span>
           </span>
           <kbd v-if="item.shortcut" class="shortcut">{{ item.shortcut }}</kbd>
         </button>
@@ -224,7 +226,7 @@ onBeforeUnmount(() => {
   opacity: 0.75;
 }
 
-.reason {
+.note {
   color: var(--text-tertiary);
   font-size: 11px;
   line-height: 15px;

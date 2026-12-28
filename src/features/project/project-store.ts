@@ -66,14 +66,17 @@ export const useProjectStore = defineStore("project", () => {
     });
   }
 
-  /** Asks for a folder and opens it. */
-  function choose(): Promise<void> {
-    return attempt(async () => {
+  /** Asks for a folder and opens it. Returns its path, or null when the user chose none. */
+  async function choose(): Promise<string | null> {
+    let path: string | null = null;
+    await attempt(async () => {
       const chosen = await projectApi.choose();
       if (!chosen) return;
       await refresh();
       await open(chosen.path);
+      path = chosen.path;
     });
+    return path;
   }
 
   /** The page to start a new project is open. */
