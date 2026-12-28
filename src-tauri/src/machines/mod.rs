@@ -283,6 +283,7 @@ fn stop_all(place: &Place) -> Result<(), String> {
 pub async fn machine_jobs(machine: String) -> Result<Vec<Job>, String> {
     far(move || {
         Ok(running(&machine)?
+            .filter(|session| !hop::is_script(&session.command))
             .take(MOST_JOBS)
             .map(|Session { id, command, dir, started, .. }| Job { id, command: spoken(&command), started, folder: dir })
             .collect())
