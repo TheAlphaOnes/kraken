@@ -71,6 +71,10 @@ export interface ReplyOptions {
   isRisky: boolean;
   /** The ids of the agents that may work for this one, in a session that starts now. */
   others: string[];
+  /** What only the agent reads, after the message. */
+  note?: string;
+  /** It only answers a question, so it plans nothing in the drawing. */
+  isAside?: boolean;
   signal: AbortSignal;
 }
 
@@ -198,7 +202,9 @@ export interface Agent {
   offer: (project: string) => Promise<Offer>;
   pastSessions: (project: string) => Promise<PastSession[]>;
   recall: (project: string, session: string) => Promise<Said[]>;
-  /** `earlier` is the id of a session to go on with. */
-  /** `worktree` is where it works, when that is not the folder of the project. */
-  connect: (project: string, listener: Listener, worktree?: string, earlier?: string) => Connection;
+  /**
+   * `worktree` is where it works, when that is not the folder of the project. `earlier` is the id of a session to go
+   * on with. With `isCopy`, that one stays as it is.
+   */
+  connect: (project: string, listener: Listener, worktree?: string, earlier?: string, isCopy?: boolean) => Connection;
 }

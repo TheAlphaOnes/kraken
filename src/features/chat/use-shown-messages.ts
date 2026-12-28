@@ -8,10 +8,11 @@ const NEAR_TOP = 600;
 /** Where the user was reading in the chats that are not open. */
 const places = new Map<string, { first: number; top: number }>();
 
-/** Only the last messages of a long chat are in the page. */
+/** Only the last messages of a long chat are in the page, and of a side chat only its own. */
 export function useShownMessages(chat: () => Chat, scroller: Readonly<Ref<HTMLElement | null>>) {
   const place = places.get(chat().id);
-  const lastPage = () => Math.max(0, chat().messages.length - PAGE);
+  const least = () => chat().side?.from ?? 0;
+  const lastPage = () => Math.max(least(), chat().messages.length - PAGE);
   const first = shallowRef(place?.first ?? lastPage());
   watch(
     () => chat().isLoaded,
@@ -22,17 +23,18 @@ export function useShownMessages(chat: () => Chat, scroller: Readonly<Ref<HTMLEl
       if (scroller.value) scroller.value.scrollTop = place.top;
     },
   );
-  const start = computed(() => Math.min(first.value, lastPage()));
+  const start = computed(() => Math.max(least(), Math.min(first.value, lastPage())));
   const shown = computed(() => chat().messages.slice(start.value));
 
   let isAdding = false;
   /** What the user reads stays where it is, because the new messages come above it. */
-  async function showFrom(index: number): Promise<void> {
+  async function showFrom(wanted: number): Promise<void> {
+    const index = Math.max(least(), wanted);
     const element = scroller.value;
     if (!element || isAdding || index >= start.value) return;
     isAdding = true;
     const fromEnd = element.scrollHeight - element.scrollTop;
-    first.value = Math.max(0, index);
+    first.value = index;
     await nextTick();
     element.scrollTop = element.scrollHeight - fromEnd;
     isAdding = false;

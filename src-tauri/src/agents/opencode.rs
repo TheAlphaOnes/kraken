@@ -313,7 +313,7 @@ mod tests {
     use super::{
         super::{
             acp::{AUTO, LAST_LOOK, LOOK_TIME},
-            protocol::{Choice, Event, Output, Preview, Prompt, Protocol, ToolKind},
+            protocol::{Choice, Earlier, Event, Output, Preview, Prompt, Protocol, ToolKind},
         },
         *,
     };
@@ -439,6 +439,26 @@ mod tests {
     fn the_rules_can_be_read() {
         let rules: Value = serde_json::from_str(RULES).unwrap();
         assert_eq!(rules["agents"]["plan"]["permissions"][0]["effect"], "deny");
+    }
+
+    #[test]
+    fn works_in_a_copy_of_a_session() {
+        let started = |sessions: Value| {
+            let mut opencode = new();
+            opencode.resume(Earlier { session: "S", is_copy: true }, &mut std::process::Command::new("opencode"));
+            opencode.start(&mut Output::default());
+            opencode.prompt(Prompt::default(), &mut Output::default());
+            let answer = json!({ "agentInfo": { "version": "2.5.1" }, "agentCapabilities": { "sessionCapabilities": sessions } });
+            let out = receive(&mut opencode, json!({ "id": 1, "result": answer }));
+            (opencode, out)
+        };
+        let (mut opencode, out) = started(json!({ "fork": {} }));
+        assert_eq!((&out.messages[0]["method"], &out.messages[0]["params"]["sessionId"]), (&json!("session/fork"), &json!("S")));
+        let events = receive(&mut opencode, json!({ "id": 2, "result": { "sessionId": "T" } })).events;
+        assert_eq!(events, [Event::Session { id: "T".into() }]);
+        // The page then sends the messages to a new one. The other session is never touched.
+        let (_, out) = started(json!({ "resume": {} }));
+        assert!(out.messages.is_empty() && matches!(out.events[..], [Event::Failed { .. }]), "{:?}", out.events);
     }
 
     #[test]

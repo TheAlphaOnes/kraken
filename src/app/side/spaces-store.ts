@@ -108,8 +108,11 @@ export const useSpacesStore = defineStore("spaces", () => {
   }
 
   function remove(ids: string[]): void {
+    const gone = all.value.filter(({ id }) => ids.includes(id));
     all.value = all.value.filter(({ id }) => !ids.includes(id));
     leaving.value = leaving.value.filter((id) => !ids.includes(id));
+    // Only now, so that a side chat is there until it is out of sight.
+    for (const { app, target } of gone) if (app === "chat" && target !== null) chats.endAside(target);
   }
 
   // What stands aside. The stores can also change it, such as when a shell ends or the user moves something.
@@ -223,7 +226,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     else if (app === "draw") drawings.aside.delete(target);
   }
 
-  /** A terminal and a page end with their space. A chat, a drawing and what was not saved stay. */
+  /** A terminal, a page and a side chat end with their space. A chat, a drawing and what was not saved stay. */
   function close(space: Space): void {
     const { app, target } = space;
     if (target === null) return drop(space);
@@ -336,7 +339,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     const isLasting = ({ app, target }: Space) => {
       if (app === "terminal") return false; // Its shell ends with the app.
       const chat = app === "chat" && target !== null ? chats.chatOf(target) : null;
-      return !chat || chat.isSaved || chat.messages.length > 0;
+      return !chat || (!chat.side && (chat.isSaved || chat.messages.length > 0));
     };
     const spaces = all.value
       .filter((space) => isLasting(space) && !leaving.value.includes(space.id))

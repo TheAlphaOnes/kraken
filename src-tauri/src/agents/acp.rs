@@ -21,7 +21,7 @@ use super::{
     preview::{changes, short_path},
     process::{Process, Received},
     protocol::{
-        Approval, ApprovalOption, Choice, Command, Event, LimitWindow, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt,
+        Approval, ApprovalOption, Choice, Command, Earlier, Event, LimitWindow, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt,
         Protocol, SignIn, StepStatus, ToolKind, list, text,
     },
     rpc::{self, Calls, Incoming},
@@ -379,6 +379,8 @@ type InSession = (String, String);
 enum Opens {
     New,
     Earlier(String),
+    /// A copy of one, which stays as it is.
+    Copy(String),
     /// Nothing, only the list of the sessions.
     List,
 }
@@ -840,6 +842,12 @@ impl Acp {
                 out.send(self.calls.call(Call::NewSession, "session/new", params));
             }
             Opens::Earlier(session) => self.resume_session(session, out),
+            Opens::Copy(session) if self.can("fork") => {
+                let params = json!({ "sessionId": session, "cwd": self.root, "mcpServers": self.servers });
+                out.send(self.calls.call(Call::NewSession, "session/fork", params));
+            }
+            // The page then begins a new one, with the messages.
+            Opens::Copy(_) => self.give_up(format!("{} cannot copy a session.", self.name), out),
             Opens::List if self.can("list") => {
                 let params = json!({ "cwd": self.root });
                 out.send(self.calls.call(Call::ListSessions, "session/list", params));
@@ -1307,8 +1315,9 @@ pub fn quote(word: &str) -> String {
 }
 
 impl Protocol for Acp {
-    fn resume(&mut self, session: &str, _program: &mut Program) {
-        self.opens = Opens::Earlier(session.to_owned());
+    fn resume(&mut self, earlier: Earlier, _program: &mut Program) {
+        let session = earlier.session.to_owned();
+        self.opens = if earlier.is_copy { Opens::Copy(session) } else { Opens::Earlier(session) };
     }
 
     fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {

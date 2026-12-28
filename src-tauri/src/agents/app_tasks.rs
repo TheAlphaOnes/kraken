@@ -665,7 +665,7 @@ mod tests {
     struct Fake;
 
     impl Protocol for Fake {
-        fn resume(&mut self, _session: &str, _program: &mut std::process::Command) {}
+        fn resume(&mut self, _earlier: crate::agents::protocol::Earlier, _program: &mut std::process::Command) {}
         fn start(&mut self, _out: &mut Output) {}
         fn prompt(&mut self, prompt: Prompt, out: &mut Output) {
             out.emit(Event::Text { text: format!("{}|{}", prompt.mode.unwrap_or_default(), prompt.text) });

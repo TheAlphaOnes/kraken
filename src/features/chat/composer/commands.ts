@@ -1,4 +1,16 @@
-import { Clock, Cpu, Edit, Eraser, Flash, History, ShieldCheck, Users, X, type IconComponent } from "reicon-vue";
+import {
+  ChatRoundLine,
+  Clock,
+  Cpu,
+  Edit,
+  Eraser,
+  Flash,
+  History,
+  ShieldCheck,
+  Users,
+  X,
+  type IconComponent,
+} from "reicon-vue";
 
 /** Runs at once, instead of becoming part of the message. */
 export interface ChatAction {
@@ -26,6 +38,12 @@ export const RENAME_COMMAND = {
   name: "rename",
   description: "Name this chat after what it is about",
   icon: Edit,
+} satisfies Omit<ChatAction, "run">;
+
+export const BY_THE_WAY_COMMAND = {
+  name: "btw",
+  description: "Ask on the side. It knows this chat, and does not disturb it",
+  icon: ChatRoundLine,
 } satisfies Omit<ChatAction, "run">;
 
 export const SUBAGENTS_COMMAND = {

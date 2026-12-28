@@ -31,6 +31,7 @@ import BackgroundTasks from "./BackgroundTasks.vue";
 import { useChatsStore, type Assignee, type Chat, type Draft } from "./chats-store";
 import {
   AUTO_CONTINUE_COMMAND,
+  BY_THE_WAY_COMMAND,
   CLEAR_SUBAGENTS_COMMAND,
   RENAME_COMMAND,
   RESUME_COMMAND,
@@ -48,6 +49,7 @@ import LimitNotice from "./LimitNotice.vue";
 import EarlierSessions from "./EarlierSessions.vue";
 import { useShownMessages } from "./use-shown-messages";
 import { useStickToBottom } from "./use-stick-to-bottom";
+import SideNote from "./SideNote.vue";
 import SubagentsPage from "./SubagentsPage.vue";
 import SubagentView from "./SubagentView.vue";
 import TrustQuestion from "./TrustQuestion.vue";
@@ -270,7 +272,24 @@ function closeAssignMenu(isCancelled: boolean) {
   if (isCancelled) composer.value?.focus();
 }
 
+/** The command, and what was written after it. */
+const BY_THE_WAY = /^\/btw(?=\s|$)\s*/;
+
+/** The question after the command. Null for another message. */
+function sideQuestion(draft: Draft): Draft | null {
+  if (chat.side || chat.messages.length === 0) return null;
+  if (draft.command === "btw") return { ...draft, command: undefined };
+  const [first, ...rest] = draft.content;
+  if (draft.command || typeof first !== "string" || !BY_THE_WAY.test(first)) return null;
+  return { ...draft, content: [first.replace(BY_THE_WAY, ""), ...rest].filter((piece) => piece !== "") };
+}
+
 async function send(draft: Draft) {
+  const question = sideQuestion(draft);
+  if (question) {
+    const isEmpty = question.content.length === 0 && question.attachments.length === 0;
+    return void chats.askAside(chat.id, isEmpty ? undefined : await chats.hold(chat.id, () => read(question)));
+  }
   // The user can open another chat while the mentions are read.
   const whole = await chats.hold(chat.id, () => read(draft));
   if (chat.editing && !chat.isWorking) {
@@ -367,10 +386,14 @@ watch(
   () => chats.stayAwake(chat.id),
 );
 
+const sideOf = computed(() => chat.side && (chats.chatOf(chat.side.of)?.title ?? "the other chat"));
+
 const ownActions = computed<ChatAction[]>(() => [
   // Without a message there is nothing to name it after, or to go on with.
   ...(chat.messages.length > 0
     ? [
+        // One is enough. A side chat of a side chat would only be hard to find.
+        ...(chat.side ? [] : [{ ...BY_THE_WAY_COMMAND, run: () => void chats.askAside(chat.id) }]),
         { ...RENAME_COMMAND, run: () => void chats.nameByContent(chat.id) },
         { ...AUTO_CONTINUE_COMMAND, run: () => void chats.goOnAfterLimit(chat.id) },
       ]
@@ -439,10 +462,20 @@ function startNew() {
       @go="leave"
       @close="closeFind"
     />
-    <MessageMarks :messages="chat.messages" :start="start" :scroller="scroller" :content="content" @go="goTo" />
+    <MessageMarks
+      v-if="!chat.side"
+      :messages="chat.messages"
+      :start="start"
+      :scroller="scroller"
+      :content="content"
+      @go="goTo"
+    />
     <div ref="scroller" class="scroller" data-glide="center" @scroll.passive="(onScroll(), showEarlier())">
-      <div v-if="chat.isLoaded && chat.messages.length === 0" class="empty">
-        <slot name="empty" />
+      <div v-if="chat.isLoaded && shown.length === 0" class="empty">
+        <p v-if="chat.side" class="side">
+          Ask anything about “{{ sideOf }}”. That chat goes on, and hears nothing of it.
+        </p>
+        <slot v-else name="empty" />
       </div>
       <div ref="content" class="messages" role="log">
         <template v-for="(message, i) in shown" :key="message.id">
@@ -477,7 +510,7 @@ function startNew() {
         <!-- It comes up from the message box, and goes back with the scroll. -->
         <AnimatePresence>
           <motion.button
-            v-if="!isFollowing && chat.messages.length > 0"
+            v-if="!isFollowing && shown.length > 0"
             type="button"
             class="jump"
             :initial="{ opacity: 0, y: 12, scale: 0.94 }"
@@ -509,8 +542,9 @@ function startNew() {
         @remove="removeWaiting"
       />
       <div class="facts">
+        <SideNote v-if="chat.side" @keep="chats.keep(chat.id)" />
         <WorkspaceRow
-          v-if="chat.isLoaded && isInFolder"
+          v-else-if="chat.isLoaded && isInFolder"
           :chat="chat"
           @close="composer?.focus()"
           @open-changes="emit('openChanges')"
@@ -529,7 +563,7 @@ function startNew() {
           @close="composer?.focus()"
         />
         <button
-          v-if="chat.browser && chat.project === openPath"
+          v-if="chat.browser && !chat.side && chat.project === openPath"
           type="button"
           class="browser"
           @click="emit('openBrowser')"
@@ -636,6 +670,15 @@ function startNew() {
   min-height: 0;
   overflow-y: auto;
   overflow-anchor: none; /* Following new content is done by hand. */
+}
+
+.side {
+  max-width: 36ch;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-small);
+  text-align: center;
+  text-wrap: balance;
 }
 
 .empty {

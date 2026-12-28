@@ -18,7 +18,7 @@ use super::{
     preview::{marked, short_path},
     process,
     protocol::{
-        Approval, Asked, AskedOption, Choice, Command, Event, Image, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
+        Approval, Asked, AskedOption, Choice, Command, Earlier, Event, Image, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, Preview, Prompt, Protocol, Skill, ToolKind, list,
         text,
     },
     rpc::{self, Calls, Incoming},
@@ -261,8 +261,8 @@ struct Codex {
     /// Added to those of the user.
     settings: Value,
     thread: Option<String>,
-    /// A thread to go on with, in place of a new one.
-    earlier: Option<String>,
+    /// A thread to go on with, in place of a new one, and the method for that.
+    earlier: Option<(String, &'static str)>,
     /// A prompt that waits until the thread is there.
     waiting: Option<Prompt>,
     /// The user wrote while Codex went on by itself. That part stops first.
@@ -458,10 +458,10 @@ impl Codex {
                     "config": self.settings,
                 });
                 let method = match self.earlier.take() {
-                    Some(thread) => {
+                    Some((thread, method)) => {
                         params["threadId"] = json!(thread);
                         params["excludeTurns"] = json!(true);
-                        "thread/resume"
+                        method
                     }
                     None => "thread/start",
                 };
@@ -1005,8 +1005,9 @@ fn recall(driver: &Driver, root: &Path, id: &str) -> Result<Vec<Said>, String> {
 }
 
 impl Protocol for Codex {
-    fn resume(&mut self, session: &str, _program: &mut Program) {
-        self.earlier = Some(session.to_owned());
+    fn resume(&mut self, earlier: Earlier, _program: &mut Program) {
+        let method = if earlier.is_copy { "thread/fork" } else { "thread/resume" };
+        self.earlier = Some((earlier.session.to_owned(), method));
     }
 
     fn connect(&mut self, bridge: &Bridge, _program: &mut Program) {

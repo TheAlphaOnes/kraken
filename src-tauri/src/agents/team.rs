@@ -17,7 +17,7 @@ use super::{
     bridge::{self, Bridge},
     driver::Driver,
     process::GRACE,
-    protocol::{Approval, Author, Choice, Event, Listing, Prompt, ToolKind},
+    protocol::{Approval, Author, Choice, Earlier, Event, Listing, Prompt, ToolKind},
     session::{Report, Session},
     tasks::Tasks,
 };
@@ -751,7 +751,7 @@ impl Team {
                 team.hear(&child, event);
             }
         };
-        let session = Session::open(member, &self.root, self.credits, earlier.as_deref(), &self.bridges(member), Box::new(report))?;
+        let session = Session::open(member, &self.root, self.credits, earlier.as_deref().map(Earlier::from), &self.bridges(member), Box::new(report))?;
         match self.state().children.get_mut(id) {
             Some(child) if child.outcome == Outcome::Working => {
                 child.session = Some(session.clone());

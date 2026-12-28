@@ -21,7 +21,7 @@ use super::{
     process,
     tasks::{Status, Told},
     protocol::{
-        Approval, Asked, Choice, Command, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt, Protocol, Skill,
+        Approval, Asked, Choice, Command, Earlier, Event, LimitWindow, Limits, Listing, Mode, Model, Offer, Output, PlanStep, Preview, Prompt, Protocol, Skill,
         StepStatus, ToolKind, list, text,
     },
     team,
@@ -943,8 +943,11 @@ impl Memory {
 }
 
 impl Protocol for Claude {
-    fn resume(&mut self, session: &str, program: &mut Program) {
-        program.arg("--resume").arg(session);
+    fn resume(&mut self, earlier: Earlier, program: &mut Program) {
+        program.arg("--resume").arg(earlier.session);
+        if earlier.is_copy {
+            program.arg("--fork-session");
+        }
     }
 
     fn connect(&mut self, bridge: &Bridge, program: &mut Program) {

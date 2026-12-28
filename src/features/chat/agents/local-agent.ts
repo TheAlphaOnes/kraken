@@ -43,7 +43,8 @@ export function localAgent(id: string, name: string, command?: string, icon?: st
     offer: (project) => agentApi.offer(project, id),
     pastSessions: (project) => agentApi.pastSessions(project, id),
     recall: (project, session) => agentApi.recall(project, id, session),
-    connect: (project, listener, worktree, earlier) => connect(project, listener, worktree, id, earlier),
+    connect: (project, listener, worktree, earlier, isCopy) =>
+      connect(project, listener, worktree, id, earlier, isCopy),
   };
 }
 
@@ -53,6 +54,7 @@ function connect(
   worktree: string | undefined,
   agent: string,
   earlier: string | null = null,
+  isCopy = false,
 ): Connection {
   let session: Session | null = null;
   let opening: Promise<Session> | null = null;
@@ -115,6 +117,7 @@ function connect(
       agent,
       useSettingsStore().creditsKraken,
       earlier,
+      isCopy && earlier !== null,
       others,
       listener.retired(),
       hear,
@@ -169,7 +172,7 @@ function connect(
 
   async function* reply(
     messages: Parameters<Connection["answer"]>[0],
-    { model, effort, mode, isRisky, others, signal }: Parameters<Connection["answer"]>[1],
+    { model, effort, mode, isRisky, others, note, isAside, signal }: Parameters<Connection["answer"]>[1],
     resumed: string | null,
   ): AsyncGenerator<AgentEvent> {
     // A new session knows nothing, also after a switch from another agent.
@@ -178,12 +181,12 @@ function connect(
     const moved = isNew && !written.command ? movedText(messages, worktree ?? project) : "";
     const prompt = {
       ...written,
-      text: [moved, written.text].filter(Boolean).join("\n\n"),
+      text: [moved, written.text, written.command ? "" : note].filter(Boolean).join("\n\n"),
       model,
       effort,
       mode,
       isRisky,
-      drawsFirst: useSettingsStore().drawsArchitectureFirst,
+      drawsFirst: !isAside && useSettingsStore().drawsArchitectureFirst,
     };
     if (signal.aborted) return;
     const { id, events } = session ?? (await open(others, resumed));
@@ -269,7 +272,7 @@ function connect(
     try {
       begin?.();
       for (let event = await next(); event; event = await next()) {
-        if (event.type === "session") earlier = event.id;
+        if (event.type === "session") [earlier, isCopy] = [event.id, false];
         yield toStep(id, event, fail);
       }
     } finally {

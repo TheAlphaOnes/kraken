@@ -15,7 +15,7 @@ use super::{
     environment,
     past::check_id,
     process::{GRACE, Process, Received},
-    protocol::{Choice, Event, Output, Prompt, Protocol},
+    protocol::{Choice, Earlier, Event, Output, Prompt, Protocol},
     tasks::{FAREWELL, Follower, MARK, Tasks},
 };
 use crate::machines::{door::Door, places};
@@ -40,7 +40,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(driver: &Driver, root: &Path, credits: bool, earlier: Option<&str>, bridges: &[Bridge], report: Report) -> Result<Arc<Self>, String> {
+    pub fn open(driver: &Driver, root: &Path, credits: bool, earlier: Option<Earlier>, bridges: &[Bridge], report: Report) -> Result<Arc<Self>, String> {
         let credit = credits.then_some(driver.credit);
         let root = &environment::plain(root);
         let mut command = driver.command(root)?;
@@ -48,9 +48,9 @@ impl Session {
             credit.add_to_command(&mut command);
         }
         let mut protocol = (driver.protocol)(driver, root);
-        if let Some(session) = earlier {
-            check_id(session)?;
-            protocol.resume(session, &mut command);
+        if let Some(earlier) = earlier {
+            check_id(earlier.session)?;
+            protocol.resume(earlier, &mut command);
         }
         let place = places::of(root).filter(|_| !bridges.is_empty());
         let (door, there) = place.map(|place| Door::open(&place, bridges)).transpose()?.unzip();
@@ -309,7 +309,7 @@ mod tests {
         bridge.program = folder.join("kraken-code").to_string_lossy().into_owned();
         let listener = team.clone();
         let report = Box::new(move |event| listener.pass_on(event));
-        let session = Session::open(&driver, &root, std::env::var("KRAKEN_CREDIT").is_ok(), std::env::var("KRAKEN_SESSION").ok().as_deref(), if has_bridge { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
+        let session = Session::open(&driver, &root, std::env::var("KRAKEN_CREDIT").is_ok(), std::env::var("KRAKEN_SESSION").ok().as_deref().map(|session| Earlier { session, is_copy: std::env::var("KRAKEN_COPY").is_ok() }), if has_bridge { std::slice::from_ref(&bridge) } else { &[] }, report).unwrap();
         team.attach(&session);
         let usual = "Create a file a.txt with the word hello. Then run the command `ls`. Then reply with OK.";
         let stay = std::env::var("KRAKEN_STAY").ok().and_then(|seconds| seconds.parse().ok()).map(Duration::from_secs);

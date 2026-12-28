@@ -102,12 +102,24 @@ export interface Chat {
   context?: Context;
   /** What its agents left running, and what ended a moment ago. Not saved, because they end with the app. */
   tasks: BackgroundTask[];
+  /** Only in the right sidebar, never saved, and gone when it closes, until the user keeps it. */
+  side?: Side;
   /** The agent looks for a name. Not saved. */
   isNaming?: boolean;
   /** Its last reply ended while the user looked at something else. Not saved. */
   unseen?: "done" | "failed";
   /** The port with the picture of its browser, while that is open. Not saved. */
   browser?: number;
+}
+
+/** What makes a chat a side chat, see `askAside`. */
+export interface Side {
+  /** The id of the chat that it is about. */
+  of: string;
+  /** Its own messages begin here. Those before are of that chat, and only the agent sees them. */
+  from: number;
+  /** That of the other chat. The first message goes to a copy of it. */
+  session?: AgentSession;
 }
 
 /** Who gets a message in place of the agent of the chat. */
@@ -128,6 +140,12 @@ export interface Context {
   /** Null until the agent tells it. */
   size: number | null;
 }
+
+const SIDE_TITLE = "By the way";
+/** The messages before are of the main chat, and an agent would like to go on with them. */
+const SIDE_NOTE = `<krakencode_note>
+This note is from the app, not from the user. This is a side chat: the user has a question while the main chat goes on without you. What was said before is only for reference, so do not go on with that work. Answer the question, briefly. Read what you need, but change no files and start no subagents, unless the user asks for that here.
+</krakencode_note>`;
 
 /** So that going back and forth between chats is instant. */
 const KEPT_BEFORE = 2;
@@ -175,10 +193,10 @@ export const useChatsStore = defineStore("chats", () => {
 
   const active = computed(() => all.get(activeIds.get(openPath.value ?? "") ?? "") ?? null);
 
-  /** Every chat of every project, newest first. A chat without a message is not in the list. */
+  /** Every chat of every project, newest first. One without a message, or only on the side, is not in the list. */
   function allChats(): Chat[] {
     return [...all.values()]
-      .filter((chat) => !chat.isArchived && (chat.isSaved || chat.messages.length > 0))
+      .filter((chat) => !chat.isArchived && !chat.side && (chat.isSaved || chat.messages.length > 0))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -304,6 +322,7 @@ export const useChatsStore = defineStore("chats", () => {
   function save(id: string): Promise<void> {
     window.clearTimeout(timers.get(id));
     timers.delete(id);
+    if (all.get(id)?.side) return Promise.resolve();
     const mine = Symbol();
     unsaved.set(id, mine);
     return inOrder(async () => {
@@ -462,6 +481,8 @@ export const useChatsStore = defineStore("chats", () => {
   function open(id: string): void {
     const chat = all.get(id);
     if (!chat) return;
+    // In the center it is a chat like the others.
+    if (chat.side) void keep(id);
     isResuming.value = false;
     aside.delete(id);
     activeIds.set(chat.project, id);
@@ -569,6 +590,68 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /**
+   * Opens a side chat in the right sidebar. Its agent knows all that was said here, and this chat goes on as if nothing
+   * was asked. `draft` is the first question.
+   */
+  function askAside(id: string, draft?: Draft): Promise<void> {
+    return hold(id, async () => {
+      const chat = all.get(id);
+      if (!chat) return;
+      error.value = null;
+      try {
+        await loadMessages(chat);
+        // Its files are stored first. The side chat reads them there.
+        await save(id);
+        const { project, setup, worktree, isWorking, session } = chat;
+        const text = await writeChat({ title: SIDE_TITLE, createdAt: 0, updatedAt: Date.now() }, chat.messages);
+        if (all.get(id) !== chat || chat.project !== project) throw new Error("It was deleted or moved meanwhile.");
+        const { messages } = readMessages(text, { project, chat: id });
+        // Beside an agent that may do anything, this one asks.
+        const mode = agents.modeFor(setup)?.isRisky === false ? setup.mode : null;
+        const side = add(project, {
+          title: SIDE_TITLE,
+          messages,
+          cleared: chatSubagents(messages).map(({ id }) => id),
+          worktree,
+          setup: { ...setup, mode },
+          // In the middle of a reply a session is not whole. The messages also have what was written so far.
+          side: { of: id, from: messages.length, session: isWorking ? undefined : session },
+        });
+        aside.add(side.id);
+        if (draft) post(side, draft);
+      } catch (reason) {
+        error.value = `Could not open a side chat: ${reason instanceof Error ? reason.message : String(reason)}`;
+      }
+    });
+  }
+
+  /** Makes a side chat one like the others, with all that it knows. */
+  async function keep(id: string): Promise<void> {
+    const chat = all.get(id);
+    if (!chat?.side) return;
+    const { of, from } = chat.side;
+    const main = all.get(of);
+    if (chat.title === SIDE_TITLE) chat.title = chatTitle(chat.messages.slice(from)) || main?.title || SIDE_TITLE;
+    chat.branchOf = main?.title;
+    chat.side = undefined;
+    const borrowed = chat.messages
+      .slice(0, from)
+      .flatMap((message) => (message.role === "user" ? message.attachments : []))
+      .filter(({ stored }) => stored);
+    if (borrowed.length > 0)
+      await inOrder(async () => {
+        await chatFilesOf(main?.project ?? chat.project, of).copy(chat.project, id);
+        borrowed.forEach((item) => relocate(item, chat.project, id));
+      });
+    await save(id);
+  }
+
+  /** Its space is closed. What the user did not keep goes. */
+  function endAside(id: string): void {
+    if (all.get(id)?.side) remove(id);
+  }
+
+  /**
    * Goes on in a new chat, up to and with one message, or with all of them. The
    * two chats share nothing after that.
    */
@@ -580,6 +663,7 @@ export const useChatsStore = defineStore("chats", () => {
     const chat = all.get(id);
     if (!chat) return;
     try {
+      await keep(id);
       await loadMessages(chat);
       const end = from ? chat.messages.findIndex((message) => message.id === from) + 1 : chat.messages.length;
       const now = Date.now();
@@ -841,7 +925,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Other chats whose agent works in the folder of this one now. */
   const neighborsOf = (chat: Chat): Chat[] =>
-    chatsAt(chat.worktree ?? chat.project).filter((other) => other.id !== chat.id && isActive(other));
+    chatsAt(chat.worktree ?? chat.project).filter((other) => other.id !== chat.id && !other.side && isActive(other));
 
   /** One that still waits for its worktree works nowhere yet. */
   const chatsAt = (folder: string): Chat[] =>
@@ -856,18 +940,18 @@ export const useChatsStore = defineStore("chats", () => {
   function remove(id: string): void {
     const chat = all.get(id);
     if (!chat) return;
-    const { project, title } = chat;
+    const { project, title, side } = chat;
     const worktree = ownWorktree(chat);
     forget(chat);
     if (activeIds.get(project) === id) create(project);
     // After a save that is still going on, which may create the file.
     void inOrder(async () => {
       const files = filesOf(project);
-      // A chat that was deleted during its first save has files and no chat file.
+      // A chat that was deleted during its first save has files and no chat file. Those of a side chat are of the other one.
       const hasStored = [...chat.messages, ...chat.queue].some(
         (message) => message.role === "user" && message.attachments.some(({ stored }) => stored),
       );
-      if (hasStored || (await files.list()).some(({ name }) => name === id)) await files.trash(id);
+      if (!side && (hasStored || (await files.list()).some(({ name }) => name === id))) await files.trash(id);
       own.remove(id);
       if (!worktree) return;
       await gitOf(project)
@@ -913,13 +997,15 @@ export const useChatsStore = defineStore("chats", () => {
     let current = connections.get(chat.id);
     if (current?.agent !== agent.id) {
       disconnect(chat.id);
+      const [session, isCopy] = chat.session ? [chat.session, false] : [chat.side?.session, true];
       current = {
         agent: agent.id,
         connection: agent.connect(
           chat.project,
           listenerOf(chat, agent),
           chat.worktree,
-          chat.session?.agent === agent.id ? chat.session.id : undefined,
+          session?.agent === agent.id ? session.id : undefined,
+          isCopy,
         ),
       };
     }
@@ -1105,6 +1191,8 @@ export const useChatsStore = defineStore("chats", () => {
         mode,
         isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
         others: othersOf(chat),
+        note: chat.side && !chat.session ? SIDE_NOTE : undefined,
+        isAside: chat.side !== undefined,
         signal,
       });
     });
@@ -1179,7 +1267,8 @@ export const useChatsStore = defineStore("chats", () => {
     try {
       const events = await begin(abort.signal);
       // The agent begins with the first event, so this is how the files were before.
-      message.files = await remember(chat.worktree ?? chat.project);
+      // Beside a side chat the main agent works in the same folder, and its changes would count here.
+      message.files = chat.side ? undefined : await remember(chat.worktree ?? chat.project);
       for await (const event of abort.signal.aborted ? [] : events) {
         if (abort.signal.aborted && !isOfSubagent(event)) break;
         if (event.type === "context") {
@@ -1188,6 +1277,8 @@ export const useChatsStore = defineStore("chats", () => {
         }
         if (event.type === "session") {
           chat.session = { agent: agentId, id: event.id };
+          // From here on it has more than the copy.
+          if (chat.side) chat.side.session = undefined;
           continue;
         }
         if (event.type === "limits") {
@@ -1288,7 +1379,8 @@ export const useChatsStore = defineStore("chats", () => {
     else if (message.status === "done" || message.status === "failed") {
       if (!seenIds.value.includes(chat.id)) chat.unseen = message.status;
       if (message.status === "done") waitForIdle(chat);
-      void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat);
+      if (!chat.side)
+        void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat);
     }
   }
 
@@ -1969,6 +2061,9 @@ export const useChatsStore = defineStore("chats", () => {
     create,
     createIn,
     branch,
+    askAside,
+    keep,
+    endAside,
     rename,
     nameByContent,
     remove,
