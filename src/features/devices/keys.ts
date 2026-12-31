@@ -1,7 +1,4 @@
-/** Keys of the browser as USB HID usages, which the simulator takes as its hardware keyboard. */
-
-/** Modifier usages, which the hub knows by their number. */
-export const MODIFIER_KEY = { command: 227, shift: 225 };
+/** Keys of the keyboard as USB HID usages, which the simulator takes as its hardware keyboard. */
 
 /** The `code` of a key on a US keyboard. */
 const USAGES: Record<string, number> = {
