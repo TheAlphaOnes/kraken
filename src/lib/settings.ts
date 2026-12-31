@@ -52,6 +52,8 @@ export interface Settings {
   goesOnAfterLimits: boolean;
   /** Agents draw the architecture before they build, and keep the drawing up to date. */
   drawsArchitectureFirst: boolean;
+  /** Agents open, see and control iOS simulators beside the chat. */
+  agentsUseSimulator: boolean;
   /** Each chat has a right sidebar of its own width. Off, all have the same. */
   sizesSidebarPerChat: boolean;
   /** Where new chats work. */
@@ -112,6 +114,7 @@ const DEFAULTS: Settings = {
   chatSendKey: "enter",
   goesOnAfterLimits: true,
   drawsArchitectureFirst: true,
+  agentsUseSimulator: true,
   sizesSidebarPerChat: true,
   chatPlace: "project",
   projectPlaces: {},
@@ -159,6 +162,7 @@ function load(): Settings {
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
     goesOnAfterLimits: asBoolean(saved.goesOnAfterLimits, DEFAULTS.goesOnAfterLimits),
     drawsArchitectureFirst: asBoolean(saved.drawsArchitectureFirst, DEFAULTS.drawsArchitectureFirst),
+    agentsUseSimulator: asBoolean(saved.agentsUseSimulator, DEFAULTS.agentsUseSimulator),
     sizesSidebarPerChat: asBoolean(saved.sizesSidebarPerChat, DEFAULTS.sizesSidebarPerChat),
     chatPlace: isPlace(saved.chatPlace) ? saved.chatPlace : DEFAULTS.chatPlace,
     projectPlaces: Object.fromEntries(

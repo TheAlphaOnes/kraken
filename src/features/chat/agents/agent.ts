@@ -128,6 +128,12 @@ export interface RetiredSubagent {
 }
 
 /** What comes from an agent also between two replies. */
+export interface AppReply {
+  text: string;
+  /** Pictures for the agent to look at, as base64. */
+  pictures?: { mediaType: string; data: string }[];
+}
+
 export interface Listener {
   /** Those of the chat, asked for when the agent starts. */
   retired: () => RetiredSubagent[];
@@ -136,7 +142,7 @@ export interface Listener {
   /** The browser of the chat is open. Its picture comes from this port. */
   browser: (port: number) => void;
   /** The agent uses a tool of the app. Resolves to what it hears, and rejects with why not. */
-  useApp: (tool: string, input: Record<string, unknown>) => Promise<string>;
+  useApp: (tool: string, input: Record<string, unknown>) => Promise<string | AppReply>;
   /** The agent works by itself. `goOn` has its reply. */
   woke: () => void;
   /** What a subagent does or asks after the end of its reply. */

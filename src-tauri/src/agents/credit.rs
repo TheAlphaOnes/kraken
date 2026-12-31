@@ -98,6 +98,7 @@ mod tests {
             mode: None,
             is_risky: false,
             draws_first: false,
+            uses_simulator: false,
         }
     }
 

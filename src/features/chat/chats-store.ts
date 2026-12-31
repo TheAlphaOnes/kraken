@@ -6,7 +6,7 @@ import { useSettingsStore } from "../../lib/settings";
 import { chatFilesOf, krakenOf } from "../project/kraken-api";
 import { gitOf, sumOf } from "../project/git-api";
 import { useProjectStore } from "../project/project-store";
-import type { Agent, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
+import type { Agent, AppReply, BackgroundTask, Connection, Listener, PastSession } from "./agents/agent";
 import { useAgentsStore, type Setup } from "./agents/agents-store";
 import { agentApi } from "./agents/api";
 import { useLimitsStore } from "./agents/limits-store";
@@ -256,7 +256,7 @@ export const useChatsStore = defineStore("chats", () => {
   const wanted = shallowRef<{ chat: string; text: string } | null>(null);
 
   /** What the agents can do in the app. The app sets it, because it knows the other features. */
-  const appTools = shallowRef<(chat: Chat, tool: string, input: Record<string, unknown>) => Promise<string>>(() =>
+  const appTools = shallowRef<(chat: Chat, tool: string, input: Record<string, unknown>) => Promise<string | AppReply>>(() =>
     Promise.reject(new Error("The app is not ready.")),
   );
 

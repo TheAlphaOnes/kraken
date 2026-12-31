@@ -33,6 +33,8 @@ pub struct Session {
     has_app: bool,
     /// Whether it was told to draw the architecture first.
     draws_first: Mutex<bool>,
+    /// Whether it was told that the user lets agents use the simulator.
+    uses_simulator: Mutex<bool>,
     name: String,
 }
 
@@ -62,7 +64,7 @@ impl Session {
         let app = bridges.iter().any(Bridge::is_own).then(|| bridges.iter().any(|bridge| bridge.name == crate::servers::BROWSER));
         let report: Arc<dyn Fn(Event) + Send + Sync> = report.into();
         let tasks = Tasks::new(process.id(), mark, driver.task_logs.and_then(|logs| logs(driver)), report.clone());
-        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), has_app: app.is_some(), draws_first: Mutex::default(), name: driver.name.clone() });
+        let session = Arc::new(Self { process, protocol, report, tasks, credit: Mutex::new(credit), app: Mutex::new(app), has_app: app.is_some(), draws_first: Mutex::default(), uses_simulator: Mutex::default(), name: driver.name.clone() });
         session.with(|protocol, out| protocol.start(out))?;
         let listener = Arc::downgrade(&session);
         thread::spawn(move || listen(&listener, &received));
@@ -81,6 +83,10 @@ impl Session {
         let mut draws_first = self.draws_first.lock().map_err(|error| error.to_string())?;
         if self.has_app && prompt.draws_first != *draws_first && app_tools::add_drawing_note(&mut prompt) {
             *draws_first = prompt.draws_first;
+        }
+        let mut uses_simulator = self.uses_simulator.lock().map_err(|error| error.to_string())?;
+        if self.has_app && prompt.uses_simulator != *uses_simulator && app_tools::add_simulator_note(&mut prompt) {
+            *uses_simulator = prompt.uses_simulator;
         }
         self.with(|protocol, out| protocol.prompt(prompt, out))
     }
@@ -344,7 +350,7 @@ mod tests {
                         session.answer(&approval.id, choice).unwrap();
                     }
                 }
-                Event::AppCall { id, .. } => assert!(team.answer_call(&id, Ok("Done.".to_owned()))),
+                Event::AppCall { id, .. } => assert!(team.answer_call(&id, Ok("Done.".into()))),
                 Event::SubagentSession { session, .. } => known = Some(session),
                 Event::Done => break,
                 Event::Failed { message } | Event::Exited { message } => panic!("{message}"),

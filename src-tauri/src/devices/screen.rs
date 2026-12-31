@@ -38,8 +38,16 @@ const LARGEST_PICTURE: usize = 32 * 1024 * 1024;
 pub enum Say {
     Touch { phase: Phase, x: f64, y: f64 },
     Button { button: Button },
-    /// `usage` is the number of the key in the USB standard.
-    Key { down: bool, usage: u16 },
+    /// `usage` is the number of the key in the USB standard. `key` is its character, when the hub types it with a
+    /// software keyboard instead.
+    Key {
+        down: bool,
+        usage: u16,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        shifted: bool,
+    },
     Turn { orientation: Orientation },
 }
 
@@ -299,7 +307,16 @@ fn message(say: &Say) -> Vec<u8> {
     let (tag, body) = match say {
         Say::Touch { phase, x, y } => (3, json!({ "type": phase, "x": x.clamp(0., 1.), "y": y.clamp(0., 1.) })),
         Say::Button { button } => (4, json!({ "button": button })),
-        Say::Key { down, usage } => (6, json!({ "type": if *down { "down" } else { "up" }, "usage": usage })),
+        Say::Key { down, usage, key, shifted } => {
+            let mut body = json!({ "type": if *down { "down" } else { "up" }, "usage": usage });
+            if let Some(key) = key {
+                body["key"] = json!(key);
+            }
+            if *shifted {
+                body["shifted"] = json!(true);
+            }
+            (6, body)
+        }
         Say::Turn { orientation } => (7, json!({ "orientation": orientation })),
     };
     let mut message = vec![tag];
@@ -384,6 +401,12 @@ mod tests {
         assert_eq!(say(json!({ "kind": "touch", "phase": "begin", "x": 0.5, "y": 2 })), b"\x03{\"type\":\"begin\",\"x\":0.5,\"y\":1.0}");
         assert_eq!(say(json!({ "kind": "button", "button": "app_switcher" })), b"\x04{\"button\":\"app_switcher\"}");
         assert_eq!(say(json!({ "kind": "key", "down": false, "usage": 40 })), b"\x06{\"type\":\"up\",\"usage\":40}");
+        let shifted = say(json!({ "kind": "key", "down": true, "usage": 4, "key": "A", "shifted": true }));
+        assert_eq!(shifted[0], 6);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&shifted[1..]).unwrap(),
+            json!({ "type": "down", "usage": 4, "key": "A", "shifted": true })
+        );
         let told = read(b"\x82{\"width\":1206,\"height\":2622,\"orientation\":\"landscape_left\"}");
         assert_eq!(
             told,

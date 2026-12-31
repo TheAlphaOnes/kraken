@@ -1,7 +1,7 @@
 import { useSettingsStore } from "../../../lib/settings";
 import { terminalApi } from "../../terminal/api";
 import { isOfSubagent, type AgentEvent } from "../conversation";
-import type { Agent, BackgroundTask, Connection, Listener } from "./agent";
+import type { Agent, AppReply, BackgroundTask, Connection, Listener } from "./agent";
 import { agentApi, type LocalEvent } from "./api";
 import { EventQueue } from "./event-queue";
 import { movedText, toPrompt } from "./prompt";
@@ -78,11 +78,12 @@ function connect(
     const hear = (event: LocalEvent) => {
       if (event.type === "browser") return listener.browser(event.port);
       if (event.type === "appCall") {
-        const answer = (text: string, failed: boolean) => agentApi.appAnswer(id, event.id, text, failed);
+        const answer = (text: string, failed: boolean, pictures: AppReply["pictures"] = []) =>
+          agentApi.appAnswer(id, event.id, text, failed, pictures);
         listener
           .useApp(event.tool, event.arguments)
           .then(
-            (text) => answer(text, false),
+            (reply) => (typeof reply === "string" ? answer(reply, false) : answer(reply.text, false, reply.pictures ?? [])),
             (reason) => answer(reason instanceof Error ? reason.message : String(reason), true),
           )
           .catch((reason) => console.error("Could not answer a tool of the app.", reason));
@@ -184,6 +185,7 @@ function connect(
       mode,
       isRisky,
       drawsFirst: !isAside && useSettingsStore().drawsArchitectureFirst,
+      usesSimulator: !isAside && useSettingsStore().agentsUseSimulator,
     };
     if (signal.aborted) return;
     const { id, events } = session ?? (await open(others, resumed));

@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AgentEvent, Approval, Choice, LimitWindow } from "../conversation";
-import type { AgentListing, BackgroundTask, Offer, PastSession, RetiredSubagent, Said } from "./agent";
+import type { AgentListing, AppReply, BackgroundTask, Offer, PastSession, RetiredSubagent, Said } from "./agent";
 
 /** The typed edge to `src-tauri/src/agents`. Keep in step with `protocol.rs`. */
 
@@ -19,6 +19,8 @@ export interface Prompt {
   isRisky: boolean;
   /** The agent draws the architecture before it builds. */
   drawsFirst?: boolean;
+  /** The user lets agents use the simulator of this computer. */
+  usesSimulator?: boolean;
 }
 
 export type LocalEvent =
@@ -167,8 +169,8 @@ export const agentApi = {
   /** `title` is what the user sees. False when the subagent does not work now. */
   writeToSubagent: (id: number, subagent: string, title: string, prompt: Prompt) =>
     invoke<boolean>("agent_write_to_subagent", { id, subagent, title, prompt }),
-  appAnswer: (id: number, call: string, text: string, failed: boolean) =>
-    invoke<void>("agent_app_answer", { id, call, text, failed }),
+  appAnswer: (id: number, call: string, text: string, failed: boolean, pictures: AppReply["pictures"] = []) =>
+    invoke<void>("agent_app_answer", { id, call, text, failed, pictures }),
   answer: (id: number, approval: string, choice: Choice) => invoke<void>("agent_answer", { id, approval, choice }),
   stop: (id: number) => invoke<void>("agent_stop", { id }),
   /** Rejects when the agent cannot stop one alone. */

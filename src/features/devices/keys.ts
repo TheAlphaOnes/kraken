@@ -104,3 +104,47 @@ const USAGES: Record<string, number> = {
 };
 
 export const usageOf = (code: string): number | undefined => USAGES[code];
+
+export interface CharKey {
+  usage: number;
+  shift: boolean;
+}
+
+/** What a character needs on a US keyboard, for typing text into a simulator. */
+const CHARS: Record<string, CharKey> = (() => {
+  const map: Record<string, CharKey> = {};
+  for (let q = 0; q < 26; q++) {
+    const usage = 4 + q;
+    map[String.fromCharCode(97 + q)] = { usage, shift: false };
+    map[String.fromCharCode(65 + q)] = { usage, shift: true };
+  }
+  const digits = "1234567890";
+  const shiftedDigits = "!@#$%^&*()";
+  for (let q = 0; q < 10; q++) {
+    map[digits[q]] = { usage: 30 + q, shift: false };
+    map[shiftedDigits[q]] = { usage: 30 + q, shift: true };
+  }
+  const pairs: [string, string, number][] = [
+    ["-", "_", 45],
+    ["=", "+", 46],
+    ["[", "{", 47],
+    ["]", "}", 48],
+    ["\\", "|", 49],
+    [";", ":", 51],
+    ["'", '"', 52],
+    ["`", "~", 53],
+    [",", "<", 54],
+    [".", ">", 55],
+    ["/", "?", 56],
+  ];
+  for (const [plain, shifted, usage] of pairs) {
+    map[plain] = { usage, shift: false };
+    map[shifted] = { usage, shift: true };
+  }
+  map[" "] = { usage: 44, shift: false };
+  map["\n"] = { usage: 40, shift: false };
+  map["\t"] = { usage: 43, shift: false };
+  return map;
+})();
+
+export const charKey = (char: string): CharKey | undefined => CHARS[char];

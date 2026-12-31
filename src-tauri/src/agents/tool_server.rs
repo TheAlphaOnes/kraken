@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::{
     app_tasks, app_tools,
     bridge::{Bridge, SERVER},
-    protocol::{Listing, list, text},
+    protocol::{AppReply, Listing, list, text},
     rpc::{self, Incoming},
     team::{self, Finding, Outcome, Task, Team},
 };
@@ -131,8 +131,11 @@ fn serve(stream: TcpStream, doors: &Doors) {
                 thread::spawn(move || {
                     let result = team.upgrade().ok_or_else(|| "This chat was closed.".to_owned());
                     let result = result.and_then(|team| call(&team, text(&params, "/name"), &params["arguments"]));
-                    let (text, failed) = result.map_or_else(|message| (message, true), |text| (text, false));
-                    let content = json!([{ "type": "text", "text": text }]);
+                    let (reply, failed) = result.map_or_else(|message| (AppReply::text(message), true), |reply| (reply, false));
+                    let mut content = vec![json!({ "type": "text", "text": reply.text })];
+                    content.extend(reply.pictures.into_iter().map(|picture| {
+                        json!({ "type": "image", "data": picture.data, "mimeType": picture.media_type })
+                    }));
                     send(rpc::reply(&id, json!({ "content": content, "isError": failed })));
                 });
             }
@@ -156,9 +159,9 @@ fn hello(params: &Value, has_others: bool) -> Value {
     })
 }
 
-const APP: &str = "Uses KrakenCode, the app that you work in: its drawings, the sidebar beside this chat, and its terminals. \
-    Use it to draw a diagram, to show something to the user, to run a server or another long command where the user \
-    sees it, and to prepare a command that only the user can run.";
+const APP: &str = "Uses KrakenCode, the app that you work in: its drawings, the sidebar beside this chat, its terminals and its iOS simulators. \
+    Use it to draw a diagram, to show something to the user, to open and control an iOS simulator that the user watches, \
+    to run a server or another long command where the user sees it, and to prepare a command that only the user can run.";
 
 fn about_others() -> String {
         format!(
@@ -280,9 +283,9 @@ fn team_tools() -> [Value; 6] {
     ]
 }
 
-fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<String, String> {
+fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<AppReply, String> {
     let ids = || list(arguments, "/ids").iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
-    match tool {
+    let answer = match tool {
         team::LIST if arguments["own"] == true => Ok(team.own()),
         team::LIST => Ok(agents(team, text(arguments, "/search"))),
         team::RUN => {
@@ -290,18 +293,20 @@ fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<String, Strin
                 serde_json::from_value(arguments["tasks"].clone()).map_err(|error| format!("The tasks are not right: {error}"))?;
             let ids = team.run(tasks)?;
             if arguments["background"] == true {
-                return Ok(format!("They work now. Their ids, in the order of the tasks: {}. Call {} for their results.", ids.join(", "), team::WAIT));
+                Ok(format!("They work now. Their ids, in the order of the tasks: {}. Call {} for their results.", ids.join(", "), team::WAIT))
+            } else {
+                Ok(report(&team.wait(&ids)?))
             }
-            Ok(report(&team.wait(&ids)?))
         }
         team::WAIT => Ok(report(&team.wait(&ids())?)),
         team::MESSAGE => team.message(text(arguments, "/id"), text(arguments, "/message")),
         team::STOP => team.stop_own(&ids()),
         team::CLEAR => team.clear(ids()),
-        tool if app_tools::ALL.contains(&tool) => app_tools::call(team, tool, arguments),
+        tool if app_tools::ALL.contains(&tool) => return app_tools::call(team, tool, arguments),
         tool if app_tasks::ALL.contains(&tool) => app_tasks::call(team, tool, arguments),
         _ => Err(format!("There is no tool “{tool}”.")),
-    }
+    };
+    answer.map(AppReply::from)
 }
 
 /// Asks all agents at the same time, because each one takes seconds to start.

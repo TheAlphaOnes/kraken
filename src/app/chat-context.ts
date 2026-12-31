@@ -67,6 +67,13 @@ const APPS: { id: string; label: string; note: string; use: () => string }[] = [
     use: () =>
       "With “Changes” I mean what is not committed yet. Read it with git, and show it to me with app_show when that helps.",
   },
+  {
+    id: "simulator",
+    label: "Simulator",
+    note: "Open, see and control an iOS simulator",
+    use: () =>
+      "With “Simulator” I mean the iOS simulators of this Mac in KrakenCode. app_simulator_list lists them, app_simulator_open opens one beside the chat, app_simulator_screenshot shows you its screen, and the other app_simulator_ tools tap, swipe, type, press its buttons and rotate it.",
+  },
 ];
 
 /** The MCP servers that the agent has. */
