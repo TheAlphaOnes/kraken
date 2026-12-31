@@ -25,7 +25,7 @@ export type Orientation = "portrait" | "landscape_left" | "portrait_upside_down"
 export type Say =
   | { kind: "touch"; phase: Phase; x: number; y: number }
   | { kind: "button"; button: Button }
-  | { kind: "key"; down: boolean; usage: number }
+  | { kind: "key"; down: boolean; usage: number; key?: string; shifted?: boolean }
   | { kind: "turn"; orientation: Orientation };
 
 /** What the page hears beside the pictures. Width and height are of the picture itself. */

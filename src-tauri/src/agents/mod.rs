@@ -46,7 +46,7 @@ pub use bridge::{SERVER as OWN_NAME, run_if_asked as ran_as_bridge};
 pub use driver::Driver;
 use history::{Day, Spent};
 use past::{PastSession, Said};
-use protocol::{Choice, Earlier, Event, Limits, Listing, Offer, Prompt};
+use protocol::{AppReply, Choice, Earlier, Event, Image, Limits, Listing, Offer, Prompt};
 use session::Session;
 use tasks::Follower;
 use team::{Team, Work};
@@ -383,8 +383,16 @@ pub fn agent_answer(
 
 /// What the page did for a tool of the app. Later than the agent waits, it means nothing.
 #[tauri::command]
-pub fn agent_app_answer(agents: State<'_, Agents>, id: u32, call: String, text: String, failed: bool) -> Result<(), String> {
-    agents.get(id)?.team.answer_call(&call, if failed { Err(text) } else { Ok(text) });
+pub fn agent_app_answer(
+    agents: State<'_, Agents>,
+    id: u32,
+    call: String,
+    text: String,
+    failed: bool,
+    pictures: Vec<Image>,
+) -> Result<(), String> {
+    let reply = AppReply { text, pictures };
+    agents.get(id)?.team.answer_call(&call, if failed { Err(reply.text) } else { Ok(reply) });
     Ok(())
 }
 

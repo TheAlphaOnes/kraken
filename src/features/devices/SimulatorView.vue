@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { Play, StopCircle } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import CopyButton from "../../ui/CopyButton.vue";
@@ -15,7 +15,8 @@ const { isVisible } = defineProps<{ isVisible: boolean }>();
 
 const store = useDevicesStore();
 const terminals = useTerminalsStore();
-const shown = shallowRef<Device | null>(null);
+/** The simulator that the Simulator space shows, if it shows one. */
+const shown = computed(() => store.shown);
 const busying = shallowRef<{ id: string; what: "start" | "stop" } | null>(null);
 const actionProblem = shallowRef("");
 
@@ -67,7 +68,7 @@ function start(device: Device) {
         const current = devices.value.find(({ id }) => id === device.id);
         if (!current) throw new Error("The simulator is no longer in the list.");
         if (current.isOn) {
-          if (isVisible && shown.value === null) shown.value = current;
+          if (isVisible && shown.value === null) store.show(current);
           return;
         }
         if (Date.now() >= until) throw new Error("The simulator did not finish starting. Try again.");
@@ -98,7 +99,7 @@ function stop(device: Device) {
 
 function choose(device: Device) {
   if (busying.value) return;
-  if (device.isOn) shown.value = device;
+  if (device.isOn) store.show(device);
   else start(device);
 }
 
@@ -113,7 +114,7 @@ function act(device: Device) {
 }
 
 function closeScreen() {
-  shown.value = null;
+  store.hide();
   void store.look();
 }
 
@@ -129,6 +130,7 @@ watch(
   },
   { immediate: true },
 );
+onBeforeUnmount(cancelWork);
 </script>
 
 <template>

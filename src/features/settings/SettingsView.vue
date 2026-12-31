@@ -65,6 +65,11 @@ const ROWS = {
     description:
       "Before agents build or change a part of your project, they plan it in the drawing “Architecture”. When it is built, the drawing matches the code.",
   },
+  simulator: {
+    title: "Agents can use the simulator",
+    description:
+      "They can open an iOS simulator beside the chat, look at its screen, tap, swipe, type, press its buttons and rotate it. You watch them do it.",
+  },
   sidebar: {
     title: "Own sidebar size for each chat",
     description: "Each chat remembers how wide its right sidebar is. Turn off to have one size everywhere.",
@@ -117,6 +122,7 @@ const shown = computed(() => ({
   send: showsRow("send", "Chat"),
   place: showsRow("place", "Chat"),
   architecture: showsRow("architecture", "Chat"),
+  simulator: showsRow("simulator", "Chat Simulator iOS Xcode"),
   goesOn: showsRow("goesOn", "Chat"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
@@ -248,7 +254,10 @@ function restart() {
         </div>
       </section>
 
-      <section v-if="shown.send || shown.place || shown.architecture || shown.goesOn || shown.sidebar" class="section">
+      <section
+        v-if="shown.send || shown.place || shown.architecture || shown.simulator || shown.goesOn || shown.sidebar"
+        class="section"
+      >
         <h2 class="section-title">Chat</h2>
         <div class="rows">
           <SettingRow v-if="shown.send" v-bind="ROWS.send">
@@ -259,6 +268,9 @@ function restart() {
           </SettingRow>
           <SettingRow v-if="shown.architecture" v-bind="ROWS.architecture">
             <Switch v-model="settings.drawsArchitectureFirst" :aria-label="ROWS.architecture.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.simulator" v-bind="ROWS.simulator">
+            <Switch v-model="settings.agentsUseSimulator" :aria-label="ROWS.simulator.title" />
           </SettingRow>
           <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
             <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />

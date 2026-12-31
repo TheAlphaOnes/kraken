@@ -17,7 +17,7 @@ use super::{
     bridge::{self, Bridge},
     driver::Driver,
     process::GRACE,
-    protocol::{Approval, Author, Choice, Earlier, Event, Listing, Prompt, ToolKind},
+    protocol::{AppReply, Approval, Author, Choice, Earlier, Event, Listing, Prompt, ToolKind},
     session::{Report, Session},
     tasks::Tasks,
 };
@@ -139,7 +139,7 @@ pub struct Team {
     changed: Condvar,
     listings: Mutex<HashMap<String, Arc<Listing>>>,
     /// What the page was asked to do and has not answered.
-    calls: Mutex<HashMap<String, Sender<Result<String, String>>>>,
+    calls: Mutex<HashMap<String, Sender<Result<AppReply, String>>>>,
     /// The servers of the user, for its children.
     servers: OnceLock<Bridges>,
     /// Those of the session of the agent of the chat.
@@ -309,7 +309,7 @@ impl Team {
     }
 
     /// Belongs to a reply, so that the app does nothing that nobody asked for.
-    pub fn open_call(&self) -> Result<(String, Receiver<Result<String, String>>), String> {
+    pub fn open_call(&self) -> Result<(String, Receiver<Result<AppReply, String>>), String> {
         if !self.state().is_replying {
             return Err("The reply is over.".to_owned());
         }
@@ -326,7 +326,7 @@ impl Team {
     }
 
     /// False when nobody waits for it any more.
-    pub fn answer_call(&self, id: &str, result: Result<String, String>) -> bool {
+    pub fn answer_call(&self, id: &str, result: Result<AppReply, String>) -> bool {
         let sender = self.calls.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
         sender.is_some_and(|sender| sender.send(result).is_ok())
     }

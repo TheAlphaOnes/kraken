@@ -217,6 +217,12 @@ export const useSpacesStore = defineStore("spaces", () => {
     await open("changes").finally(() => (isQuiet = false));
   }
 
+  /** An agent opens a single app, such as the simulator. The focus stays where the user has it. */
+  async function showApp(app: SideAppId): Promise<void> {
+    isQuiet = true;
+    await open(app).finally(() => (isQuiet = false));
+  }
+
   /** Back to the list of a space. */
   function goBack(space: Space): void {
     const { app, target } = space;
@@ -362,6 +368,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     show,
     showAgentBrowser,
     showChanges,
+    showApp,
     goBack,
     close,
     moveToCenter,

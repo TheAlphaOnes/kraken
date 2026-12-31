@@ -274,6 +274,9 @@ pub struct Prompt {
     /// The user wants to see the architecture in the drawings before it is built.
     #[serde(default)]
     pub draws_first: bool,
+    /// The user lets agents use the simulator of this computer.
+    #[serde(default)]
+    pub uses_simulator: bool,
 }
 
 impl Prompt {
@@ -298,6 +301,31 @@ pub struct Image {
     pub media_type: String,
     /// Base64.
     pub data: String,
+}
+
+/// What the app answers to a tool call: words, and pictures for the agent to look at.
+#[derive(Clone, Debug, Default)]
+pub struct AppReply {
+    pub text: String,
+    pub pictures: Vec<Image>,
+}
+
+impl AppReply {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self { text: text.into(), pictures: Vec::new() }
+    }
+}
+
+impl From<String> for AppReply {
+    fn from(text: String) -> Self {
+        Self::text(text)
+    }
+}
+
+impl From<&str> for AppReply {
+    fn from(text: &str) -> Self {
+        Self::text(text)
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]

@@ -1,7 +1,13 @@
 import { watch, type Ref } from "vue";
+import { useSettingsStore } from "../lib/settings";
+import type { AppReply } from "../features/chat/agents/agent";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import type { DrawingWish } from "../features/diagrams/agent-drawing";
 import { useDrawingsStore } from "../features/diagrams/drawings-store";
+import type { Device, Found, Orientation, Say } from "../features/devices/api";
+import { useDevicesStore } from "../features/devices/devices-store";
+import { hubPointOfPixels, ORIENTATIONS, type Geometry } from "../features/devices/geometry";
+import { charKey } from "../features/devices/keys";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { useProjectStore } from "../features/project/project-store";
 import { terminalApi } from "../features/terminal/api";
@@ -21,6 +27,12 @@ const wordOf = (input: Input, key: string) => {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 };
 
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+/** Longer than the first look of a simulator that just started. */
+const OPEN_TIME = 100_000;
+const READY_TIME = 20_000;
+
 /**
  * The tools of the app for the agents. Keep in step with `src-tauri/src/agents/app_tools.rs`, which describes them.
  * They ask the user nothing, so none may do more than draw, show and add notes. Commands that the app runs for an
@@ -34,6 +46,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
   const terminals = useTerminalsStore();
   const web = useWebStore();
   const projects = useProjectStore();
+  const devices = useDevicesStore();
+  const settings = useSettingsStore();
 
   /** The terminals that each chat opened. It must not read those of the user. */
   const own = new Map<number, string>();
@@ -151,7 +165,188 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     return `${lines.slice(-MOST_LINES).join("\n") || "It is empty."}\n\n${(await terminalApi.isBusy(id)) ? "A command runs in it." : "No command runs in it."}`;
   }
 
+  /** What is missing before any simulator can run, in words for the agent. */
+  function missingOf(found: Found | null): string | null {
+    if (found?.kind === "devices") return null;
+    if (found?.kind === "noXcode") return "Xcode is needed for iOS simulators, and it is not installed. Tell the user.";
+    if (found?.kind === "noNode")
+      return "Node.js and npm are needed to show simulators, and they are not installed. Tell the user.";
+    if (found?.kind === "noHub")
+      return `The simulator helper is not installed. Tell the user, or run this command in a terminal of KrakenCode: ${found.command}`;
+    return devices.problem ?? "No simulators were found.";
+  }
+
+  function pickSimulator(list: Device[], wanted?: string): Device | undefined {
+    if (!wanted) return list.find((device) => device.isOn) ?? list[0];
+    const lower = wanted.toLowerCase();
+    return (
+      list.find((device) => device.id.toLowerCase() === lower) ??
+      list.find((device) => device.name.toLowerCase() === lower) ??
+      list.find((device) => device.name.toLowerCase().includes(lower)) ??
+      list.find((device) => device.system.toLowerCase() === lower)
+    );
+  }
+
+  async function listSimulators(): Promise<string> {
+    await devices.look();
+    const missing = missingOf(devices.found);
+    if (missing) return missing;
+    const list = devices.devices;
+    if (list.length === 0) return "There is no iOS simulator on this Mac. Open Xcode → Settings → Components and install one.";
+    const lines = list
+      .slice(0, 40)
+      .map((device) => `- ${device.name} (${device.system}, id: ${device.id}, ${device.isOn ? "running" : "off"})`);
+    if (list.length > 40) lines.push(`…and ${list.length - 40} more.`);
+    return lines.join("\n");
+  }
+
+  async function openSimulator(input: Input): Promise<string> {
+    const wanted = wordOf(input, "device");
+    await devices.look();
+    const missing = missingOf(devices.found);
+    if (missing) throw new Error(missing);
+    const list = devices.devices;
+    const found = pickSimulator(list, wanted);
+    if (!found) {
+      const names = list.map((one) => one.name).join(", ") || "none";
+      throw new Error(`There is no simulator “${wanted}”. The simulators are: ${names}.`);
+    }
+    const device = found.isOn ? found : await devices.boot(found.id);
+    await spaces.showApp("simulator");
+    devices.show(device);
+    devices.touch();
+    await devices.waitReady(OPEN_TIME);
+    devices.touch();
+    const geo = devices.geometry;
+    if (!geo) throw new Error("The simulator did not show its screen in time.");
+    const shape = geo.width >= geo.height ? "landscape" : "portrait";
+    return (
+      `${device.name} (${device.system}) is open in the Simulator beside the chat. ` +
+      `Its screen is ${geo.width}×${geo.height} pixels, ${shape}. ` +
+      `Call app_simulator_screenshot to see it before you act.`
+    );
+  }
+
+  async function readySimulator(): Promise<{ device: Device; geometry: Geometry }> {
+    const device = devices.shown;
+    if (!device) throw new Error("No simulator is open. Call app_simulator_open first.");
+    devices.touch();
+    await devices.waitReady(READY_TIME);
+    devices.touch();
+    const geometry = devices.geometry;
+    if (!geometry) throw new Error("The simulator has no screen yet.");
+    return { device, geometry };
+  }
+
+  function pointOf(input: Input, keys: [string, string], geometry: Geometry) {
+    const [x, y] = keys.map((key) => Number(input[key]));
+    if (!Number.isFinite(x) || !Number.isFinite(y))
+      throw new Error(`Give ${keys[0]} and ${keys[1]}, in pixels of the picture from app_simulator_screenshot.`);
+    return { x, y, point: hubPointOfPixels(x, y, geometry) };
+  }
+
+  async function tapSimulator(input: Input): Promise<string> {
+    const { geometry } = await readySimulator();
+    const { x, y, point } = pointOf(input, ["x", "y"], geometry);
+    await devices.send({ kind: "touch", phase: "begin", ...point });
+    await sleep(60);
+    await devices.send({ kind: "touch", phase: "end", ...point });
+    return `Tapped at (${Math.round(x)}, ${Math.round(y)}).`;
+  }
+
+  async function swipeSimulator(input: Input): Promise<string> {
+    const { geometry } = await readySimulator();
+    const from = pointOf(input, ["fromX", "fromY"], geometry);
+    const to = pointOf(input, ["toX", "toY"], geometry);
+    const asked = Number(input.ms);
+    const ms = Number.isFinite(asked) && asked > 0 ? Math.min(2_000, Math.max(80, asked)) : 250;
+    const steps = 12;
+    await devices.send({ kind: "touch", phase: "begin", ...from.point });
+    for (let step = 1; step <= steps; step++) {
+      await sleep(ms / steps);
+      const t = step / steps;
+      const x = from.point.x + (to.point.x - from.point.x) * t;
+      const y = from.point.y + (to.point.y - from.point.y) * t;
+      await devices.send({ kind: "touch", phase: step === steps ? "end" : "move", x, y });
+    }
+    return `Swiped from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)}).`;
+  }
+
+  async function typeSimulator(input: Input): Promise<string> {
+    await readySimulator();
+    const text = typeof input.text === "string" ? input.text : "";
+    if (!text) throw new Error("Give the text to type.");
+    if (text.length > 2_000) throw new Error("The text is too long. Type it in parts.");
+    const chars = [...text].filter((char) => char !== "\r");
+    for (const char of chars) {
+      if (!charKey(char))
+        throw new Error(`The simulator cannot type “${char}”. Use ASCII letters, digits, punctuation, spaces and new lines.`);
+    }
+    for (const char of chars) {
+      const key = charKey(char)!;
+      if (key.shift) await devices.send({ kind: "key", down: true, usage: 225 });
+      const down: Say = { kind: "key", down: true, usage: key.usage, ...(key.shift ? { key: char, shifted: true } : {}) };
+      await devices.send(down);
+      await devices.send({ kind: "key", down: false, usage: key.usage });
+      if (key.shift) await devices.send({ kind: "key", down: false, usage: 225 });
+      await sleep(10);
+    }
+    return `Typed ${chars.length} characters into the field that has the focus.`;
+  }
+
+  async function buttonSimulator(input: Input): Promise<string> {
+    await readySimulator();
+    const button = wordOf(input, "button");
+    if (button !== "home" && button !== "lock" && button !== "app_switcher")
+      throw new Error("Give button: home, lock or app_switcher.");
+    await devices.send({ kind: "button", button });
+    return `Pressed ${button}.`;
+  }
+
+  async function rotateSimulator(input: Input): Promise<string> {
+    await readySimulator();
+    const wanted = wordOf(input, "orientation");
+    let orientation: Orientation;
+    if (!wanted) {
+      orientation = devices.config?.orientation === "portrait" ? "landscape_left" : "portrait";
+    } else if ((ORIENTATIONS as string[]).includes(wanted)) {
+      orientation = wanted as Orientation;
+    } else {
+      throw new Error(
+        "Give orientation: portrait, landscape_left, landscape_right or portrait_upside_down, or leave it out to turn between portrait and landscape.",
+      );
+    }
+    await devices.send({ kind: "turn", orientation });
+    await devices.waitOrientation(orientation, 3_000);
+    devices.touch();
+    const geo = devices.geometry;
+    return geo
+      ? `Turned the screen to ${orientation}. It is now ${geo.width}×${geo.height} pixels.`
+      : `Turned the screen to ${orientation}.`;
+  }
+
+  async function screenshotSimulator(): Promise<AppReply> {
+    const { device } = await readySimulator();
+    const shot = await devices.shot();
+    const turn = shot.orientation === "portrait" ? "" : `, ${shot.orientation.replace("_", " ")}`;
+    return {
+      text:
+        `The screen of ${device.name}, ${shot.width}×${shot.height} pixels${turn}. ` +
+        `Tap and swipe use these pixels: x from the left, y from the top.`,
+      pictures: [{ mediaType: "image/jpeg", data: shot.data }],
+    };
+  }
+
+  function closeSimulator(): string {
+    if (!devices.shown) return "No simulator is open.";
+    devices.hide();
+    return "The simulator is closed beside the chat. It stays on.";
+  }
+
   chats.appTools = async (chat, tool, input) => {
+    if (tool.startsWith("app_simulator_") && !settings.agentsUseSimulator) {
+      throw new Error("The user turned off agents using the simulator in the settings. Tell them, and do not use it.");
+    }
     const name = wordOf(input, "name");
     if (tool === "app_draw") {
       if (!name) throw new Error("The drawing needs a name.");
@@ -172,6 +367,15 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     if (tool === "app_show") return show(chat, input);
     if (tool === "app_open_terminal") return openTerminal(chat, wordOf(input, "command") ?? "");
     if (tool === "app_read_terminal") return readTerminal(chat, Number(input.terminal));
+    if (tool === "app_simulator_list") return listSimulators();
+    if (tool === "app_simulator_open") return openSimulator(input);
+    if (tool === "app_simulator_screenshot") return screenshotSimulator();
+    if (tool === "app_simulator_tap") return tapSimulator(input);
+    if (tool === "app_simulator_swipe") return swipeSimulator(input);
+    if (tool === "app_simulator_type") return typeSimulator(input);
+    if (tool === "app_simulator_button") return buttonSimulator(input);
+    if (tool === "app_simulator_rotate") return rotateSimulator(input);
+    if (tool === "app_simulator_close") return closeSimulator();
     throw new Error(`There is no tool “${tool}”.`);
   };
 }
