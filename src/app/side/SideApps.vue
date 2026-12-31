@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, defineAsyncComponent, nextTick, reactive, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, shallowRef, useTemplateRef, watch } from "vue";
 import { Add, FolderOpen, RecordCircle3, SidebarRight, X } from "reicon-vue";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
@@ -60,9 +60,18 @@ const pages = computed(() => [
   })),
 ]);
 const byId = computed(() => new Map(spaces.value.map((space) => [space.id, space])));
-/** Those that were seen. The others are not made yet. */
-const seen = reactive(new Set<string>());
-watch(front, (id) => seen.add(id), { immediate: true });
+/** Those that the pager keeps. Their chats stay in memory, the others of the sidebar can give it back. */
+const aliveIds = shallowRef<string[]>([]);
+watch(
+  [aliveIds, byId],
+  ([ids, map]) => {
+    chats.asideShown = ids.flatMap((id) => {
+      const space = map.get(id);
+      return space?.app === "chat" && space.target ? [space.target] : [];
+    });
+  },
+  { immediate: true },
+);
 
 const menu = shallowRef<{ x: number; y: number; label: string; items: MenuItem[] } | null>(null);
 let opener: HTMLElement | null = null;
@@ -119,7 +128,9 @@ function closeFront() {
 const files = useTemplateRef("files");
 async function showFiles() {
   front.value = HOME;
-  await nextTick(); // What is hidden cannot take the focus.
+  // What is hidden cannot take the focus, and the pager shows it one tick after the change.
+  await nextTick();
+  await nextTick();
 }
 
 defineExpose({
@@ -142,9 +153,10 @@ defineExpose({
       :pages="pages"
       @move="isMoving = true"
       @settle="store.settle"
+      @alive="aliveIds = $event"
       @menu="spaceMenu"
     >
-      <template #default="{ id, isVisible }">
+      <template #default="{ id, isVisible, isAlive }">
         <template v-if="id === HOME">
           <!-- Stays in place, so that its open folders and results do too. -->
           <div v-show="area === 'editor'" class="home">
@@ -153,7 +165,7 @@ defineExpose({
           <template v-if="openPath">
             <div v-if="home.id === 'notes'" class="home">
               <AgentPreview
-                v-if="area === 'agent' && chat?.browser && !web.aside.has(agentPageId(chat.id))"
+                v-if="isVisible && isOpen && area === 'agent' && chat?.browser && !web.aside.has(agentPageId(chat.id))"
                 :key="chat.id"
                 :chat="chat.id"
                 :port="chat.browser"
@@ -168,11 +180,11 @@ defineExpose({
             <DrawingSessions v-else-if="area === 'graph'" />
           </template>
         </template>
-        <Scratchpad v-else-if="id === NOTES && openPath && seen.has(id)" :key="openPath" :project="openPath" />
+        <Scratchpad v-else-if="id === NOTES && openPath && isAlive" :key="openPath" :project="openPath" />
         <SideSpace
-          v-else-if="byId.get(id) && seen.has(id)"
+          v-else-if="byId.get(id) && isAlive"
           :space="byId.get(id)!"
-          :is-visible="isVisible"
+          :is-visible="isVisible && isOpen"
           :chat-actions="chatActions"
           @file="(path, place) => emit('file', path, place)"
           @view="emit('view', $event)"

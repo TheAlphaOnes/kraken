@@ -5,6 +5,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  inject,
   provide,
   shallowReactive,
   shallowRef,
@@ -14,6 +15,7 @@ import {
 import { AnimatePresence, motion } from "motion-v";
 import { Add, ArrowDown, Globe, Magnifier } from "reicon-vue";
 import { useFileDrop } from "../../lib/file-drop";
+import { PAGE_SHOWN } from "../../lib/page-shown";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import { isBeside } from "../../ui/beside";
 import { PICTURE_LOCAL } from "../../ui/markdown/local-links";
@@ -199,7 +201,11 @@ function handleEscape(event: KeyboardEvent) {
   event.preventDefault();
 }
 
+/** A hidden space of the right sidebar is kept alive, and takes no keys. */
+const pageShown = inject(PAGE_SHOWN, null);
+
 function handleKey(event: KeyboardEvent) {
+  if (pageShown?.value === false) return;
   // Two chats can be open. Another view in the center has the keys that nobody else takes.
   if (isBeside(event.target as Element) !== isAside) return;
   if (event.key === "Escape") return handleEscape(event);

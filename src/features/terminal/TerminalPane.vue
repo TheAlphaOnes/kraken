@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { isBeside, leavesFocus } from "../../ui/beside";
 import { useFileDrop } from "../../lib/file-drop";
+import { PAGE_SHOWN } from "../../lib/page-shown";
 import { hasMainModifier, isMac } from "../../lib/platform";
 import { clampFontSize, useSettingsStore } from "../../lib/settings";
 import { terminalApi, type GridSize, type KeyInput, type PointerInput, type TerminalInput, type TerminalLink } from "./api";
@@ -27,6 +28,9 @@ const BLINK_INTERVAL = 530;
 const RESIZE_DELAY = 60;
 
 const settings = useSettingsStore();
+/** Out of sight, in a hidden space of the right sidebar, it draws nothing and asks for no frames. */
+const pageShown = inject(PAGE_SHOWN, null);
+const isHidden = () => pageShown?.value === false;
 
 const host = useTemplateRef<HTMLElement>("host");
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
@@ -85,6 +89,7 @@ const cursorBlinks = computed(
 function restartBlink(): void {
   window.clearInterval(blinkTimer);
   blinkVisible = true;
+  if (isHidden()) return;
   blinkTimer = window.setInterval(() => {
     blinkVisible = !blinkVisible;
     if (document.visibilityState === "visible") requestDraw();
@@ -94,7 +99,7 @@ function restartBlink(): void {
 function attach(): void {
   detach();
   const id = terminalId;
-  if (id === null || !renderer || !size.value) return;
+  if (id === null || !renderer || !size.value || isHidden()) return;
   send({ type: "resize", size: size.value });
   // The theme can have changed while the page did not know this terminal, such as before a reload.
   terminalApi.setTheme(id, readTerminalTheme()).catch(report);
@@ -140,7 +145,7 @@ function applyFont(): void {
 
 /** Sizes the grid to the space, and puts it on whole device pixels. */
 function fit(): void {
-  if (!host.value || !canvas.value || !renderer) return;
+  if (!host.value || !canvas.value || !renderer || isHidden()) return;
   const scale = ratio();
   const { cell } = renderer;
   const bounds = host.value.getBoundingClientRect();
@@ -427,6 +432,16 @@ watch(
   // The pane is hidden, and cannot take the focus, until the first terminal is there.
   { flush: "post" },
 );
+watch(isHidden, (hidden) => {
+  if (hidden) {
+    detach();
+    window.clearInterval(blinkTimer);
+  } else {
+    fit();
+    attach();
+    restartBlink();
+  }
+});
 watch(() => settings.terminalFontSize, applyFont);
 watch(() => settings.terminalCursorBlinks, requestDraw);
 

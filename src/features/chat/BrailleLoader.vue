@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, shallowRef } from "vue";
+import { computed, inject, onUnmounted, shallowRef, watch } from "vue";
+import { PAGE_SHOWN } from "../../lib/page-shown";
 import type { Rhythm } from "./conversation";
 
 /** Drawn with the dots of Braille, like the kraken of the app. */
@@ -56,7 +57,16 @@ const text = computed(() => draw(SHAPES[rhythm], columns.value, (frame.value % f
 
 // It shows that work goes on, so only the system can stop it, not the setting.
 if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  const timer = window.setInterval(() => frame.value++, FRAME_TIME);
+  let timer: number | undefined;
+  const shown = inject(PAGE_SHOWN, null);
+  watch(
+    () => shown?.value ?? true,
+    (isShown) => {
+      window.clearInterval(timer);
+      if (isShown) timer = window.setInterval(() => frame.value++, FRAME_TIME);
+    },
+    { immediate: true },
+  );
   onUnmounted(() => window.clearInterval(timer));
 }
 </script>

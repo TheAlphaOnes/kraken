@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  useId,
+  useTemplateRef,
+  shallowRef,
+  watch,
+  watchEffect,
+} from "vue";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import MentionNode from "@tiptap/extension-mention";
@@ -13,6 +23,7 @@ import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
 import { leavesFocus } from "../../../ui/beside";
+import { PAGE_SHOWN } from "../../../lib/page-shown";
 import Button from "../../../ui/Button.vue";
 import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
@@ -181,6 +192,12 @@ watch(
 );
 // Nobody would see that it still records. What was said goes to the unsent message.
 onBeforeUnmount(() => voice.recording === chatId && voice.stop());
+// A space of the right sidebar stays alive when it goes out of sight.
+const pageShown = inject(PAGE_SHOWN, null);
+watch(
+  () => pageShown?.value,
+  (isShown) => isShown === false && voice.recording === chatId && voice.stop(),
+);
 /** The user sent it while they still spoke. It goes out when all of it is written. */
 const sendsWhenWritten = shallowRef(false);
 watch(dictation, (now) => {

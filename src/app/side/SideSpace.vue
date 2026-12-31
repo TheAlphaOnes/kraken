@@ -9,6 +9,7 @@ import type { UserMessage } from "../../features/chat/conversation";
 import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
 import type { Match } from "../../features/project/api";
 import { baseName, useProjectStore } from "../../features/project/project-store";
+import { PAGE_SHOWN } from "../../lib/page-shown";
 import { OPEN_LOCAL } from "../../ui/markdown/local-links";
 import { commentsAsContent, findMentions, readMention } from "../chat-context";
 import type { ViewId } from "../views";
@@ -46,6 +47,19 @@ const SimulatorView = defineAsyncComponent(() => import("../../features/devices/
 const spaces = useSpacesStore();
 const { settled, fresh, area, shownApp } = storeToRefs(spaces);
 const isSettled = computed(() => settled.value === space.id);
+/** A terminal and a drawing are first made when the space stands still, and then stay with it. */
+const hasSettled = shallowRef(isSettled.value);
+watch(isSettled, (now) => {
+  if (now) hasSettled.value = true;
+});
+watch(
+  () => `${space.app}:${space.target ?? ""}`,
+  () => (hasSettled.value = isSettled.value),
+);
+provide(
+  PAGE_SHOWN,
+  computed(() => isVisible),
+);
 /** Only what the user just opened may take the focus from the center. */
 const beside = computed(() => (fresh.value === space.id ? "opened" : "still"));
 
@@ -114,39 +128,45 @@ async function enlarge() {
       @back="spaces.goBack(space)"
       @enlarge="enlarge"
     />
-    <template v-if="isVisible">
-      <template v-if="space.app === 'chat'">
-        <ChatView
-          v-if="chat"
-          :key="chat.id"
-          class="fills"
-          :chat="chat"
-          is-aside
-          :actions="chatActions"
-          :find-mentions="findMentions"
-          :read-mention="readMention"
-          @open-usage="emit('view', 'usage')"
-          @open-changes="emit('view', 'changes')"
-          @open-task="emit('task', $event, chat.id)"
-          @open-browser="spaces.showAgentBrowser(chat.id)"
-        />
-        <p v-else class="gone">This chat is no longer there.</p>
-      </template>
-      <EditorView v-else-if="space.app === 'files' && file" class="fills" :only="space.target" />
-      <p v-else-if="space.app === 'files'" class="gone">This file is no longer there.</p>
-      <template v-else-if="isSettled">
-        <TerminalView v-if="space.app === 'terminal'" :key="space.target" class="fills" :only="Number(space.target)" />
-        <WebView
-          v-else-if="space.app === 'web'"
-          :key="space.target"
-          class="fills"
-          :only="space.target"
-          @manage="emit('view', 'settings')"
-          @chat="showChat"
-        />
-        <DiagramView v-else-if="space.app === 'draw'" :key="space.target" class="fills" :only="space.target" />
-      </template>
+    <template v-if="space.app === 'chat'">
+      <ChatView
+        v-if="chat"
+        :key="chat.id"
+        class="fills"
+        :chat="chat"
+        is-aside
+        :actions="chatActions"
+        :find-mentions="findMentions"
+        :read-mention="readMention"
+        @open-usage="emit('view', 'usage')"
+        @open-changes="emit('view', 'changes')"
+        @open-task="emit('task', $event, chat.id)"
+        @open-browser="spaces.showAgentBrowser(chat.id)"
+      />
+      <p v-else class="gone">This chat is no longer there.</p>
     </template>
+    <EditorView v-else-if="space.app === 'files' && file" class="fills" :only="space.target" />
+    <p v-else-if="space.app === 'files'" class="gone">This file is no longer there.</p>
+    <TerminalView
+      v-else-if="space.app === 'terminal' && hasSettled"
+      :key="space.target"
+      class="fills"
+      :only="Number(space.target)"
+    />
+    <WebView
+      v-else-if="space.app === 'web' && isSettled && isVisible"
+      :key="`web:${space.target}`"
+      class="fills"
+      :only="space.target"
+      @manage="emit('view', 'settings')"
+      @chat="showChat"
+    />
+    <DiagramView
+      v-else-if="space.app === 'draw' && hasSettled"
+      :key="`draw:${space.target}`"
+      class="fills"
+      :only="space.target"
+    />
   </div>
 
   <DrawingSessions v-else-if="space.app === 'draw'" is-aside />
@@ -161,7 +181,6 @@ async function enlarge() {
         @enlarge="enlarge"
       />
       <ChangesView
-        v-if="isVisible"
         class="fills"
         :agent="active?.setup.agent"
         @open="emit('file', $event)"

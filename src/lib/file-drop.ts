@@ -34,8 +34,9 @@ export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: 
   let isGone = false;
 
   function contains(position: { x: number; y: number }): boolean {
-    const bounds = element.value?.getBoundingClientRect();
-    if (!bounds) return false;
+    // A hidden space of the right sidebar still has a place in the window.
+    if (!element.value || getComputedStyle(element.value).visibility === "hidden") return false;
+    const bounds = element.value.getBoundingClientRect();
     const x = position.x / window.devicePixelRatio;
     const y = position.y / window.devicePixelRatio;
     return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
