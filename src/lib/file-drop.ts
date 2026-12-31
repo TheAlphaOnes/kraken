@@ -1,6 +1,8 @@
 import { onMounted, onScopeDispose, readonly, shallowRef, type Ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { appZoom } from "./app-zoom";
+import { isWindows } from "./platform";
 
 const PICTURE_TYPES: Readonly<Record<string, string>> = {
   png: "image/png",
@@ -36,8 +38,10 @@ export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: 
   function contains(position: { x: number; y: number }): boolean {
     const bounds = element.value?.getBoundingClientRect();
     if (!bounds) return false;
-    const x = position.x / window.devicePixelRatio;
-    const y = position.y / window.devicePixelRatio;
+    // Called physical, but only Windows gives pixels of the screen. The others give those of the window.
+    const scale = isWindows ? window.devicePixelRatio : appZoom;
+    const x = position.x / scale;
+    const y = position.y / scale;
     return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
   }
 

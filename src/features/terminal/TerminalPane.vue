@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { isBeside, leavesFocus } from "../../ui/beside";
+import { appZoom } from "../../lib/app-zoom";
 import { useFileDrop } from "../../lib/file-drop";
-import { hasMainModifier, isMac } from "../../lib/platform";
+import { hasMainModifier, isMac, isWindows } from "../../lib/platform";
 import { clampFontSize, useSettingsStore } from "../../lib/settings";
 import { terminalApi, type GridSize, type KeyInput, type PointerInput, type TerminalInput, type TerminalLink } from "./api";
 import { KeyReader, readModifiers } from "./keyboard";
@@ -48,6 +49,10 @@ let blinkTimer: number | undefined;
 let resizeTimer: number | undefined;
 
 const ratio = () => window.devicePixelRatio || 1;
+/** What a media query of the resolution compares with. WebKit leaves the zoom of the app out of it. */
+const queriedRatio = () => (isWindows ? ratio() : Math.round((ratio() / appZoom) * 100) / 100);
+/** The one that the font was measured for. */
+let fontRatio = 0;
 
 function report(reason: unknown): void {
   emit("error", reason instanceof Error ? reason.message : String(reason));
@@ -133,7 +138,8 @@ function createRenderer(): void {
 
 function applyFont(): void {
   const family = getComputedStyle(document.documentElement).getPropertyValue("--font-mono");
-  renderer?.setFont({ family, size: Math.round(settings.terminalFontSize * ratio()) });
+  fontRatio = ratio();
+  renderer?.setFont({ family, size: Math.round(settings.terminalFontSize * fontRatio) });
   fit();
   requestDraw();
 }
@@ -384,9 +390,14 @@ let ratioQuery: MediaQueryList | null = null;
 /** The scale changes when the window moves to another screen. */
 function watchRatio(): void {
   ratioQuery?.removeEventListener("change", watchRatio);
-  ratioQuery = window.matchMedia(`(resolution: ${ratio()}dppx)`);
+  ratioQuery = window.matchMedia(`(resolution: ${queriedRatio()}dppx)`);
   ratioQuery.addEventListener("change", watchRatio);
   if (renderer) applyFont();
+}
+
+/** A zoom of the app changes the ratio and the size of the page, but no media query of WebKit. */
+function followZoom(): void {
+  if (ratio() !== fontRatio && renderer) applyFont();
 }
 
 function releaseShortcutKey(event: KeyboardEvent): void {
@@ -412,6 +423,7 @@ onMounted(async () => {
   // Rare scripts load their part of the font on first use.
   document.fonts.addEventListener("loadingdone", applyFont);
   window.addEventListener("keyup", releaseShortcutKey);
+  window.addEventListener("resize", followZoom);
   resizes.observe(host.value);
   attach();
   if (!leavesFocus(host.value)) focus();
@@ -436,6 +448,7 @@ onBeforeUnmount(() => {
   ratioQuery?.removeEventListener("change", watchRatio);
   document.fonts.removeEventListener("loadingdone", applyFont);
   window.removeEventListener("keyup", releaseShortcutKey);
+  window.removeEventListener("resize", followZoom);
   window.clearInterval(blinkTimer);
   window.clearTimeout(resizeTimer);
   cancelAnimationFrame(drawRequest);

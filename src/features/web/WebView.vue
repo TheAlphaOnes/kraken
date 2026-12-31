@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Gear, RecordCircle3, Refresh, User, UserAdd } from "reicon-vue";
+import { appZoom } from "../../lib/app-zoom";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import { hasKeys, leavesFocus } from "../../ui/beside";
@@ -171,13 +172,14 @@ function follow() {
   const box = room.value.getBoundingClientRect();
   const isWanted =
     isShown.value && page?.url && !page.agent && !page.problem && box.width > 0 && !isCovered(box, room.value);
-  const next = isWanted ? [page.id, box.x, box.y, box.width, box.height].join(" ") : "";
+  // Rust places the page in the window, whose pixels are others than those of a zoomed app.
+  const [x, y, width, height] = [box.x, box.y, box.width, box.height].map((side) => side * appZoom);
+  const next = isWanted ? [page.id, x, y, width, height].join(" ") : "";
   // The view slides in. The page comes when it is there, and then stays with it.
   const isStill = next === last;
   last = next;
   if (next === placed || (!placed && !isStill)) return;
   isAsking = true;
-  const { x, y, width, height } = box;
   const before = placedId;
   const asked = isWanted
     ? store.load(page.id).then(() => {

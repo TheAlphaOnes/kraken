@@ -151,8 +151,11 @@
   --chart-sarvam: #c678c0;
 
   --header-height: 40px;
-  /* Left edge to the end of the macOS window buttons, plus a gap. */
-  --window-controls-width: 92px;
+  /* Left edge to the end of the macOS window buttons, plus a gap. They do not zoom with the
+     page, so this stays the same in the window. */
+  --window-controls-width: calc(92px / var(--app-zoom, 1));
+  /* Top of the window to the middle of those buttons. */
+  --window-controls-middle: calc(28px / var(--app-zoom, 1));
   --control-size: 32px;
   --bottom-bar-height: 42px;
   --editor-tabs-height: 36px;

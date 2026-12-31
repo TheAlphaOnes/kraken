@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
-import { reactive, toRefs, watch } from "vue";
+import { reactive, shallowRef, toRefs, watch } from "vue";
+import { applyZoom } from "./app-zoom";
 import { isWindows } from "./platform";
 
 /** Keeps the name too, so it can be shown before the models are listed. */
@@ -16,6 +17,10 @@ export type SearchEngine = (typeof SEARCH_ENGINES)[number];
 
 export const CAT_PLACES = ["message", "title", "bar", "tabs", "name", "sessions", "left", "right"] as const;
 export type CatPlace = (typeof CAT_PLACES)[number];
+
+/** The size of the whole app, in percent. */
+export const APP_SCALES = [80, 90, 100, 110, 125, 150] as const;
+export type AppScale = (typeof APP_SCALES)[number];
 
 /** Where the agent of a chat works: the folder of the project, or a worktree that only this chat gets. */
 export type Place = "project" | "worktree";
@@ -35,6 +40,7 @@ export interface VoiceSettings {
 }
 
 export interface Settings {
+  appScale: AppScale;
   /** CSS pixels. */
   terminalFontSize: number;
   terminalCursorBlinks: boolean;
@@ -104,6 +110,7 @@ export interface Settings {
 export const FONT_SIZE = { min: 9, max: 28 } as const;
 
 const DEFAULTS: Settings = {
+  appScale: 100,
   terminalFontSize: 13,
   terminalCursorBlinks: true,
   terminalCopiesOnSelect: false,
@@ -152,6 +159,7 @@ function load(): Settings {
   // It was one setting for both.
   const before = (saved as { notifies?: unknown }).notifies;
   return {
+    appScale: APP_SCALES.find((scale) => scale === saved.appScale) ?? DEFAULTS.appScale,
     terminalFontSize: asFontSize(saved.terminalFontSize),
     terminalCursorBlinks: asBoolean(saved.terminalCursorBlinks, DEFAULTS.terminalCursorBlinks),
     terminalCopiesOnSelect: asBoolean(saved.terminalCopiesOnSelect, DEFAULTS.terminalCopiesOnSelect),
@@ -237,6 +245,12 @@ export function clampFontSize(size: number): number {
   return Number.isFinite(size) ? Math.round(Math.min(max, Math.max(min, size))) : DEFAULTS.terminalFontSize;
 }
 
+/** The next size up or down, or 100% for 0. */
+export function stepScale(scale: AppScale, by: number): AppScale {
+  if (by === 0) return DEFAULTS.appScale;
+  return APP_SCALES[Math.min(APP_SCALES.length - 1, Math.max(0, APP_SCALES.indexOf(scale) + by))];
+}
+
 /** What the user chose, kept between launches. */
 export const useSettingsStore = defineStore("settings", () => {
   const settings = reactive(load());
@@ -246,6 +260,19 @@ export const useSettingsStore = defineStore("settings", () => {
     document.documentElement.dataset.motion = settings.animations ? "on" : "off";
   }
   applyMotion();
+
+  /** Why the app does not have the chosen size. */
+  const scaleProblem = shallowRef("");
+  async function applyScale(): Promise<void> {
+    try {
+      await applyZoom(settings.appScale);
+      scaleProblem.value = "";
+    } catch (reason) {
+      scaleProblem.value = `The size could not be changed. Restart KrakenCode and choose it again. (${reason})`;
+      console.error(scaleProblem.value);
+    }
+  }
+  watch(() => settings.appScale, applyScale);
 
   watch(settings, (next) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -259,5 +286,5 @@ export const useSettingsStore = defineStore("settings", () => {
     Object.assign(settings, { ...defaults, voice: { ...defaults.voice, words: settings.voice.words } });
   }
 
-  return { ...toRefs(settings), reset };
+  return { ...toRefs(settings), reset, applyScale, scaleProblem };
 });
