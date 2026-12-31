@@ -39,6 +39,8 @@ export const deviceApi = {
   look: () => invoke<Found>("device_look"),
   start: (id: string) => invoke<void>("device_start", { id }),
   stop: (id: string) => invoke<void>("device_stop", { id }),
+  /** Opens a URL, or starts the app with this bundle id. One of the two. */
+  launch: (id: string, url?: string, bundleId?: string) => invoke<void>("device_launch", { id, url, bundleId }),
   /** Starts the live picture. Returns the number of the screen. */
   open: (id: string, onMessage: (message: ScreenMessage) => void) => {
     const events = new Channel<ScreenMessage>(onMessage);

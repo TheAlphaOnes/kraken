@@ -30,7 +30,8 @@ pub const SIMULATOR_TYPE: &str = "app_simulator_type";
 pub const SIMULATOR_BUTTON: &str = "app_simulator_button";
 pub const SIMULATOR_ROTATE: &str = "app_simulator_rotate";
 pub const SIMULATOR_CLOSE: &str = "app_simulator_close";
-pub const ALL: [&str; 16] = [
+pub const SIMULATOR_LAUNCH: &str = "app_simulator_launch";
+pub const ALL: [&str; 17] = [
     DRAW,
     READ_DRAWING,
     READ_NOTES,
@@ -47,6 +48,7 @@ pub const ALL: [&str; 16] = [
     SIMULATOR_BUTTON,
     SIMULATOR_ROTATE,
     SIMULATOR_CLOSE,
+    SIMULATOR_LAUNCH,
 ];
 
 /// Shorter than any agent waits for a tool.
@@ -54,6 +56,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// Starting a simulator can take a minute, and its first picture a moment more.
 const SIMULATOR_PATIENCE: Duration = Duration::from_secs(240);
 const LONGEST_COMMAND: usize = 4000;
+/// The keys that the simulator can press by name. Keep in step with `keys.ts`.
+const KEYS: [&str; 8] = ["return", "delete", "tab", "escape", "up", "down", "left", "right"];
+const MOST_TIMES: u64 = 50;
 
 /// An agent knows its own tools, and forgets those of an app. So the first message names them.
 /// False when the prompt cannot hold the note, so that the next one gets it.
@@ -136,7 +141,8 @@ pub fn add_simulator_note(prompt: &mut Prompt) -> bool {
              and again after the screen changes.\n\
              - {SIMULATOR_TAP} taps at x and y, in pixels of the last screenshot: x from the left, y from the top. \
              {SIMULATOR_SWIPE} drags from one place to another. {SIMULATOR_TYPE} types text into the field that has the focus; \
-             tap the field first. {SIMULATOR_BUTTON} presses home, app_switcher or lock. {SIMULATOR_ROTATE} turns the screen.\n\
+             tap the field first. It also presses a key, such as return or delete. \
+             {SIMULATOR_LAUNCH} opens a URL or starts an app by its bundle id. {SIMULATOR_BUTTON} presses home, app_switcher or lock. {SIMULATOR_ROTATE} turns the screen.\n\
              - {SIMULATOR_CLOSE} closes the screen beside the chat, and leaves the simulator on.\n\
              These tools work only in the simulator, and never change the files of this computer. If Xcode, Node.js or the \
              simulator helper is missing, tell the user."
@@ -293,7 +299,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_SCREENSHOT,
-            "description": "Takes a picture of the open simulator's screen and returns it to you, with its size in pixels. \
+            "description": "Takes a picture of the open simulator's screen, after it stands still, and returns it to you with its size in pixels. \
                 Look at it before you tap and after the screen changes. Tap and swipe use its pixels.",
             "inputSchema": picture.clone(),
             "annotations": { "readOnlyHint": true },
@@ -330,12 +336,16 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_TYPE,
-            "description": "Types text into the field of the open simulator that has the focus. Tap the field first. \
-                Letters, digits, punctuation, spaces and new lines; not emoji or other scripts.",
+            "description": "Types text into the field of the open simulator that has the focus, or presses a key. Give either text \
+                or key. Tap the field first. Text takes letters, digits, punctuation, spaces and new lines; not emoji or other scripts. \
+                It cannot tell whether the field took it, so check with app_simulator_screenshot.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "text": text("The text to type.") },
-                "required": ["text"],
+                "properties": {
+                    "text": text("The text to type."),
+                    "key": { "type": "string", "enum": KEYS, "description": "A key to press instead of text." },
+                    "times": { "type": "integer", "minimum": 1, "maximum": MOST_TIMES, "description": "How often the key is pressed. 1 when left out." },
+                },
                 "additionalProperties": false,
             },
         }),
@@ -363,6 +373,18 @@ pub fn list() -> Vec<Value> {
             },
         }),
         json!({
+            "name": SIMULATOR_LAUNCH,
+            "description": "Opens a URL or starts an app in the open simulator. Give either url or bundleId.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "url": text("An http or https address, or a link with the scheme of an app, such as myapp://settings. Not file:."),
+                    "bundleId": text("The bundle id of an installed app, such as com.apple.Preferences."),
+                },
+                "additionalProperties": false,
+            },
+        }),
+        json!({
             "name": SIMULATOR_CLOSE,
             "description": "Closes the simulator screen beside the chat. The simulator stays on.",
             "inputSchema": picture,
@@ -374,6 +396,9 @@ pub fn call(team: &Team, tool: &str, arguments: &Value) -> Result<AppReply, Stri
     if tool == OPEN_TERMINAL {
         check_command(text(arguments, "/command"))?;
     }
+    if tool == SIMULATOR_TYPE {
+        check_typing(arguments)?;
+    }
     let (id, answer) = team.open_call()?;
     team.tell(Event::AppCall { id: id.clone(), tool: tool.to_owned(), arguments: arguments.clone() });
     let patience = if tool == SIMULATOR_OPEN { SIMULATOR_PATIENCE } else { PATIENCE };
@@ -384,6 +409,30 @@ pub fn call(team: &Team, tool: &str, arguments: &Value) -> Result<AppReply, Stri
         Err(RecvTimeoutError::Timeout) => Err("The app did not answer in time.".to_owned()),
         Err(RecvTimeoutError::Disconnected) => Err("This chat was closed.".to_owned()),
     }
+}
+
+/// Either text, or a named key and how often.
+fn check_typing(arguments: &Value) -> Result<(), String> {
+    let has_text = !text(arguments, "/text").is_empty();
+    let key = &arguments["key"];
+    let times = &arguments["times"];
+    if key.is_null() {
+        return match (has_text, times.is_null()) {
+            (true, true) => Ok(()),
+            (true, false) => Err("times goes with key, not with text.".to_owned()),
+            (false, _) => Err("Give the text to type, or a key.".to_owned()),
+        };
+    }
+    if has_text {
+        return Err("Give either text or key, not both.".to_owned());
+    }
+    if !key.as_str().is_some_and(|key| KEYS.contains(&key)) {
+        return Err(format!("key must be one of {}.", KEYS.join(", ")));
+    }
+    if !times.is_null() && !times.as_u64().is_some_and(|times| (1..=MOST_TIMES).contains(&times)) {
+        return Err(format!("times must be a whole number from 1 to {MOST_TIMES}."));
+    }
+    Ok(())
 }
 
 /// A line break or a key such as Escape would do something before the user has agreed.
@@ -413,6 +462,27 @@ mod tests {
         }
         for command in ["", " ", "rm a\n", "rm a\r", "ls\u{1b}[13~", "ls\u{3}", "ls\u{85}", &"a".repeat(LONGEST_COMMAND + 1)] {
             assert!(check_command(command).is_err(), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn typing_takes_text_or_a_key() {
+        for good in [json!({ "text": "a" }), json!({ "key": "return" }), json!({ "key": "delete", "times": 50 })] {
+            assert_eq!(check_typing(&good), Ok(()), "{good}");
+        }
+        for bad in [
+            json!({}),
+            json!({ "text": "" }),
+            json!({ "text": "a", "key": "tab" }),
+            json!({ "text": "a", "times": 2 }),
+            json!({ "key": "home" }),
+            json!({ "key": 40 }),
+            json!({ "key": "up", "times": 0 }),
+            json!({ "key": "up", "times": 51 }),
+            json!({ "key": "up", "times": 1.5 }),
+            json!({ "key": "up", "times": "2" }),
+        ] {
+            assert!(check_typing(&bad).is_err(), "{bad}");
         }
     }
 

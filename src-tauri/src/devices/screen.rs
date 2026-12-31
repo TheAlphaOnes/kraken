@@ -30,6 +30,8 @@ const ATTACH_TIME: Duration = Duration::from_secs(90);
 const CONNECT_TIME: Duration = Duration::from_secs(10);
 /// How long it waits for input before it looks for news.
 const TURN_TIME: Duration = Duration::from_millis(100);
+/// Between the Home button and the swipe that follows it, so that the first has begun.
+const HOME_GAP: Duration = Duration::from_millis(300);
 const LARGEST_PICTURE: usize = 32 * 1024 * 1024;
 
 /// What the user does. The places go from 0 to 1 in the frame that the hub sends.
@@ -150,7 +152,7 @@ fn screens() -> Result<MutexGuard<'static, Option<HashMap<u32, Screen>>>, String
     SCREENS.lock().map_err(|_| "The simulators cannot be shown any more. Restart KrakenCode.".to_owned())
 }
 
-pub fn open(hub: Guest, id: &str, channel: FrameChannel) -> Result<u32, String> {
+pub fn open(hub: Guest, id: &str, has_home_button: bool, channel: FrameChannel) -> Result<u32, String> {
     attach(&hub, id)?;
     let line = connect(&hub, id)?;
     let pictures = pictures(&hub, id)?;
@@ -167,7 +169,7 @@ pub fn open(hub: Guest, id: &str, channel: FrameChannel) -> Result<u32, String> 
         end(screen, reason, &shown);
     });
     thread::spawn(move || {
-        if let Err(reason) = pass_on(line, &heard, &flow) {
+        if let Err(reason) = pass_on(line, has_home_button, &heard, &flow) {
             end(screen, reason, &flow);
         }
     });
@@ -182,11 +184,9 @@ fn end(screen: u32, reason: String, flow: &Flow) {
 }
 
 pub fn say(screen: u32, say: Say) -> Result<(), String> {
-    // One that is over has already told so.
-    if let Some(screen) = screens()?.get_or_insert_default().get(&screen) {
-        let _ = screen.says.send(say);
-    }
-    Ok(())
+    // An error, or an agent would think that it arrived.
+    let gone = || "The screen of the simulator is closed, so nothing was sent.".to_owned();
+    screens()?.get_or_insert_default().get(&screen).ok_or_else(gone)?.says.send(say).map_err(|_| gone())
 }
 
 pub fn drawn(screen: u32) -> Result<(), String> {
@@ -324,6 +324,17 @@ fn message(say: &Say) -> Vec<u8> {
     message
 }
 
+/// The messages for one thing that the user does. Without a button, `home` does nothing over some screens of the
+/// system, such as Spotlight, so the swipe from the bottom edge follows. On a device with a button, that swipe
+/// would open something else.
+fn messages(say: &Say, has_home_button: bool) -> Vec<Vec<u8>> {
+    let mut messages = vec![message(say)];
+    if !has_home_button && matches!(say, Say::Button { button: Button::Home }) {
+        messages.push([&[4][..], br#"{"button":"swipe_home"}"#].concat());
+    }
+    messages
+}
+
 fn read(message: &[u8]) -> Option<Told> {
     let (0x82, body) = message.split_first()? else { return None };
     let shape: Value = serde_json::from_slice(body).ok()?;
@@ -335,12 +346,17 @@ fn read(message: &[u8]) -> Option<Told> {
 }
 
 /// Until the page closes the screen.
-fn pass_on(mut line: Line, says: &Receiver<Say>, flow: &Flow) -> Result<(), String> {
+fn pass_on(mut line: Line, has_home_button: bool, says: &Receiver<Say>, flow: &Flow) -> Result<(), String> {
     loop {
         match says.recv_timeout(TURN_TIME) {
             Ok(say) => {
                 line.get_ref().set_nonblocking(false).map_err(broke)?;
-                line.send(Message::binary(message(&say))).map_err(broke)?;
+                for (index, message) in messages(&say, has_home_button).into_iter().enumerate() {
+                    if index > 0 {
+                        thread::sleep(HOME_GAP);
+                    }
+                    line.send(Message::binary(message)).map_err(broke)?;
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
@@ -396,6 +412,19 @@ mod tests {
     }
 
     #[test]
+    fn home_also_swipes_where_no_button_is() {
+        let home = Say::Button { button: Button::Home };
+        assert_eq!(messages(&home, true), [b"\x04{\"button\":\"home\"}".to_vec()]);
+        assert_eq!(messages(&home, false)[1], b"\x04{\"button\":\"swipe_home\"}");
+        assert_eq!(messages(&Say::Button { button: Button::Lock }, false).len(), 1);
+    }
+
+    #[test]
+    fn a_screen_that_is_gone_takes_nothing() {
+        assert!(say(u32::MAX, Say::Button { button: Button::Home }).is_err());
+    }
+
+    #[test]
     fn speaks_as_the_hub_does() {
         let say = |value: Value| message(&serde_json::from_value(value).unwrap());
         assert_eq!(say(json!({ "kind": "touch", "phase": "begin", "x": 0.5, "y": 2 })), b"\x03{\"type\":\"begin\",\"x\":0.5,\"y\":1.0}");
@@ -432,7 +461,7 @@ mod tests {
             let _ = tell.send(body);
             Ok(())
         });
-        let screen = open(hub, &id, channel).unwrap();
+        let screen = open(hub, &id, false, channel).unwrap();
         println!("{:5.2} the screen is open", start.elapsed().as_secs_f32());
         let listen = |time: u64| {
             let (since, mut pictures, mut told) = (Instant::now(), 0, String::new());

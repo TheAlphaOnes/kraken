@@ -1,12 +1,21 @@
 import { defineStore } from "pinia";
 import { computed, shallowRef } from "vue";
 import { deviceApi, type Device, type Found, type Orientation, type Say, type ScreenMessage } from "./api";
-import { base64Of, geometryOf, jpegSize, uprightJpeg, type Geometry, type ScreenConfig } from "./geometry";
+import { base64Of, geometryOf, jpegSize, looksAlike, uprightJpeg, type Geometry, type ScreenConfig } from "./geometry";
+import { charKey } from "./keys";
 
 const BOOT_TIME = 90_000;
 const POLL_TIME = 700;
 /** How long a screen stays open after nobody looks, without an agent using it. */
 const IDLE_TIME = 45_000;
+/** Without a new picture for this long, the screen stands still. */
+const QUIET_TIME = 350;
+/** A clock or a video never stands still, so the newest picture counts after this long. */
+const SETTLE_LIMIT = 3_000;
+/** So long after an agent used a simulator, stopping it asks first. */
+const RECENT_USE = 5 * 60_000;
+const LONGEST_TEXT = 2_000;
+const SHIFT = 225;
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
@@ -44,6 +53,14 @@ export const useDevicesStore = defineStore("devices", () => {
   let idleTimer: number | undefined;
   let lastAgentAt = 0;
   const waiters = new Set<() => void>();
+  /** Which simulators start or stop now. It stays here, so that leaving the list loses nothing. */
+  const busy = shallowRef<ReadonlyMap<string, "start" | "stop">>(new Map());
+  /** Why the last start or stop of a simulator failed. */
+  const failures = shallowRef<ReadonlyMap<string, string>>(new Map());
+  const booting = new Map<string, Promise<Device>>();
+  /** The chats whose agents used a simulator, and when. */
+  const agentUses = new Map<string, Map<string, { at: number; isWorking: () => boolean }>>();
+  let typing: Promise<unknown> = Promise.resolve();
 
   const devices = computed<Device[]>(() => (found.value?.kind === "devices" ? found.value.devices : []));
   const geometry = computed<Geometry | null>(() => {
@@ -97,10 +114,30 @@ export const useDevicesStore = defineStore("devices", () => {
     return asking;
   }
 
-  /** Starts a stopped simulator and waits until it runs. */
-  async function boot(id: string, timeoutMs = BOOT_TIME): Promise<Device> {
+  const withEntry = <T>(map: ReadonlyMap<string, T>, id: string, value: T | null) => {
+    const next = new Map(map);
+    if (value === null) next.delete(id);
+    else next.set(id, value);
+    return next;
+  };
+
+  /** Keeps what happens to a simulator, and why it failed, for the list. */
+  async function change<T>(id: string, what: "start" | "stop", work: () => Promise<T>): Promise<T> {
+    busy.value = withEntry(busy.value, id, what);
+    failures.value = withEntry(failures.value, id, null);
+    try {
+      return await work();
+    } catch (reason) {
+      failures.value = withEntry(failures.value, id, reason instanceof Error ? reason.message : String(reason));
+      throw reason;
+    } finally {
+      busy.value = withEntry(busy.value, id, null);
+    }
+  }
+
+  async function untilOn(id: string): Promise<Device> {
     await deviceApi.start(id);
-    const until = Date.now() + timeoutMs;
+    const until = Date.now() + BOOT_TIME;
     while (true) {
       await sleep(POLL_TIME);
       await look();
@@ -110,6 +147,38 @@ export const useDevicesStore = defineStore("devices", () => {
       if (current.isOn) return current;
       if (Date.now() >= until) throw new Error("The simulator did not finish starting. Try again.");
     }
+  }
+
+  /** Starts a stopped simulator and waits until it runs. The user and an agent share one start. */
+  function boot(id: string): Promise<Device> {
+    let work = booting.get(id);
+    if (!work) {
+      work = change(id, "start", () => untilOn(id)).finally(() => booting.delete(id));
+      booting.set(id, work);
+    }
+    return work;
+  }
+
+  function stop(id: string): Promise<void> {
+    return change(id, "stop", async () => {
+      await deviceApi.stop(id);
+      await look();
+    });
+  }
+
+  /** An agent of this chat uses the simulator that is shown. */
+  function usedByAgent(chat: string, isWorking: () => boolean) {
+    const id = shown.value?.id;
+    if (!id) return;
+    const uses = agentUses.get(id) ?? new Map();
+    agentUses.set(id, uses.set(chat, { at: Date.now(), isWorking }));
+  }
+
+  /** Whether an agent of a chat that still works used it a moment ago. */
+  function isInUse(id: string): boolean {
+    return [...(agentUses.get(id)?.values() ?? [])].some(
+      ({ at, isWorking }) => Date.now() - at < RECENT_USE && isWorking(),
+    );
   }
 
   function releasePictures() {
@@ -236,7 +305,8 @@ export const useDevicesStore = defineStore("devices", () => {
     idleTimer = window.setTimeout(() => {
       idleTimer = undefined;
       if (watching > 0 || !shown.value) return;
-      if (Date.now() - lastAgentAt < IDLE_TIME) {
+      // A waiter is an agent in the middle of a call.
+      if (waiters.size > 0 || Date.now() - lastAgentAt < IDLE_TIME) {
         scheduleIdle();
         return;
       }
@@ -244,16 +314,21 @@ export const useDevicesStore = defineStore("devices", () => {
     }, IDLE_TIME);
   }
 
+  /** A use while nobody looks starts the idle time again, or the screen would stay open for ever. */
+  function keepOpen() {
+    clearIdle();
+    if (watching === 0) scheduleIdle();
+  }
+
   /** The Simulator space shows this device, and its screen opens. */
   function show(device: Device) {
     lastAgentAt = Date.now();
-    clearIdle();
-    if (shown.value?.id === device.id && screenProblem.value === null && (screenId !== null || isConnecting.value)) {
-      shown.value = device;
-      return;
-    }
-    closeScreen();
+    const isOpenAlready =
+      shown.value?.id === device.id && screenProblem.value === null && (screenId !== null || isConnecting.value);
+    if (!isOpenAlready) closeScreen();
     shown.value = device;
+    keepOpen();
+    if (isOpenAlready) return;
     screenProblem.value = null;
     inputProblem.value = null;
     openScreen();
@@ -292,7 +367,7 @@ export const useDevicesStore = defineStore("devices", () => {
   /** An agent uses the screen now, so it stays open. */
   function touch() {
     lastAgentAt = Date.now();
-    clearIdle();
+    keepOpen();
     if (shown.value && screenId === null && !isConnecting.value && screenProblem.value === null) openScreen();
   }
 
@@ -302,11 +377,68 @@ export const useDevicesStore = defineStore("devices", () => {
     try {
       await deviceApi.say(id, say);
       lastInputAt = Date.now();
+      if (screenId === id) {
+        inputProblem.value = null;
+        keepOpen();
+      }
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
       if (screenId === id) inputProblem.value = message;
       throw new Error(message);
     }
+  }
+
+  async function pressKey(usage: number, shiftedAs?: string) {
+    if (shiftedAs !== undefined) await send({ kind: "key", down: true, usage: SHIFT });
+    const shifted = shiftedAs === undefined ? {} : { key: shiftedAs, shifted: true };
+    await send({ kind: "key", down: true, usage, ...shifted });
+    await send({ kind: "key", down: false, usage });
+    if (shiftedAs !== undefined) await send({ kind: "key", down: false, usage: SHIFT });
+    await sleep(10);
+  }
+
+  /** One after the other, so that two texts do not mix, and never into a screen that was opened meanwhile. */
+  function inTurn(keys: { usage: number; shiftedAs?: string }[]): Promise<void> {
+    const id = screenId;
+    const work = typing.then(async () => {
+      for (const { usage, shiftedAs } of keys) {
+        if (screenId !== id) throw new Error("The simulator was closed while the keys were sent.");
+        await pressKey(usage, shiftedAs);
+      }
+    });
+    typing = work.catch(() => {});
+    return work;
+  }
+
+  /** Sends the keys of a text, all or none. Returns how many. */
+  async function typeText(text: string): Promise<number> {
+    if (text.length > LONGEST_TEXT) throw new Error("The text is too long. Type it in parts of 2,000 characters.");
+    const chars = [...text].filter((char) => char !== "\r");
+    const unknown = [...new Set(chars.filter((char) => !charKey(char)))].slice(0, 10).map((char) =>
+      // One that cannot be seen is named by its number.
+      /[\s\p{C}]/u.test(char) ? `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` : `“${char}”`,
+    );
+    if (unknown.length > 0) {
+      throw new Error(
+        `The simulator cannot type ${unknown.join(", ")}. Use ASCII letters, digits, punctuation, spaces and new lines.`,
+      );
+    }
+    await inTurn(
+      chars.map((char) => {
+        const { usage, shift } = charKey(char)!;
+        return { usage, shiftedAs: shift ? char : undefined };
+      }),
+    );
+    return chars.length;
+  }
+
+  const typeKey = (usage: number, times: number) => inTurn(Array.from({ length: times }, () => ({ usage })));
+
+  /** Opens a URL or starts an app in the simulator that is shown. */
+  async function launch(url?: string, bundleId?: string): Promise<void> {
+    if (!shown.value) throw new Error("No simulator is open. Call app_simulator_open first.");
+    await deviceApi.launch(shown.value.id, url, bundleId);
+    lastInputAt = Date.now();
   }
 
   /** Waits until the screen is open, its size is known and it has a picture. */
@@ -329,35 +461,61 @@ export const useDevicesStore = defineStore("devices", () => {
     return waitUntil(check, timeoutMs);
   }
 
-  /** Waits for the hub to report a turned screen, and for a picture after it settled. */
-  async function waitOrientation(wanted: Orientation, timeoutMs = 3_000): Promise<void> {
-    const turned = await waitUntil(
-      () => config.value?.orientation === wanted || screenProblem.value !== null || screenId === null,
-      timeoutMs,
+  /**
+   * Waits until no new picture came for a moment after the last input, so that it shows what the input did.
+   * `afterInput` is the least time after that input, such as for a field that was just tapped to take keys.
+   */
+  async function waitSettled(afterInput = 0): Promise<void> {
+    const until = Date.now() + SETTLE_LIMIT;
+    while (screenId !== null && screenProblem.value === null) {
+      const still = Math.max(latestAt + QUIET_TIME, lastInputAt + Math.max(QUIET_TIME, afterInput));
+      const left = Math.min(still, until) - Date.now();
+      if (left <= 0) return;
+      await waitFrame(frameCount.value, left);
+    }
+  }
+
+  /** Turns the screen. True when the app on it did not turn with it, so it stands wrong in a screenshot. */
+  async function turn(orientation: Orientation): Promise<boolean> {
+    const before = latest;
+    const isChange = config.value?.orientation !== orientation;
+    await send({ kind: "turn", orientation });
+    const hasTurned = await waitUntil(
+      () => config.value?.orientation === orientation || screenProblem.value !== null || screenId === null,
+      3_000,
     );
-    if (!turned || config.value?.orientation !== wanted) return;
-    // The picture turns a moment after the hub reports it. Give the turn time, then take one after it.
+    if (!hasTurned || config.value?.orientation !== orientation) return false;
+    // The picture turns a moment after the hub reports it.
     await sleep(450);
-    await waitFrame(frameCount.value, 1_500);
+    await waitSettled();
+    // Upright, an app that never turns stands right.
+    if (!isChange || orientation === "portrait" || !before || !latest) return false;
+    return looksAlike(before, latest);
+  }
+
+  /** The screen as it is now, upright. */
+  async function upright(): Promise<{ bytes: ArrayBuffer; geometry: Geometry; orientation: Orientation }> {
+    const bytes = latest;
+    const current = config.value;
+    const geo = geometry.value;
+    if (!bytes || !current || !geo) throw new Error("The simulator has no picture yet.");
+    return { bytes: await uprightJpeg(bytes, geo), geometry: geo, orientation: current.orientation };
   }
 
   /** A picture of the upright screen, for an agent to look at. */
   async function shot(): Promise<{ data: string; width: number; height: number; orientation: Orientation }> {
     if (!shown.value) throw new Error("No simulator is open. Call app_simulator_open first.");
     await waitReady(20_000);
-    // An action just ran. Give the screen a moment to show what it did.
-    if (lastInputAt > latestAt) await waitFrame(frameCount.value, 1_200);
-    const bytes = latest;
-    const current = config.value;
-    const geo = geometry.value;
-    if (!bytes || !current || !geo) throw new Error("The simulator has no picture yet.");
-    const upright = await uprightJpeg(bytes, geo);
-    return {
-      data: base64Of(upright),
-      width: geo.width,
-      height: geo.height,
-      orientation: current.orientation,
-    };
+    await waitSettled();
+    const { bytes, geometry: geo, orientation } = await upright();
+    return { data: base64Of(bytes), width: geo.width, height: geo.height, orientation };
+  }
+
+  /** A picture file of the screen, for the message box. */
+  async function photo(): Promise<File> {
+    const name = shown.value?.name ?? "Simulator";
+    const { bytes } = await upright();
+    return new File([bytes], `${name}.jpg`, { type: "image/jpeg" });
   }
 
   return {
@@ -376,16 +534,25 @@ export const useDevicesStore = defineStore("devices", () => {
     devices,
     geometry,
     boot,
+    stop,
+    busy,
+    failures,
+    usedByAgent,
+    isInUse,
     show,
     hide,
     retry,
     setWatching,
     touch,
     send,
+    typeText,
+    typeKey,
+    launch,
     waitReady,
-    waitFrame,
-    waitOrientation,
+    waitSettled,
+    turn,
     shot,
+    photo,
     pictureLoaded,
   };
 });

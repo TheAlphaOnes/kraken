@@ -105,6 +105,18 @@ const USAGES: Record<string, number> = {
 
 export const usageOf = (code: string): number | undefined => USAGES[code];
 
+/** The keys that an agent can name. */
+export const NAMED_KEYS: Record<string, number> = {
+  return: USAGES.Enter,
+  delete: USAGES.Backspace,
+  tab: USAGES.Tab,
+  escape: USAGES.Escape,
+  up: USAGES.ArrowUp,
+  down: USAGES.ArrowDown,
+  left: USAGES.ArrowLeft,
+  right: USAGES.ArrowRight,
+};
+
 export interface CharKey {
   usage: number;
   shift: boolean;
