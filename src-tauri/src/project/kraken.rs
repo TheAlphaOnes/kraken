@@ -189,7 +189,7 @@ pub fn rename(root: &Path, shelf: Shelf, from: &str, to: &str) -> Result<(), Str
 
 /// Fills a draft beside a file and puts it in its place, so a crash cannot leave half a file.
 /// False from `fill` changes nothing.
-fn replace(path: &Path, name: &str, fill: impl FnOnce(&mut File) -> io::Result<bool>) -> Result<bool, String> {
+pub(super) fn replace(path: &Path, name: &str, fill: impl FnOnce(&mut File) -> io::Result<bool>) -> Result<bool, String> {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     let draft = path.with_file_name(format!(".{file}.tmp"));
     let replaced = (|| {
@@ -198,7 +198,7 @@ fn replace(path: &Path, name: &str, fill: impl FnOnce(&mut File) -> io::Result<b
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut open = File::options().write(true).create_new(true).open(&draft)?;
+        let mut open = File::options().read(true).write(true).create_new(true).open(&draft)?;
         if !fill(&mut open)? {
             return Ok(false);
         }
@@ -256,6 +256,10 @@ pub fn write_file(root: &Path, chat: &str, file: &str, bytes: &[u8]) -> Result<(
     check(file)?;
     let path = created_chat_files(root, chat)?.join(file);
     replace(&path, file, |open| open.write_all(bytes).map(|()| true))?;
+    // A chat drops its own copy of the content after this, so it must really be there.
+    if fs::read(&path).map_err(|error| describe("save", file, &error))? != bytes {
+        return Err(format!("“{file}” was not saved whole. Try again."));
+    }
     Ok(())
 }
 
@@ -361,7 +365,7 @@ fn first_line(path: &Path) -> Option<String> {
 }
 
 /// A folder in `.kraken`, or nothing when it is not there yet.
-fn folder(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+pub(super) fn folder(root: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let path = root.join(FOLDER).join(name);
     if !path.exists() {
         return Ok(None);
@@ -389,7 +393,7 @@ fn created(root: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// A file that is there and, after links are followed, inside the project.
-fn existing(root: &Path, shelf: Shelf, name: &str) -> Result<PathBuf, String> {
+pub(super) fn existing(root: &Path, shelf: Shelf, name: &str) -> Result<PathBuf, String> {
     check(name)?;
     let folder = folder(root, shelf.folder())?.ok_or_else(|| format!("“{name}” does not exist."))?;
     let path = folder.join(format!("{name}{}", shelf.ending()));
@@ -399,7 +403,7 @@ fn existing(root: &Path, shelf: Shelf, name: &str) -> Result<PathBuf, String> {
 }
 
 /// Names come from the webview and become file names.
-fn check(name: &str) -> Result<(), String> {
+pub(super) fn check(name: &str) -> Result<(), String> {
     let is_plain = !name.trim().is_empty()
         && name.len() <= 200
         && !name.starts_with('.')

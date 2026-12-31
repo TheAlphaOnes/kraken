@@ -395,14 +395,18 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Those that are read now. A second read could bring back an older file later. */
   const loading = new Map<Chat, Promise<void>>();
+  /** Those whose file is rewritten outside of the page now. */
+  const rewriting = new Map<string, Promise<void>>();
 
   function loadMessages(chat: Chat): Promise<void> {
     if (chat.isLoaded) return Promise.resolve();
     const known = loading.get(chat);
     if (known) return known;
     const home = { project: chat.project, chat: chat.id };
-    const read = filesOf(chat.project)
-      .read(chat.id)
+    // A file that is being rewritten is read after that, so that the old one is never saved back.
+    const read = Promise.resolve(rewriting.get(chat.id))
+      .catch(() => undefined)
+      .then(() => filesOf(chat.project).read(chat.id))
       .then(({ text }) => {
         const { messages, queue } = own.contentOf(chat.id, readMessages(text, home));
         chat.messages = messages;
@@ -1940,6 +1944,70 @@ export const useChatsStore = defineStore("chats", () => {
     }, LET_GO_DELAY);
   }
 
+  /** Nothing runs, waits or is planned in it, and it is open nowhere. */
+  function isAtRest(id: string): boolean {
+    const chat = all.get(id);
+    return (
+      !!chat &&
+      chat.isSaved &&
+      !chat.side &&
+      !isActive(chat) &&
+      !isWaiting(chat) &&
+      !running.has(id) &&
+      !connections.get(id)?.connection.isAwake() &&
+      runningTasks(chat).length === 0 &&
+      chat.queue.length === 0 &&
+      chat.steering.length === 0 &&
+      !chat.goesOnAt &&
+      !chat.idleRule &&
+      !chat.editing &&
+      !chat.isNaming &&
+      !chat.browser &&
+      !making.has(id) &&
+      !placing.has(id) &&
+      !held.has(id) &&
+      !replacing.has(id) &&
+      !wantedBack.has(id) &&
+      !loading.has(chat) &&
+      !timers.has(id) &&
+      !unsaved.has(id) &&
+      !aside.has(id) &&
+      !seenIds.value.includes(id) &&
+      wanted.value?.chat !== id &&
+      ![...activeIds.values()].includes(id)
+    );
+  }
+
+  /** One whose messages are in memory must be able to give them back. */
+  function canRewrite(id: string): boolean {
+    const chat = all.get(id);
+    return !!chat && isAtRest(id) && (!chat.isLoaded || canLetGo(chat));
+  }
+
+  /**
+   * Lets `work` rewrite the file of a chat, in line with the saves. The chat gives back its messages first, so that
+   * nothing old is written over the new file. False when it has to stay as it is now.
+   */
+  async function rewrite(id: string, work: () => Promise<void>): Promise<boolean> {
+    let isDone = false;
+    const turn = inTurn(async () => {
+      const chat = all.get(id);
+      if (!chat || !canRewrite(id)) return;
+      if (chat.isLoaded) unload(chat);
+      await work();
+      // The next save writes the whole file.
+      saves.delete(id);
+      isDone = true;
+    });
+    rewriting.set(id, turn);
+    try {
+      await turn;
+    } finally {
+      if (rewriting.get(id) === turn) rewriting.delete(id);
+    }
+    return isDone;
+  }
+
   watch(
     () => [active.value?.id, ...aside],
     (ids) => {
@@ -1977,6 +2045,9 @@ export const useChatsStore = defineStore("chats", () => {
     readSoon,
     loadMessages,
     hold,
+    isAtRest,
+    canRewrite,
+    rewrite,
     allChats,
     archivedChats,
     setArchived,

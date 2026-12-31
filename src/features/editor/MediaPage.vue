@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
+import { fileSize } from "../../lib/file-size";
 import { isMac } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import { filesOf, projectApi } from "../project/api";
@@ -11,12 +12,6 @@ const { file } = defineProps<{ file: OpenFile }>();
 
 const kind = computed(() => mediaKind(file.path) ?? "picture");
 const name = computed(() => baseName(file.path));
-/** Such as "2.4 MB". */
-function fileSize(bytes: number): string {
-  const [unit, name] = bytes < 1e6 ? [1e3, "KB"] : bytes < 1e9 ? [1e6, "MB"] : [1e9, "GB"];
-  const count = bytes / unit;
-  return `${count < 10 ? count.toFixed(1) : Math.round(count)} ${name}`;
-}
 /** Another version is another address, so that the new one shows. */
 const source = computed(() => filesOf(file.project).mediaAddress(file.path, file.version ?? ""));
 

@@ -14,6 +14,7 @@ import SettingRow from "../../ui/SettingRow.vue";
 import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
 import AgentSettings from "../chat/AgentSettings.vue";
+import ChatStorage from "../chat/ChatStorage.vue";
 import { useAgentsStore } from "../chat/agents/agents-store";
 import ThemePicker from "../themes/ThemePicker.vue";
 import UpdateSettings from "../updates/UpdateSettings.vue";
@@ -125,6 +126,7 @@ const shown = computed(() => ({
   simulator: showsRow("simulator", "Chat Simulator iOS Xcode"),
   goesOn: showsRow("goesOn", "Chat"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
+  storage: matches("Chat storage", "Free up space from old chats", "Disk", "Size", "Delete output"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
   notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
   notifiesWithSound: showsRow("notifiesWithSound", "Notifications"),
@@ -279,6 +281,11 @@ function restart() {
             <Switch v-model="settings.sizesSidebarPerChat" :aria-label="ROWS.sidebar.title" />
           </SettingRow>
         </div>
+      </section>
+
+      <section v-if="shown.storage" class="section">
+        <h2 class="section-title">Chat storage</h2>
+        <ChatStorage class="rows" />
       </section>
 
       <section v-if="shown.voice" class="section">

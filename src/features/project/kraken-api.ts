@@ -62,4 +62,15 @@ export function chatFilesOf(project: string, chat: string) {
   };
 }
 
+/** Mirrors `src-tauri/src/project/chat_space.rs`. */
+export function chatSpaceOf(project: string) {
+  return {
+    /** Of all its chats with their files, in bytes. */
+    size: () => invoke<number>("kraken_space", { project }),
+    /** Makes its file smaller and returns by how many bytes. With `isDry` only tells that. */
+    tidy: (chat: string, before: number | null, isDry = false) =>
+      invoke<number>("kraken_tidy", { project, chat, before, isDry }),
+  };
+}
+
 export const krakenSkills = (project: string) => invoke<KrakenSkill[]>("kraken_skills", { project });
