@@ -181,6 +181,10 @@ src-tauri/src/
 
 Making a theme? See [docs/themes.md](docs/themes.md).
 
+## Where it began
+
+Kraken began in 2025 as a code editor on Electron: driven by the keyboard, minimal, with an AI chat inside ([video](https://www.youtube.com/watch?v=s6PZ1a75wm8)). KrakenCode is the same idea, built again from the ground up. The history of that first editor is part of this repository, and its last version is in the branch `legacy-electron`, under the MIT license that it had.
+
 ## Contributing
 
 Issues and pull requests are welcome. Keep a change small, and follow the rules in [CLAUDE.md](CLAUDE.md). Before you open a pull request, run:
