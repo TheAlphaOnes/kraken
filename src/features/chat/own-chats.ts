@@ -105,6 +105,7 @@ export function useOwnChats() {
       if (ids.has(id)) return header;
       // Only the user chooses one of their other accounts.
       const agent = agents.agentOf({ agent: header.setup?.agent.split("@")[0] ?? "" }).id;
+      // What it says about the archive stays: it can only make the app archive less.
       return {
         ...header,
         // Without a mode every agent asks, also when the user's default for new chats does not.

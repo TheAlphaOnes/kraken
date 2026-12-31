@@ -112,6 +112,8 @@ export interface ToolPart extends Timed {
   output?: string;
   /** The language of `output`, for highlighting. */
   language?: string;
+  /** It had one, which was removed to keep the chat small. */
+  isOutputRemoved?: boolean;
 }
 
 /** `option` is the id of an answer that the agent itself offered. */

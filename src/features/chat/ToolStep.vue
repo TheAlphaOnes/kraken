@@ -42,7 +42,7 @@ const command = computed(() =>
     :icon="ICONS[tool.kind]"
     :is-running="tool.status === 'running'"
     :has-failed="tool.status === 'failed'"
-    :has-details="Boolean(command || tool.output)"
+    :has-details="Boolean(command || tool.output || tool.isOutputRemoved)"
   >
     <template #label>
       {{ tool.status === "running" ? labels.running : labels.done }}
@@ -53,6 +53,7 @@ const command = computed(() =>
     <div class="blocks">
       <CodeBlock v-if="command" :code="command" language="bash" />
       <CodeBlock v-if="tool.output" :code="tool.output" :language="tool.language" />
+      <p v-else-if="tool.isOutputRemoved" class="removed">Output removed to save space</p>
     </div>
   </StepRow>
 </template>
@@ -65,6 +66,11 @@ const command = computed(() =>
 
 .failure {
   color: var(--text-danger);
+}
+
+.removed {
+  margin: 0;
+  color: var(--text-tertiary);
 }
 
 .blocks {

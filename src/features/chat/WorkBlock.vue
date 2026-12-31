@@ -47,7 +47,7 @@ const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*
       <div v-if="wasOpened" class="steps">
         <template v-for="(step, i) in others" :key="i">
           <ToolStep v-if="step.type === 'tool'" :tool="step" />
-          <StepRow v-else :icon="Bulb2" :is-running="!step.endedAt">
+          <StepRow v-else :icon="Bulb2" :is-running="!step.endedAt" :has-details="Boolean(step.text)">
             <template #label>
               <template v-if="step.endedAt">Thought for {{ formatDuration(secondsOf([step], now)) }}</template>
               <template v-else>

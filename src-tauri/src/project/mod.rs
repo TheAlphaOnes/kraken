@@ -1,6 +1,7 @@
 //! The folders the user works in.
 
 pub mod begin;
+mod chat_space;
 pub mod clone;
 pub mod files;
 pub mod github;
@@ -820,6 +821,28 @@ pub async fn kraken_files_copy(
 ) -> Result<(), String> {
     let into = projects.root(&into_project)?;
     with_root(projects, project, move |root| kraken::copy_files(root, &chat, &into, &into_chat)).await
+}
+
+/// How much the chats of a project take.
+#[tauri::command]
+pub async fn kraken_space(projects: State<'_, Projects>, project: String) -> Result<u64, String> {
+    with_root(projects, project, chat_space::usage).await
+}
+
+#[tauri::command]
+pub async fn kraken_waits(projects: State<'_, Projects>, project: String, chat: String) -> Result<bool, String> {
+    with_root(projects, project, move |root| chat_space::waits(root, &chat)).await
+}
+
+#[tauri::command]
+pub async fn kraken_tidy(
+    projects: State<'_, Projects>,
+    project: String,
+    chat: String,
+    before: Option<u64>,
+    is_dry: bool,
+) -> Result<u64, String> {
+    with_root(projects, project, move |root| chat_space::tidy(root, &chat, before, is_dry)).await
 }
 
 #[tauri::command]

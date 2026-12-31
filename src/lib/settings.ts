@@ -25,6 +25,10 @@ export type AppScale = (typeof APP_SCALES)[number];
 /** Where the agent of a chat works: the folder of the project, or a worktree that only this chat gets. */
 export type Place = "project" | "worktree";
 
+/** After so many days without activity, or never. */
+export const CHAT_SPACE_AFTER = ["never", "7", "30", "90"] as const;
+export const CHAT_ARCHIVE_AFTER = ["never", "3", "7", "14", "30"] as const;
+
 export const VOICE_WRITES = ["spoken", "english", "mixed", "latin"] as const;
 export const VOICE_CLEANS = ["none", "light", "clean"] as const;
 
@@ -62,6 +66,10 @@ export interface Settings {
   agentsUseSimulator: boolean;
   /** Each chat has a right sidebar of its own width. Off, all have the same. */
   sizesSidebarPerChat: boolean;
+  /** From a chat without activity for so long goes what its steps printed and what its agent thought. */
+  freesChatsAfter: (typeof CHAT_SPACE_AFTER)[number];
+  /** A chat without activity for so long goes into the archive. */
+  archivesChatsAfter: (typeof CHAT_ARCHIVE_AFTER)[number];
   /** Where new chats work. */
   chatPlace: Place;
   /** The same for single projects, by their path. */
@@ -123,6 +131,8 @@ const DEFAULTS: Settings = {
   drawsArchitectureFirst: true,
   agentsUseSimulator: true,
   sizesSidebarPerChat: true,
+  freesChatsAfter: "never",
+  archivesChatsAfter: "14",
   chatPlace: "project",
   projectPlaces: {},
   keptAgents: ["claude", "codex", "opencode"],
@@ -172,6 +182,9 @@ function load(): Settings {
     drawsArchitectureFirst: asBoolean(saved.drawsArchitectureFirst, DEFAULTS.drawsArchitectureFirst),
     agentsUseSimulator: asBoolean(saved.agentsUseSimulator, DEFAULTS.agentsUseSimulator),
     sizesSidebarPerChat: asBoolean(saved.sizesSidebarPerChat, DEFAULTS.sizesSidebarPerChat),
+    freesChatsAfter: CHAT_SPACE_AFTER.find((one) => one === saved.freesChatsAfter) ?? DEFAULTS.freesChatsAfter,
+    archivesChatsAfter:
+      CHAT_ARCHIVE_AFTER.find((one) => one === saved.archivesChatsAfter) ?? DEFAULTS.archivesChatsAfter,
     chatPlace: isPlace(saved.chatPlace) ? saved.chatPlace : DEFAULTS.chatPlace,
     projectPlaces: Object.fromEntries(
       Object.entries(saved.projectPlaces ?? {}).filter((entry): entry is [string, Place] => isPlace(entry[1])),

@@ -25,6 +25,7 @@ import {
   MinusCircle,
   MoreH,
   Pen,
+  Pin,
   SidebarRight,
   StopCircle,
   Trash2,
@@ -32,10 +33,11 @@ import {
   Users,
   X,
 } from "reicon-vue";
-import { shortAge } from "../lib/age";
+import { clockTime, shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
 import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
+import { useAutoArchiveStore } from "../features/chat/auto-archive-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
@@ -78,6 +80,7 @@ const terminals = useTerminalsStore();
 const web = useWebStore();
 const agents = useAgentsStore();
 const worktrees = useWorktreesStore();
+const autoArchive = useAutoArchiveStore();
 
 /** Ages are shown in minutes, so this is often enough. */
 const now = shallowRef(Date.now());
@@ -575,6 +578,11 @@ function chatMenu(event: MouseEvent, chat: Chat) {
       : []),
     ...subagentItems,
     archiveAction(chat),
+    {
+      label: "Never archive by itself",
+      icon: chat.keptFromArchive ? Check : Pin,
+      run: () => void chats.setKeptFromArchive(chat.id, !chat.keptFromArchive),
+    },
     ...(canMove.value && sidebar.order.length > 0
       ? [{ label: "Sort all by time", icon: Clock, run: () => void rearrange(sidebar.sortByTime) }]
       : []),
@@ -636,6 +644,12 @@ function rhythmOf({ messages }: Chat): Rhythm {
 
     <p v-if="error ?? chats.error" class="note problem" role="alert">
       {{ error ?? chats.error }}
+    </p>
+
+    <p v-if="autoArchive.news.length > 1" class="note news" role="status">
+      <span>{{ autoArchive.news.length }} chats archived by themselves</span>
+      <button type="button" class="clone-action" @click="autoArchive.undo">Undo</button>
+      <IconButton small :icon="X" label="Dismiss" @click="autoArchive.dismiss" />
     </p>
 
     <ul v-if="clones.clones.length > 0" class="clones" aria-label="Clones">
@@ -841,6 +855,9 @@ function rhythmOf({ messages }: Chat): Rhythm {
                   <ChevronRight v-else :size="12" />
                 </span>
               </span>
+              <span v-if="chat.isArchived && chat.archivedByItself" class="line second said">
+                <span class="project-name">Archived by itself, {{ clockTime(chat.archivedByItself) }}</span>
+              </span>
               <span v-if="query && said.get(chat.id)" class="line second said">
                 <span class="project-name"
                   >{{ shortened(said.get(chat.id)!.before) }}<mark class="found">{{ said.get(chat.id)!.found }}</mark
@@ -949,6 +966,17 @@ function rhythmOf({ messages }: Chat): Rhythm {
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-2);
+}
+
+.news {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.news > span {
+  flex: 1;
+  min-width: 0;
 }
 
 .header,
