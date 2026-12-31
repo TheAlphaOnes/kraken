@@ -47,13 +47,13 @@ pub const ALL: [&str; 17] = [
     SIMULATOR_TYPE,
     SIMULATOR_BUTTON,
     SIMULATOR_ROTATE,
-    SIMULATOR_CLOSE,
     SIMULATOR_LAUNCH,
+    SIMULATOR_CLOSE,
 ];
 
 /// Shorter than any agent waits for a tool.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// Starting a simulator can take a minute, and its first picture a moment more.
+/// Starting a simulator can take a minute, and its first picture a moment more. A long text goes key by key.
 const SIMULATOR_PATIENCE: Duration = Duration::from_secs(240);
 const LONGEST_COMMAND: usize = 4000;
 /// The keys that the simulator can press by name. Keep in step with `keys.ts`.
@@ -401,7 +401,7 @@ pub fn call(team: &Team, tool: &str, arguments: &Value) -> Result<AppReply, Stri
     }
     let (id, answer) = team.open_call()?;
     team.tell(Event::AppCall { id: id.clone(), tool: tool.to_owned(), arguments: arguments.clone() });
-    let patience = if tool == SIMULATOR_OPEN { SIMULATOR_PATIENCE } else { PATIENCE };
+    let patience = if [SIMULATOR_OPEN, SIMULATOR_TYPE].contains(&tool) { SIMULATOR_PATIENCE } else { PATIENCE };
     let result = answer.recv_timeout(patience);
     team.close_call(&id);
     match result {
