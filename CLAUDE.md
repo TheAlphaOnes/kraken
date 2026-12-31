@@ -1,5 +1,7 @@
 # KrakenCode
 
+@AGENTS.md
+
 One harness for controlled software development, not blind prompting. The key to good software is a system that the user knows and trusts, and that is what is missing today. Code is cheap now; system design, architecture and security are the expensive part. So the user works out the system in the app together with the agents, and the agents then build it. Judge each feature by whether the user knows and trusts their system more with it.
 
 Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package manager: pnpm.
@@ -115,6 +117,7 @@ Desktop app: Tauri 2 (Rust, edition 2024), Vue 3.5, TypeScript, Vite. Package ma
 The user's current request comes before these.
 
 **Work**
+- Give each subagent an exact and complete instruction, written with the skill `asd-ste100`, as `AGENTS.md` says. Never leave a detail of the design or the behavior to it.
 - Before you build anything, check if the reference app in `.context/reference/` already has it. Learn from how it works, its commands and the problems that it solved, so that we do not reinvent it. The design stays ours.
 - Research (the reference app, the web, how an agent or a tool works) is done only by a subagent with Sonnet 5.6, because it uses fewer tokens. It reports, and does not change files.
 - Write the least code that solves the problem. Every changed line traces to the request.
