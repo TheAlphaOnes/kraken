@@ -423,7 +423,7 @@ function rotate() {
 
 .stage {
   --screen-w: min(
-    calc(100cqw - var(--rail) - var(--gap) - 2 * var(--bezel)),
+    calc(100cqw - 2 * (var(--rail) + var(--gap)) - 2 * var(--bezel)),
     calc((100cqh - 2 * var(--bezel)) * var(--width) / var(--height))
   );
   --screen-h: calc(var(--screen-w) * var(--height) / var(--width));
@@ -431,6 +431,13 @@ function rotate() {
   display: flex;
   align-items: center;
   gap: var(--gap);
+}
+
+/* As wide as the rail, so that the phone stands in the middle of the room. */
+.stage::before {
+  content: "";
+  flex: none;
+  width: var(--rail);
 }
 
 /* The body of the phone around the screen: bezel, rounded corners and its buttons. */
