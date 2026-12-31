@@ -41,6 +41,24 @@ fn size_of(folder: &Path) -> io::Result<u64> {
     Ok(size)
 }
 
+/// Whether messages wait in a chat for their turn. They come last.
+pub fn waits(root: &Path, name: &str) -> Result<bool, String> {
+    let path = kraken::existing(root, Shelf::Chats, name)?;
+    let mut last = Vec::new();
+    open(&path)
+        .and_then(|mut file| {
+            each_line(&mut file, |line| {
+                if !is_blank(line) {
+                    last = line.to_vec();
+                }
+                Ok(())
+            })
+        })
+        .map_err(|error| describe("open", name, &error))?;
+    let last: Value = serde_json::from_slice(&last).map_err(|_| damaged(name))?;
+    Ok(last["isWaiting"] == true)
+}
+
 /// Returns how many bytes it freed, or would free with `is_dry`. `before` is in milliseconds: what steps printed and
 /// what the agent thought goes only from a chat without activity since then. Without it, only the files move.
 pub fn tidy(root: &Path, name: &str, before: Option<u64>, is_dry: bool) -> Result<u64, String> {
@@ -495,11 +513,16 @@ mod tests {
     }
 
     #[test]
-    fn tells_the_size() {
+    fn tells_the_size_and_what_waits() {
         let folder = Folder::new("size");
         assert_eq!(usage(&folder.0).unwrap(), 0);
         let text = folder.write(&[header(), user()]);
         kraken::write_file(&folder.0, "one", "a", b"123").unwrap();
         assert_eq!(usage(&folder.0).unwrap(), text.len() as u64 + 3);
+        assert!(!waits(&folder.0, "one").unwrap());
+        let mut waiting = user();
+        waiting["isWaiting"] = json!(true);
+        folder.write(&[header(), waiting]);
+        assert!(waits(&folder.0, "one").unwrap());
     }
 }

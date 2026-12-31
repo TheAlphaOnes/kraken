@@ -13,6 +13,7 @@ import {
 } from "vue";
 import { useChangesStore } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
+import { useAutoArchiveStore } from "../features/chat/auto-archive-store";
 import { useChatSpaceStore } from "../features/chat/chat-space-store";
 import { useChatsStore } from "../features/chat/chats-store";
 import WorktreesPage from "../features/chat/WorktreesPage.vue";
@@ -88,6 +89,7 @@ watch(
 const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 useChatSpaceStore().sweepNowAndThen();
+useAutoArchiveStore().checkNowAndThen();
 const { cat, sizesSidebarPerChat } = storeToRefs(useSettingsStore());
 const catMood = computed(() => {
   if (!chat.value) return "rests";

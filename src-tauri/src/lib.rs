@@ -151,6 +151,7 @@ pub fn run() {
             project::kraken_file_read,
             project::kraken_files_copy,
             project::kraken_space,
+            project::kraken_waits,
             project::kraken_tidy,
             project::kraken_rename,
             project::kraken_trash,

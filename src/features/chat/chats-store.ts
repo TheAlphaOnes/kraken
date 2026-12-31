@@ -79,6 +79,12 @@ export interface Chat {
   isSaved: boolean;
   /** Kept out of the list; its messages are not read until it is opened. */
   isArchived: boolean;
+  /** When the app archived it by itself. */
+  archivedByItself?: number;
+  /** When the user brought it back from the archive or from an earlier session. */
+  restoredAt?: number;
+  /** The user does not want the app to archive it by itself. */
+  keptFromArchive?: boolean;
   /** The title of the chat that it was branched from. */
   branchOf?: string;
   isWorking: boolean;
@@ -577,6 +583,8 @@ export const useChatsStore = defineStore("chats", () => {
       title: past.title,
       createdAt: past.updatedAt,
       updatedAt: past.updatedAt,
+      // It is old, but the user wants it now.
+      restoredAt: Date.now(),
       messages,
       setup: agents.newSetup(agent.id),
       session: { agent: agent.id, id: past.id },
@@ -736,25 +744,17 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   /** Puts a chat away, or brings it back. An archived chat keeps only its header in memory. */
-  async function setArchived(id: string, archived: boolean): Promise<void> {
+  async function setArchived(id: string, archived: boolean, byItself = false): Promise<void> {
     const chat = all.get(id);
     if (!chat || chat.isArchived === archived) return;
     // Its file has to name the new folder.
     await making.get(id)?.catch(() => undefined);
     chat.isArchived = archived;
+    chat.archivedByItself = archived && byItself ? Date.now() : undefined;
     if (archived) markStopped(chat);
+    else chat.restoredAt = Date.now();
     try {
-      if (chat.isLoaded && chat.messages.length > 0) {
-        await save(id);
-      } else if (chat.isSaved) {
-        const files = filesOf(chat.project);
-        // In line with the saves, so that neither writes over the other.
-        await inOrder(async () => {
-          const text = (await files.read(id)).text;
-          const header = readHeader(text.split("\n")[0] ?? null);
-          if (header) await files.write(id, replaceHeader(text, { ...header, archived }));
-        });
-      }
+      await saveHeader(chat);
     } catch (reason) {
       error.value = String(reason);
       return;
@@ -768,6 +768,29 @@ export const useChatsStore = defineStore("chats", () => {
     if (!running.has(id) && !timers.has(id) && !unsaved.has(id)) unload(chat);
     chat.tasks = [];
     if (activeIds.get(chat.project) === id) create(chat.project);
+  }
+
+  async function setKeptFromArchive(id: string, isKept: boolean): Promise<void> {
+    const chat = all.get(id);
+    if (!chat) return;
+    chat.keptFromArchive = isKept || undefined;
+    await saveHeader(chat).catch((reason) => (error.value = String(reason)));
+  }
+
+  /** Saves what the list knows about a chat, without reading its messages into the page. */
+  async function saveHeader(chat: Chat): Promise<void> {
+    const { id, isArchived: archived, archivedByItself, restoredAt, keptFromArchive } = chat;
+    if (chat.isLoaded && chat.messages.length > 0) return save(id);
+    if (!chat.isSaved) return;
+    const files = filesOf(chat.project);
+    // In line with the saves, so that neither writes over the other.
+    await inOrder(async () => {
+      const text = (await files.read(id)).text;
+      const header = readHeader(text.split("\n")[0] ?? null);
+      if (!header) return;
+      const next = { ...header, archived, archivedByItself, restoredAt, keptFromArchive };
+      await files.write(id, replaceHeader(text, next));
+    });
   }
 
   /** Ends the work on a chat and takes it out of the app. Its file stays. */
@@ -1634,6 +1657,8 @@ export const useChatsStore = defineStore("chats", () => {
       isRisky: agents.modeFor(chat.setup)?.isRisky ?? false,
       others: othersOf(chat),
     });
+    // The user wrote in this chat, so it is in use.
+    chat.updatedAt = Date.now();
     message.attachments.forEach(releasePreview);
     error.value = null;
   }
@@ -2051,6 +2076,7 @@ export const useChatsStore = defineStore("chats", () => {
     allChats,
     archivedChats,
     setArchived,
+    setKeptFromArchive,
     subagentsOf,
     threadOf,
     wordsToSubagents,

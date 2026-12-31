@@ -830,6 +830,11 @@ pub async fn kraken_space(projects: State<'_, Projects>, project: String) -> Res
 }
 
 #[tauri::command]
+pub async fn kraken_waits(projects: State<'_, Projects>, project: String, chat: String) -> Result<bool, String> {
+    with_root(projects, project, move |root| chat_space::waits(root, &chat)).await
+}
+
+#[tauri::command]
 pub async fn kraken_tidy(
     projects: State<'_, Projects>,
     project: String,

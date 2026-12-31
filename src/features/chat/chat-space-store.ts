@@ -129,7 +129,8 @@ export const useChatSpaceStore = defineStore("chat-space", () => {
         // Asked each time, because the user can turn it off meanwhile.
         const days = chosenDays();
         const before = days === null ? null : daysAgo(days);
-        const key = `${chat.id}:${chat.updatedAt}:${before !== null && chat.updatedAt < before}`;
+        const activeAt = Math.max(chat.updatedAt, chat.restoredAt ?? 0);
+        const key = `${chat.id}:${activeAt}:${before !== null && activeAt < before}`;
         const isThere = projects.places.some(({ path, isMissing }) => path === chat.project && !isMissing);
         if (swept.has(key) || !isThere || !chats.canRewrite(chat.id)) continue;
         try {

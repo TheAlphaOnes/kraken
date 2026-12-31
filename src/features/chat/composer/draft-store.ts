@@ -37,6 +37,8 @@ export const useDraftStore = defineStore("draft", () => {
   /** The project of each chat that was still empty, by the id of the chat. */
   const projects = new Map<string, string>();
   const error = shallowRef<string | null>(null);
+  /** The saved ones could not be read, so it is not known which chats have one. */
+  let isUnread = false;
   let projectOfEmpty: (chatId: string) => string | undefined = () => undefined;
   let timer: number | undefined;
   const scope = effectScope(true);
@@ -58,6 +60,7 @@ export const useDraftStore = defineStore("draft", () => {
         if (project) projects.set(chatId, project);
       }
     } catch (reason) {
+      isUnread = true;
       error.value = `Could not read your unsent messages: ${String(reason)}`;
     }
   }
@@ -88,6 +91,13 @@ export const useDraftStore = defineStore("draft", () => {
 
   function saveSoon(): void {
     timer ??= window.setTimeout(() => void save(), SAVE_DELAY);
+  }
+
+  /** Whether something of the user may stand in the message box of a chat. */
+  function hasUnsent(chatId: string): boolean {
+    const draft = drafts.get(chatId);
+    if (isUnread || !draft) return isUnread;
+    return hasText(draft.document.value) || draft.attachments.value.length > 0 || Boolean(draft.replyTo.value);
   }
 
   /** An empty chat of a project whose message was not sent before the app closed. */
@@ -134,5 +144,5 @@ export const useDraftStore = defineStore("draft", () => {
     saveSoon();
   }
 
-  return { error, load, takeUnsent, followEmpty, draftOf, restore, append, remove };
+  return { error, load, hasUnsent, takeUnsent, followEmpty, draftOf, restore, append, remove };
 });

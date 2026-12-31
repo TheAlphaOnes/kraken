@@ -36,6 +36,12 @@ export interface ChatHeader {
   setup?: Setup;
   /** Kept out of the list, and its messages are not read until it is opened. */
   archived?: boolean;
+  /** When the app archived it by itself, in milliseconds. */
+  archivedByItself?: number;
+  /** When the user brought it back, which counts as activity. */
+  restoredAt?: number;
+  /** The app never archives it by itself. */
+  keptFromArchive?: boolean;
   /** The title of the chat that it was branched from. */
   branchOf?: string;
   session?: AgentSession;
@@ -114,6 +120,9 @@ export function chatLines(
     updatedAt,
     setup,
     archived,
+    archivedByItself,
+    restoredAt,
+    keptFromArchive,
     branchOf,
     session,
     worktree,
@@ -133,6 +142,9 @@ export function chatLines(
     updatedAt,
     setup,
     archived,
+    archivedByItself,
+    restoredAt,
+    keptFromArchive,
     branchOf,
     session,
     worktree,
@@ -180,10 +192,16 @@ function saveAttachment(
   return { id, name, path, isFolder, type: file?.type ?? type, data: content };
 }
 
+/** A project from elsewhere can name a time that cannot be shown, which would break the list. */
+const asTime = (value: unknown): number | undefined =>
+  typeof value === "number" && !Number.isNaN(new Date(value).getTime()) ? value : undefined;
+
 export function readHeader(line: string | null): ChatHeader | null {
   try {
+    const header = JSON.parse(line ?? "") as Partial<ChatHeader>;
     const { title, createdAt, updatedAt, setup, archived, branchOf, session, worktree, goesOnAt, idleRule, subagents } =
-      JSON.parse(line ?? "") as Partial<ChatHeader>;
+      header;
+    const { archivedByItself, restoredAt, keptFromArchive } = header;
     if (typeof title !== "string" || typeof createdAt !== "number" || typeof updatedAt !== "number") return null;
     return {
       title,
@@ -191,6 +209,9 @@ export function readHeader(line: string | null): ChatHeader | null {
       updatedAt,
       setup: isSetup(setup) ? setup : undefined,
       archived: archived === true,
+      archivedByItself: asTime(archivedByItself),
+      restoredAt: asTime(restoredAt),
+      keptFromArchive: keptFromArchive === true || undefined,
       branchOf: typeof branchOf === "string" ? branchOf : undefined,
       session: typeof session?.agent === "string" && typeof session.id === "string" ? session : undefined,
       worktree: typeof worktree === "string" ? worktree : undefined,

@@ -6,7 +6,7 @@ import { version } from "../../../package.json";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
-import { useSettingsStore } from "../../lib/settings";
+import { CHAT_ARCHIVE_AFTER, useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
@@ -29,6 +29,11 @@ const PLACES = [
   { value: "project", label: "Project folder" },
   { value: "worktree", label: "New worktree" },
 ] as const;
+
+const ARCHIVE_AFTER = CHAT_ARCHIVE_AFTER.map((value) => ({
+  value,
+  label: value === "never" ? "Never" : `${value} days`,
+}));
 
 const ROWS = {
   animations: {
@@ -70,6 +75,11 @@ const ROWS = {
     title: "Agents can use the simulator",
     description:
       "They can open an iOS simulator beside the chat, look at its screen, tap, swipe, type, press its buttons and rotate it. You watch them do it.",
+  },
+  archive: {
+    title: "Archive chats by themselves",
+    description:
+      "After so long without activity. Chats that are busy, open, kept in their menu or have uncommitted changes in a worktree stay.",
   },
   sidebar: {
     title: "Own sidebar size for each chat",
@@ -126,6 +136,7 @@ const shown = computed(() => ({
   simulator: showsRow("simulator", "Chat Simulator iOS Xcode"),
   goesOn: showsRow("goesOn", "Chat"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
+  archive: showsRow("archive", "Chat Session"),
   storage: matches("Chat storage", "Free up space from old chats", "Disk", "Size", "Delete output"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
   notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
@@ -257,7 +268,15 @@ function restart() {
       </section>
 
       <section
-        v-if="shown.send || shown.place || shown.architecture || shown.simulator || shown.goesOn || shown.sidebar"
+        v-if="
+          shown.send ||
+          shown.place ||
+          shown.architecture ||
+          shown.simulator ||
+          shown.goesOn ||
+          shown.sidebar ||
+          shown.archive
+        "
         class="section"
       >
         <h2 class="section-title">Chat</h2>
@@ -276,6 +295,9 @@ function restart() {
           </SettingRow>
           <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
             <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.archive" v-bind="ROWS.archive">
+            <ChoiceGroup v-model="settings.archivesChatsAfter" :options="ARCHIVE_AFTER" :label="ROWS.archive.title" />
           </SettingRow>
           <SettingRow v-if="shown.sidebar" v-bind="ROWS.sidebar">
             <Switch v-model="settings.sizesSidebarPerChat" :aria-label="ROWS.sidebar.title" />
