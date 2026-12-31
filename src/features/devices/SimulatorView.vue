@@ -2,33 +2,33 @@
 import { computed, onBeforeUnmount, shallowRef, watch } from "vue";
 import { Play, StopCircle } from "reicon-vue";
 import Button from "../../ui/Button.vue";
+import ConfirmDialog from "../../ui/ConfirmDialog.vue";
 import CopyButton from "../../ui/CopyButton.vue";
 import IconButton from "../../ui/IconButton.vue";
 import SessionList from "../../ui/SessionList.vue";
 import { useTerminalsStore } from "../terminal/terminals-store";
-import { deviceApi, type Device } from "./api";
+import type { Device } from "./api";
 import DeviceScreen from "./DeviceScreen.vue";
 import { useDevicesStore } from "./devices-store";
 
 /** The iOS simulators of the computer, in the right sidebar, with their live screens. */
 const { isVisible } = defineProps<{ isVisible: boolean }>();
+const emit = defineEmits<{ picture: [file: File] }>();
 
 const store = useDevicesStore();
 const terminals = useTerminalsStore();
 /** The simulator that the Simulator space shows, if it shows one. */
 const shown = computed(() => store.shown);
-const busying = shallowRef<{ id: string; what: "start" | "stop" } | null>(null);
-const actionProblem = shallowRef("");
-
-const BOOT_TIME = 90_000;
-const POLL_TIME = 700;
+/** The one that the user wants to stop while an agent may still need it. */
+const stopping = shallowRef<Device | null>(null);
+let isHere = true;
 
 const devices = computed(() => (store.found?.kind === "devices" ? store.found.devices : []));
 const byId = computed(() => new Map(devices.value.map((device) => [device.id, device])));
 
 function busyOf(id: string) {
-  const busy = busying.value;
-  return busy?.id === id ? (busy.what === "start" ? "Starting…" : "Stopping…") : null;
+  const what = store.busy.get(id);
+  return what ? (what === "start" ? "Starting…" : "Stopping…") : null;
 }
 
 const items = computed(() =>
@@ -39,68 +39,25 @@ const items = computed(() =>
   })),
 );
 
-let generation = 0;
+const failures = computed(() =>
+  [...store.failures].map(([id, reason]) => ({ id, name: byId.value.get(id)?.name ?? "Simulator", reason })),
+);
 
-function cancelWork() {
-  generation++;
-  busying.value = null;
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function start(device: Device) {
-  const run = ++generation;
-  busying.value = { id: device.id, what: "start" };
-  actionProblem.value = "";
-  void (async () => {
-    try {
-      await deviceApi.start(device.id);
-      const until = Date.now() + BOOT_TIME;
-      while (true) {
-        if (run !== generation) return;
-        await sleep(POLL_TIME);
-        if (run !== generation) return;
-        await store.look();
-        if (run !== generation) return;
-        if (store.problem) throw new Error(store.problem);
-        const current = devices.value.find(({ id }) => id === device.id);
-        if (!current) throw new Error("The simulator is no longer in the list.");
-        if (current.isOn) {
-          if (isVisible && shown.value === null) store.show(current);
-          return;
-        }
-        if (Date.now() >= until) throw new Error("The simulator did not finish starting. Try again.");
-      }
-    } catch (reason) {
-      if (run === generation) actionProblem.value = reason instanceof Error ? reason.message : String(reason);
-    } finally {
-      if (run === generation) busying.value = null;
-    }
-  })();
+async function start(device: Device) {
+  // The store keeps why it failed, also after the user left.
+  const started = await store.boot(device.id).catch(() => null);
+  if (started && isHere && isVisible && shown.value === null) store.show(started);
 }
 
 function stop(device: Device) {
-  const run = ++generation;
-  busying.value = { id: device.id, what: "stop" };
-  actionProblem.value = "";
-  void (async () => {
-    try {
-      await deviceApi.stop(device.id);
-      if (run === generation) await store.look();
-    } catch (reason) {
-      if (run === generation) actionProblem.value = reason instanceof Error ? reason.message : String(reason);
-    } finally {
-      if (run === generation) busying.value = null;
-    }
-  })();
+  stopping.value = null;
+  void store.stop(device.id).catch(() => {}); // As above.
 }
 
 function choose(device: Device) {
-  if (busying.value) return;
+  if (store.busy.has(device.id)) return;
   if (device.isOn) store.show(device);
-  else start(device);
+  else void start(device);
 }
 
 function select(id: string) {
@@ -109,8 +66,9 @@ function select(id: string) {
 }
 
 function act(device: Device) {
-  if (device.isOn) stop(device);
-  else choose(device);
+  if (!device.isOn) choose(device);
+  else if (store.isInUse(device.id)) stopping.value = device;
+  else stop(device);
 }
 
 function closeScreen() {
@@ -120,17 +78,10 @@ function closeScreen() {
 
 watch(
   () => isVisible,
-  (visible) => {
-    if (!visible) {
-      cancelWork();
-      return;
-    }
-    actionProblem.value = "";
-    void store.look();
-  },
+  (visible) => visible && void store.look(),
   { immediate: true },
 );
-onBeforeUnmount(cancelWork);
+onBeforeUnmount(() => (isHere = false));
 </script>
 
 <template>
@@ -141,6 +92,7 @@ onBeforeUnmount(cancelWork);
     :device="shown"
     :is-visible="isVisible"
     @close="closeScreen"
+    @picture="emit('picture', $event)"
   />
   <div v-else class="all">
     <SessionList
@@ -152,6 +104,9 @@ onBeforeUnmount(cancelWork);
       empty-text="No iOS simulators are installed in Xcode."
       @select="select"
     >
+      <template #detail="{ item }">
+        <span class="system" :class="{ on: byId.get(item.id)?.isOn && !busyOf(item.id) }">{{ item.detail }}</span>
+      </template>
       <template #actions="{ item }">
         <IconButton
           v-if="!busyOf(item.id) && byId.get(item.id)"
@@ -186,8 +141,24 @@ onBeforeUnmount(cancelWork);
       <p role="status">Looking for simulators…</p>
     </div>
 
-    <p v-if="store.problem" class="problem" role="alert">{{ store.problem }}</p>
-    <p v-else-if="actionProblem" class="problem" role="alert">{{ actionProblem }}</p>
+    <div v-if="store.problem" class="note">
+      <p class="failed" role="alert">The list of the simulators could not be loaded. {{ store.problem }}</p>
+      <Button :disabled="store.isLoading" @click="store.look()">Try again</Button>
+    </div>
+    <p v-for="failure in failures" :key="failure.id" class="problem" role="alert">
+      {{ failure.name }}: {{ failure.reason }}
+    </p>
+
+    <ConfirmDialog
+      v-if="stopping"
+      :title="`Stop ${stopping.name}?`"
+      confirm-label="Stop simulator"
+      is-danger
+      @confirm="stop(stopping)"
+      @cancel="stopping = null"
+    >
+      An agent of a chat that still works used it a moment ago, and loses it.
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -236,6 +207,24 @@ onBeforeUnmount(cancelWork);
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.system {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.system.on {
+  color: var(--accent-text);
+}
+
+.failed {
+  color: var(--text-danger);
 }
 
 .problem {
