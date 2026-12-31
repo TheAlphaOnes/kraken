@@ -30,16 +30,31 @@ export function register(project: string, editor: Editor): () => void {
 /** What is still written, so that nobody reads the notes from before. */
 let saving: Promise<unknown> = Promise.resolve();
 
-export function saveNotes(project: string, content: JSONContent): Promise<void> {
-  const text = JSON.stringify(content);
-  const write = async () => void (await krakenOf(project, "notes").write(NOTES, text));
-  const done = saving.then(write);
+/** One after the other, so that none writes over what another one added. */
+function inTurn(work: () => Promise<void>): Promise<void> {
+  const done = saving.then(work);
   saving = done.catch(() => {}); // Whoever saves hears of it.
   return done;
 }
 
+const writeFile = async (project: string, text: string) => void (await krakenOf(project, "notes").write(NOTES, text));
+
+export function saveNotes(project: string, content: JSONContent): Promise<void> {
+  const text = JSON.stringify(content);
+  return inTurn(() => writeFile(project, text));
+}
+
 export async function loadNotes(project: string): Promise<JSONContent | undefined> {
-  await saving;
+  for (;;) {
+    const before = saving;
+    await before;
+    const content = await readFile(project);
+    // Something was added meanwhile, such as the last words of a dictation.
+    if (before === saving) return content;
+  }
+}
+
+async function readFile(project: string): Promise<JSONContent | undefined> {
   const notes = krakenOf(project, "notes");
   const isSaved = (await notes.list()).some(({ name }) => name === NOTES);
   // Before the `.kraken` folder, the notes were in the browser storage.
@@ -55,6 +70,10 @@ export async function readNotes(project: string): Promise<string> {
 /** Adds Markdown at the end. What the user wrote stays as it is. */
 export const addNotes = (project: string, markdown: string) => append(project, toNotes(markdown));
 
+/** Adds what the user said at the end, as plain text. */
+export const addWords = (project: string, text: string) =>
+  append(project, [{ type: "paragraph", content: [{ type: "text", text }] }]);
+
 const contentOf = async (project: string) =>
   (open.get(project)?.getJSON() ?? (await loadNotes(project)))?.content ?? [];
 
@@ -68,14 +87,17 @@ async function append(project: string, added: JSONContent[]): Promise<void> {
   const editor = open.get(project);
   if (editor) {
     if (editor.isEmpty) editor.commands.setContent(added, { emitUpdate: true });
-    else editor.commands.insertContentAt(editor.state.doc.content.size, added);
+    // The cursor of the user stays, and with it the place of what they say.
+    else editor.commands.insertContentAt(editor.state.doc.content.size, added, { updateSelection: false });
     return;
   }
-  const before = ((await loadNotes(project))?.content ?? []).slice();
-  // The empty line that the editor keeps at the end.
-  while (before.length > 0 && before[before.length - 1].type === "paragraph" && !before[before.length - 1].content)
-    before.pop();
-  await saveNotes(project, { type: "doc", content: [...before, ...added] });
+  await inTurn(async () => {
+    const before = ((await readFile(project))?.content ?? []).slice();
+    // The empty line that the editor keeps at the end.
+    while (before.length > 0 && before[before.length - 1].type === "paragraph" && !before[before.length - 1].content)
+      before.pop();
+    await writeFile(project, JSON.stringify({ type: "doc", content: [...before, ...added] }));
+  });
 }
 
 // A picture from the web would tell its server that the notes are open.

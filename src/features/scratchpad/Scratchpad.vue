@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef } from "vue";
+import { onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { Extension, type JSONContent } from "@tiptap/core";
 import { Placeholder } from "@tiptap/extensions";
+import { Selection } from "@tiptap/pm/state";
 import Suggestion from "@tiptap/suggestion";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import { beforeLeaving } from "../../lib/leaving";
 import SuggestionMenu from "../../ui/suggestions/SuggestionMenu.vue";
 import { useSuggestionMenu } from "../../ui/suggestions/use-suggestion-menu";
+import { createLiveWords } from "../voice/live-words";
+import { useDictation } from "../voice/use-dictation";
+import VoiceBar from "../voice/VoiceBar.vue";
+import VoiceButton from "../voice/VoiceButton.vue";
+import VoiceKraken from "../voice/VoiceKraken.vue";
+import VoiceProblem from "../voice/VoiceProblem.vue";
+import { countWords, isBusy, moodOf, useVoiceStore } from "../voice/voice-store";
 import { blockCommands } from "./commands";
-import { NOTE_EXTENSIONS, loadNotes, register, saveNotes } from "./notes";
+import { NOTE_EXTENSIONS, addWords, loadNotes, register, saveNotes } from "./notes";
 import TableTools from "./TableTools.vue";
 
 /** Give it a key per project. Each one has its own notes. */
-const { project } = defineProps<{ project: string }>();
+const { project, isShown } = defineProps<{ project: string; isShown: boolean }>();
 
 const STORE_DELAY = 400;
 const MENU_HEIGHT = 340;
@@ -27,6 +35,43 @@ const { items, activeIndex, isOpen, query, place, choose, optionsFor } = useSugg
 let timer: number | undefined;
 let isGone = false;
 let unregister = () => {};
+
+const voice = useVoiceStore();
+/** The same for each scratchpad of the project, so that one finds what another one began. */
+const voiceId = `notes:${project}`;
+/** For words that come when this scratchpad is gone. */
+const addLate = (text: string) =>
+  addWords(project, text).catch((reason) => Promise.reject(`Could not save your notes: ${String(reason)}`));
+const liveWords = createLiveWords(addLate, { isDocument: true });
+// Before the notes are saved for the last time below, so that the words that are ready are in them.
+const dictation = useDictation(voiceId, liveWords, editor, () => isShown);
+
+let hadFocus = false;
+/** Without a cursor of the user, what they say goes to the end. */
+function goToEnd() {
+  const current = editor.value;
+  if (!current || hadFocus) return;
+  // The empty line at the end comes with the first change of any kind.
+  current.view.dispatch(current.state.tr);
+  current.commands.setTextSelection(Selection.atEnd(current.state.doc).from);
+}
+// At once, before the button gives the notes the focus.
+watch(
+  () => !!dictation.value,
+  (isOn) => isOn && goToEnd(),
+  { flush: "sync" },
+);
+
+const focus = () => editor.value?.commands.focus();
+
+function handleEscape(event: KeyboardEvent) {
+  // The menu of the slash closes first.
+  if (voice.recording !== voiceId || isOpen.value) return;
+  // Else it would also stop the agent.
+  event.preventDefault();
+  event.stopPropagation();
+  voice.cancel(voiceId);
+}
 
 const SlashMenu = Extension.create({
   name: "slashMenu",
@@ -101,7 +146,9 @@ onMounted(async () => {
       ...NOTE_EXTENSIONS,
       Placeholder.configure({ placeholder: "Write anything. Press / for lists, code and more." }),
       SlashMenu,
+      liveWords.extension,
     ],
+    onFocus: () => void (hadFocus = true),
     editorProps: {
       attributes: { class: "notes", "aria-label": "Scratchpad", "aria-multiline": "true", role: "textbox" },
       handlePaste: (_, event) => addPictures(event.clipboardData?.files),
@@ -112,6 +159,8 @@ onMounted(async () => {
     },
   });
   unregister = register(project, editor.value);
+  // Something said before this scratchpad was here may still be coming.
+  if (dictation.value) goToEnd();
 });
 
 const forget = beforeLeaving(() => timer !== undefined && store());
@@ -125,12 +174,31 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="scratchpad" aria-label="Scratchpad">
-    <header class="header" data-tauri-drag-region><h2 class="title">Scratchpad</h2></header>
+  <section class="scratchpad" aria-label="Scratchpad" :data-dictation="voiceId" @keydown.esc.capture="handleEscape">
+    <header class="header" data-tauri-drag-region>
+      <h2 class="title">Scratchpad</h2>
+      <VoiceButton
+        v-if="editor"
+        :id="voiceId"
+        class="speak"
+        :class="{ recording: voice.recording === voiceId }"
+        small
+        @used="focus"
+      />
+    </header>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
     <div ref="area" class="content">
       <EditorContent v-if="editor" class="editor" :editor="editor" />
       <TableTools v-if="editor && area" :editor="editor" :area="area" />
+    </div>
+    <div v-if="dictation && (dictation.problem || isBusy(dictation))" class="voice">
+      <VoiceProblem v-if="dictation.problem" :id="voiceId" :dictation="dictation" @discarded="focus" />
+      <template v-if="isBusy(dictation)">
+        <VoiceKraken :mood="moodOf(dictation)" :words="countWords(dictation)" />
+        <div class="voice-row">
+          <VoiceBar :id="voiceId" :dictation="dictation" @used="focus" />
+        </div>
+      </template>
     </div>
     <input ref="picker" hidden type="file" accept="image/*" multiple @change="pickPictures" />
     <Teleport to="body">
@@ -163,7 +231,40 @@ onBeforeUnmount(() => {
   flex: none;
   align-items: center;
   height: var(--header-height);
-  padding-inline: var(--space-4);
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-inline: var(--space-4) var(--space-2);
+}
+
+/* Calm until the user is here. It can still take the focus. */
+.speak {
+  flex: none;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.scratchpad:is(:hover, :focus-within) .speak,
+.speak.recording {
+  opacity: 1;
+}
+
+.voice {
+  flex: none;
+}
+
+.voice-row {
+  display: flex;
+  padding: var(--space-1) var(--space-2) var(--space-2);
+}
+
+/* The sidebar can be narrower than the longest status. */
+.voice-row :deep(.status) {
+  display: block;
+  overflow: hidden;
+  line-height: var(--control-size);
+  text-overflow: ellipsis;
 }
 
 .title {
@@ -210,6 +311,10 @@ onBeforeUnmount(() => {
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
+}
+
+.content :deep(.notes:has(.live-word) p.is-editor-empty:first-child::before) {
+  content: none;
 }
 
 .content :deep(.notes > *) {

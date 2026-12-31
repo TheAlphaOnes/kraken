@@ -223,11 +223,13 @@ function findFile() {
   void sideApps.value?.findFile();
 }
 
-/** Starts in the chat that the user is in, from any view, or ends what records now. */
+/** Starts in the scratchpad or the chat that the user is in, from any view, or ends what records now. */
 function speak(event: KeyboardEvent) {
   const voice = useVoiceStore();
   if (event.repeat || document.querySelector("dialog[open]")) return;
   if (voice.recording) return voice.stop();
+  const notes = (event.target as Element).closest<HTMLElement>("[data-dictation]")?.dataset.dictation;
+  if (notes) return void voice.start(notes);
   const beside = isBeside(event.target as Element) && side.shown?.app === "chat" ? side.shown.target : undefined;
   const id = beside ?? chat.value?.id;
   if (!id) return showChat();

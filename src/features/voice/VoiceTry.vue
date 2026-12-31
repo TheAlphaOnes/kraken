@@ -33,7 +33,7 @@ function forget() {
   heard.value = new Map();
   written.value = [];
 }
-voice.writesTo(ID, { write: (text) => (written.value = [...written.value, text]), discard: forget });
+voice.writesTo(ID, { write: (text) => void (written.value = [...written.value, text]), discard: forget });
 watch(
   () => dictation.value?.turns,
   (turns) => {

@@ -160,7 +160,7 @@ defineExpose({
                 @open="store.showAgentBrowser(chat.id)"
                 @gone="chats.dropBrowser(chat.id)"
               />
-              <Scratchpad :key="openPath" class="notes" :project="openPath" />
+              <Scratchpad :key="openPath" class="notes" :project="openPath" :is-shown="isOpen && front === id" />
             </div>
             <ChangedFiles v-else-if="area === 'changes'" :agent="chat?.setup.agent" @ask="emit('message', [$event])" />
             <TerminalSessions v-else-if="area === 'terminal'" />
@@ -168,7 +168,12 @@ defineExpose({
             <DrawingSessions v-else-if="area === 'graph'" />
           </template>
         </template>
-        <Scratchpad v-else-if="id === NOTES && openPath && seen.has(id)" :key="openPath" :project="openPath" />
+        <Scratchpad
+          v-else-if="id === NOTES && openPath && seen.has(id)"
+          :key="openPath"
+          :project="openPath"
+          :is-shown="isOpen && front === id"
+        />
         <SideSpace
           v-else-if="byId.get(id) && seen.has(id)"
           :space="byId.get(id)!"

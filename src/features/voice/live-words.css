@@ -1,0 +1,28 @@
+/* Heard, but not in the text yet. */
+.live-word {
+  color: var(--text-secondary);
+  animation: live-word 0.22s var(--ease-out) backwards;
+}
+
+/* The sentence is over, and its clean text comes. */
+.live-word.over {
+  color: var(--text-tertiary);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.ProseMirror .said {
+  animation: said 0.36s var(--ease-out);
+}
+
+@keyframes live-word {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+
+@keyframes said {
+  from {
+    color: var(--accent-text);
+  }
+}

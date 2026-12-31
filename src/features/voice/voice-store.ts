@@ -5,7 +5,7 @@ import { voiceApi, type Say, type VoiceFailure } from "./api";
 import { Ear, loudnessOf, tonesOf, toPcm, toWav } from "./ear";
 import { openMicrophone, type Microphone } from "./microphone";
 
-/** About one sentence. It goes when its text is in the message box. */
+/** About one sentence. It goes when its text is written. */
 export interface Turn {
   id: number;
   /** Kept until it is written, so that nothing has to be said again. */
@@ -20,7 +20,7 @@ export interface Turn {
   isMissed: boolean;
 }
 
-/** What the user says for one message box. */
+/** What the user says for one text field: a message box or a scratchpad. */
 export interface Dictation {
   isRecording: boolean;
   /** The microphone opens. The system may ask the user first. */
@@ -28,7 +28,7 @@ export interface Dictation {
   /** When the recording began. */
   startedAt: number;
   hasSpoken: boolean;
-  /** Not in the message box yet, in the order in which they were said. */
+  /** Not in the field yet, in the order in which they were said. */
   turns: Turn[];
   /** Why the words do not come while the user speaks, but only after each pause. */
   notLive: string | null;
@@ -36,9 +36,10 @@ export interface Dictation {
   problem: { message: string; needsKey: boolean } | null;
 }
 
-/** The message box. */
+/** The text field. */
 export interface Writer {
-  write: (text: string) => void;
+  /** A promise when the field is gone and the text goes to a file. */
+  write: (text: string) => void | Promise<void>;
   /** Takes out what this dictation wrote. */
   discard: () => void;
 }
@@ -64,7 +65,7 @@ export const countWords = ({ turns }: Dictation) => turns.reduce((sum, { words }
 const levelOf = (samples: Float32Array) =>
   Math.max(0, Math.min(1, (20 * Math.log10(loudnessOf(samples) + 1e-6) + 50) / 38));
 
-/** One microphone for all message boxes. What was said outlives its box, so that a change of the chat loses nothing. */
+/** One microphone for all fields. What was said outlives its field, so that a change of the chat loses nothing. */
 export const useVoiceStore = defineStore("voice", () => {
   const settings = useSettingsStore();
   /** Only that there is one. The key itself is in the keychain, and asking there can ask the user for a password. */
@@ -73,7 +74,7 @@ export const useVoiceStore = defineStore("voice", () => {
   const isSettingUp = shallowRef(false);
 
   const dictations = shallowReactive(new Map<string, Dictation>());
-  /** Where the words go. The message box tells it while it is there. */
+  /** Where the words go. The field tells it while it is there. */
   const writers = new Map<string, Writer>();
   /** Those that write now, one turn after the other, so that the sentences keep their order. */
   const writing = new Set<string>();
@@ -241,7 +242,7 @@ export const useVoiceStore = defineStore("voice", () => {
     if (one && !one.isRecording && !one.isStarting && one.turns.length === 0 && !one.problem) dictations.delete(id);
   }
 
-  /** Puts all turns into the message box that are ready, from the first on. */
+  /** Writes all turns that are ready, from the first on. */
   async function write(id: string): Promise<void> {
     if (writing.has(id)) return;
     writing.add(id);
@@ -255,7 +256,12 @@ export const useVoiceStore = defineStore("voice", () => {
           // Thrown away meanwhile.
           if (dictations.get(id)?.turns[0]?.id !== turn.id) continue;
         }
-        if (text) writers.get(id)?.write(text);
+        const written = text ? writers.get(id)?.write(text) : undefined;
+        if (written) {
+          await written;
+          if (dictations.get(id)?.turns[0]?.id !== turn.id) continue;
+          change(id, { problem: null });
+        }
         change(id, { turns: dictations.get(id)!.turns.slice(1) });
       }
     } catch (reason) {
@@ -283,6 +289,9 @@ export const useVoiceStore = defineStore("voice", () => {
     start,
     stop,
     cancel,
-    retry: (id: string) => void write(id),
+    retry: (id: string) => {
+      change(id, { problem: null });
+      void write(id);
+    },
   };
 });

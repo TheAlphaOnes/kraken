@@ -130,7 +130,10 @@ function removeWord(gone: string) {
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
 
     <template v-if="voice.hasKey">
-      <SettingRow title="Shortcut" description="Starts from any view, and finishes. You can also hold the microphone.">
+      <SettingRow
+        title="Shortcut"
+        description="Speaks into the scratchpad when you are in it, else into the chat. Press again to finish, or hold the microphone."
+      >
         <kbd class="keys">{{ shortcutLabel("D", { shift: true }) }}</kbd>
       </SettingRow>
       <SettingRow title="I speak" description="Naming the language helps with short messages.">

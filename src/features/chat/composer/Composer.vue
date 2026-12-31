@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
+import { computed, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import MentionNode from "@tiptap/extension-mention";
@@ -13,16 +13,17 @@ import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
 import { leavesFocus } from "../../../ui/beside";
-import Button from "../../../ui/Button.vue";
 import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
 import { useAgentsStore, type Setup } from "../agents/agents-store";
 import VoiceButton from "../../voice/VoiceButton.vue";
 import { createLiveWords } from "../../voice/live-words";
+import { useDictation } from "../../voice/use-dictation";
 import { countWords, isBusy, moodOf, useVoiceStore } from "../../voice/voice-store";
 import VoiceBar from "../../voice/VoiceBar.vue";
 import VoiceKraken from "../../voice/VoiceKraken.vue";
+import VoiceProblem from "../../voice/VoiceProblem.vue";
 import AttachmentList from "../AttachmentList.vue";
 import {
   attachmentFromFile,
@@ -172,15 +173,8 @@ watchEffect(() => {
 
 /** What the user says shows at the cursor. It goes to the unsent message when the box is gone. */
 const voice = useVoiceStore();
-const dictation = computed(() => voice.dictationOf(chatId));
-voice.writesTo(chatId, liveWords.writer);
-watch([() => dictation.value?.turns, editor], ([turns]) => liveWords.show(turns ?? []));
-watch(
-  () => !dictation.value,
-  (isOver) => isOver && liveWords.end(),
-);
-// Nobody would see that it still records. What was said goes to the unsent message.
-onBeforeUnmount(() => voice.recording === chatId && voice.stop());
+// When the box is gone, the recording stops.
+const dictation = useDictation(chatId, liveWords, editor);
 /** The user sent it while they still spoke. It goes out when all of it is written. */
 const sendsWhenWritten = shallowRef(false);
 watch(dictation, (now) => {
@@ -376,14 +370,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
       </div>
       <IconButton small :icon="X" label="Hide" @click="attachProblems = []" />
     </div>
-    <div v-if="dictation?.problem" class="attach-problem" role="alert">
-      <p>{{ dictation.problem.message }}</p>
-      <span class="ways">
-        <Button v-if="dictation.problem.needsKey" @click="voice.isSettingUp = true">Open settings</Button>
-        <Button v-else-if="dictation.turns.length > 0" @click="voice.retry(chatId)">Try again</Button>
-        <IconButton small :icon="X" label="Discard" @click="(voice.cancel(chatId), focus())" />
-      </span>
-    </div>
+    <VoiceProblem v-if="dictation?.problem" :id="chatId" :dictation="dictation" @discarded="focus" />
     <EditorContent class="editor" :editor="editor" />
     <VoiceKraken v-if="dictation && isBusy(dictation)" :mood="moodOf(dictation)" :words="countWords(dictation)" />
     <div v-if="dictation && isBusy(dictation)" class="row">
@@ -515,14 +502,6 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   overflow-wrap: anywhere;
 }
 
-.ways {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-primary);
-}
-
 .attach-problem p {
   margin: 0;
 }
@@ -542,35 +521,6 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
 
 .editor :deep(p) {
   margin: 0;
-}
-
-/* Heard, but not in the message yet. */
-.editor :deep(.live-word) {
-  color: var(--text-secondary);
-  animation: arrive 0.22s var(--ease-out) backwards;
-}
-
-/* The sentence is over, and its clean text comes. */
-.editor :deep(.live-word.over) {
-  color: var(--text-tertiary);
-  transition: color var(--duration-fast) var(--ease-out);
-}
-
-.editor :deep(.said) {
-  animation: settle 0.36s var(--ease-out);
-}
-
-@keyframes arrive {
-  from {
-    opacity: 0;
-    filter: blur(3px);
-  }
-}
-
-@keyframes settle {
-  from {
-    color: var(--accent-text);
-  }
 }
 
 .editor:has(:deep(.live-word)) :deep(p.is-editor-empty:first-child::before) {
