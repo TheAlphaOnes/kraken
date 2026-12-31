@@ -25,8 +25,13 @@ const SIZE = 32;
 /** With less room it stays away. */
 const LEAST_ROOM = 40;
 const STEP = 8;
+/** Distance in pixels per walk frame while running between places. */
+const RUN_STEP = 20;
 /** How fast it walks from one place to another, in pixels per second. */
 const PACE = 240;
+/** Angle margin in radians before switching direction, so a moving target does not flicker the pose. */
+const HYSTERESIS = (6 * Math.PI) / 180;
+const SECTOR = Math.PI / 4;
 /** How far the pointer moves before a press carries the cat, and is not a stroke. */
 const GRIP = 4;
 
@@ -65,6 +70,26 @@ const POSES = {
     [1, 2],
     [1, 3],
   ],
+  upright: [
+    [0, 2],
+    [0, 3],
+  ],
+  upleft: [
+    [1, 0],
+    [1, 1],
+  ],
+  down: [
+    [6, 3],
+    [7, 2],
+  ],
+  downright: [
+    [5, 1],
+    [5, 2],
+  ],
+  downleft: [
+    [5, 3],
+    [6, 1],
+  ],
   /** Its legs hang down. */
   hang: [
     [6, 3],
@@ -72,6 +97,9 @@ const POSES = {
   ],
 } as const;
 type Pose = keyof typeof POSES;
+
+/** Clockwise from right (0 radians), matching `Math.atan2(dy, dx)`. */
+const DIRECTIONS: readonly Pose[] = ["right", "downright", "down", "downleft", "left", "upleft", "up", "upright"];
 
 const settings = useSettingsStore();
 const { catPlace: home } = storeToRefs(settings);
@@ -196,27 +224,65 @@ function* fallTo(floor: () => number): Act {
   yield* hold("yawn", 160);
 }
 
-/** Straight down, then on its feet, and up when the place is higher. `spot` is where it stops there. */
-function* travelTo(place: CatPlace, spot?: number): Act {
+function directionFor(dx: number, dy: number, current: number | null): number {
+  const angle = Math.atan2(dy, dx);
+  if (current !== null) {
+    const delta = Math.atan2(Math.sin(angle - current * SECTOR), Math.cos(angle - current * SECTOR));
+    if (Math.abs(delta) <= SECTOR / 2 + HYSTERESIS) return current;
+  }
+  return ((Math.round(angle / SECTOR) % 8) + 8) % 8;
+}
+
+/** Runs along the straight line to `end` at `PACE`, updating the angle as a moving target shifts. */
+function* runTo(end: () => { x: number; y: number }): Act {
+  const start = whereNow();
+  if (!start) return;
+  let { x, y } = start;
+  let direction: number | null = null;
+  let traveled = 0;
+  let last = performance.now();
+  while (true) {
+    const now = performance.now();
+    // Clamped so a hidden tab or frame pause does not jump the cat across the window.
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+    last = now;
+    const target = end();
+    const dx = target.x - x;
+    const dy = target.y - y;
+    const remaining = Math.hypot(dx, dy);
+    if (remaining < 1) break;
+    // Avoids a one-frame sideways twitch from subpixel rounding right as it lands.
+    if (remaining >= 4 || direction === null) direction = directionFor(dx, dy, direction);
+    pose.value = DIRECTIONS[direction];
+    const step = PACE * dt;
+    if (remaining <= step) {
+      air.value = target;
+      return;
+    }
+    x += (dx / remaining) * step;
+    y += (dy / remaining) * step;
+    traveled += step;
+    air.value = { x, y };
+    frame.value = Math.floor(traveled / RUN_STEP);
+    yield 0;
+  }
+  if (air.value) air.value = end();
+}
+
+/** Straight down first after a drop, then along the straight line to `place`. `spot` is where it stops there. */
+function* travelTo(place: CatPlace, spot?: number, afterDrop = false): Act {
   const from = whereNow();
   const left = cornerAt(place, 0);
   if (!from || !left) return;
   heading = place;
   const goal = within(spot ?? from.x - left.x, farthest(place));
   const corner = () => cornerAt(place, goal) ?? { x: left.x + goal, y: left.y };
-  if (left.y >= from.y) yield* fallTo(() => corner().y);
-  // Below all places there is only the edge of the window.
-  else if (air.value) yield* fallTo(() => window.innerHeight - SIZE);
-  const { x, y } = whereNow() ?? from;
-  const way = corner().x - x;
-  if (Math.abs(way) >= 1) {
-    pose.value = way < 0 ? "left" : "right";
-    yield* glideTo(() => ({ x: corner().x, y }), (Math.abs(way) / PACE) * 1000);
+  if (afterDrop) {
+    if (left.y >= from.y) yield* fallTo(() => corner().y);
+    // Below all places there is only the edge of the window.
+    else yield* fallTo(() => window.innerHeight - SIZE);
   }
-  if (y - corner().y >= 1) {
-    pose.value = "up";
-    yield* glideTo(corner, Math.max(200, (y - corner().y) * 3), (part) => 1 - (1 - part) ** 2);
-  }
+  yield* runTo(corner);
   land(place, goal);
   heading = null;
   yield* hold("sit", 300);
@@ -382,7 +448,7 @@ function handlePress(event: PointerEvent) {
     if (isMotionOff()) {
       land(place, air.value.x - (cornerAt(place, 0)?.x ?? 0));
       standStill();
-    } else begin(inOrder(() => travelTo(place), moodAct));
+    } else begin(inOrder(() => travelTo(place, undefined, true), moodAct));
   };
   letGo = () => {
     window.removeEventListener("pointermove", move);
