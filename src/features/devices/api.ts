@@ -4,21 +4,26 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export interface Device {
   id: string;
   name: string;
-  /** Such as "iOS 26.5". */
+  /** Such as "iOS 26.5" or "Android 16". */
   system: string;
+  platform: "ios" | "android";
   isOn: boolean;
 }
 
-/** What the page can show: the simulators, or what is missing before there can be any. */
+/**
+ * What the page can show: the simulators and emulators, or what is missing before there can be any. `noXcode` means
+ * that there is neither Xcode nor an Android SDK, and `problems` why one of the two is not listed.
+ */
 export type Found =
-  | { kind: "devices"; devices: Device[] }
+  | { kind: "devices"; devices: Device[]; problems: string[] }
   | { kind: "noXcode" }
   | { kind: "noNode" }
   | { kind: "noHub"; command: string };
 
 export type Phase = "begin" | "move" | "end";
 
-export type Button = "home" | "app_switcher" | "lock";
+/** Only Android has `back`. */
+export type Button = "home" | "app_switcher" | "lock" | "back";
 
 export type Orientation = "portrait" | "landscape_left" | "portrait_upside_down" | "landscape_right";
 
@@ -26,13 +31,19 @@ export type Say =
   | { kind: "touch"; phase: Phase; x: number; y: number }
   | { kind: "button"; button: Button }
   | { kind: "key"; down: boolean; usage: number; key?: string; shifted?: boolean }
-  | { kind: "turn"; orientation: Orientation };
+  | { kind: "turn"; orientation: Orientation }
+  // Only for an emulator, which takes no `key`.
+  | { kind: "text"; text: string }
+  | { kind: "keycode"; down: boolean; keycode: number; meta?: number }
+  | { kind: "refresh" };
 
 /** What the page hears beside the pictures. Width and height are of the picture itself. */
 export type Told =
-  { kind: "config"; width: number; height: number; orientation: Orientation } | { kind: "failed"; message: string };
+  | { kind: "config"; width: number; height: number; orientation: Orientation; video: boolean }
+  | { kind: "problem"; message: string }
+  | { kind: "failed"; message: string };
 
-/** A raw picture is a JPEG; anything else is what Rust tells about the screen. */
+/** A raw message is a JPEG, or with `video` a piece of H.264; anything else is what Rust tells about the screen. */
 export type ScreenMessage = ArrayBuffer | Told;
 
 export const deviceApi = {

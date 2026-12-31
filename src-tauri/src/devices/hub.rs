@@ -1,8 +1,8 @@
-//! Runs `expo-device-hub`, which reads the screen of a simulator and gives it touches and keys. It runs only while a
-//! screen is open, listens only on this computer, and only Rust knows its token.
+//! Runs `expo-device-hub`, which reads the screen of a simulator or an emulator and gives it touches and keys. It
+//! runs only while a screen is open, listens only on this computer, and only Rust knows its token.
 
 use std::{
-    fs,
+    env, fs,
     io::{BufRead, BufReader, Read},
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
@@ -88,11 +88,11 @@ pub fn install_command(folder: &Path) -> Result<String, String> {
 }
 
 /// Starts the hub when it does not run yet.
-pub fn enter(folder: &Path, developer: &Path) -> Result<Guest, String> {
+pub fn enter(folder: &Path, developer: Option<&Path>, sdk: Option<&Path>) -> Result<Guest, String> {
     let mut place = place()?;
     let is_over = |hub: &mut Hub| !matches!(hub.child.try_wait(), Ok(None));
     if place.hub.as_mut().is_none_or(is_over) {
-        place.hub = Some(start(folder, developer)?);
+        place.hub = Some(start(folder, developer, sdk)?);
     }
     let hub = place.hub.as_ref().ok_or("The simulators could not be reached.")?;
     let guest = Guest { port: hub.port, token: hub.token.clone() };
@@ -101,7 +101,7 @@ pub fn enter(folder: &Path, developer: &Path) -> Result<Guest, String> {
     Ok(guest)
 }
 
-fn start(folder: &Path, developer: &Path) -> Result<Hub, String> {
+fn start(folder: &Path, developer: Option<&Path>, sdk: Option<&Path>) -> Result<Hub, String> {
     let node = environment::find("node").ok_or("Node.js was not found.")?;
     let failed = |error: std::io::Error| format!("{PACKAGE} could not be started. {error}");
     // Free now. When another program takes it first, the start fails and can be tried again.
@@ -110,16 +110,32 @@ fn start(folder: &Path, developer: &Path) -> Result<Hub, String> {
     command
         .args(["--import", END_WITH_APP])
         .arg(program(folder))
-        .args(["--platform", "ios", "--host", "127.0.0.1", "--port", &port.to_string(), "--require-token"])
+        .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--require-token"])
         .args(["--hide-sidebar", "--hide-boot-device", "--max-dimension", "1400", "--mjpeg-quality", "0.8"])
+        // Its other source of Android pictures needs an ffmpeg with libx264.
+        .args(["--stream-source", "scrcpy"])
         .current_dir(folder)
         .env_clear()
         .envs(environment::variables())
-        .env("DEVELOPER_DIR", developer)
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(developer) = developer {
+        command.env("DEVELOPER_DIR", developer);
+    }
+    if let Some(sdk) = sdk {
+        // It calls `adb` and `emulator` by their names.
+        let path = environment::variables().get("PATH").cloned().unwrap_or_default();
+        let folders = [sdk.join("platform-tools"), sdk.join("emulator")].into_iter().chain(env::split_paths(&path));
+        match env::join_paths(folders) {
+            Ok(path) => {
+                command.env("PATH", path);
+            }
+            Err(error) => eprintln!("could not put the Android SDK on the path of the hub: {error}"),
+        }
+        command.env("ANDROID_HOME", sdk);
+    }
     let mut child = command.spawn().map_err(failed)?;
 
     // Both are read to their end, because a full pipe would stop it.

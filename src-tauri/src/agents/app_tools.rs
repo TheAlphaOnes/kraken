@@ -1,5 +1,5 @@
 //! What an agent can do in the app itself: draw, take notes, show something to the user, prepare a command,
-//! and use the iOS simulators. The page does the work, because the drawings, the sidebar, the terminals
+//! and use the iOS simulators and Android emulators. The page does the work, because the drawings, the sidebar, the terminals
 //! and the simulators are there. Rust checks and waits. None of these tools asks the user, so none may run
 //! or change anything outside `.kraken` on this computer, and the simulator tools only work in the simulator.
 //! Those of `app_tasks.rs` run commands, and ask by themselves.
@@ -55,8 +55,8 @@ pub const ALL: [&str; 18] = [
 
 /// Shorter than any agent waits for a tool.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// Starting a simulator can take a minute, and its first picture a moment more. A long text goes key by key.
-const SIMULATOR_PATIENCE: Duration = Duration::from_secs(240);
+/// Starting an emulator can take four minutes, and its first picture more than one. A long text goes key by key.
+const SIMULATOR_PATIENCE: Duration = Duration::from_secs(400);
 const LONGEST_COMMAND: usize = 4000;
 /// The keys that the simulator can press by name. Keep in step with `keys.ts`.
 const KEYS: [&str; 8] = ["return", "delete", "tab", "escape", "up", "down", "left", "right"];
@@ -134,21 +134,23 @@ pub fn add_simulator_note(prompt: &mut Prompt) -> bool {
     }
     let note = if prompt.uses_simulator {
         format!(
-            "The user lets agents use the simulator of this Mac. The iOS simulators live in the right sidebar beside the chat, \
-             where the user can watch them. Use these tools when a task is about an app on an iPhone or iPad simulator:\n\
-             - {SIMULATOR_LIST} lists the simulators of this Mac, with their names, ids, iOS versions and whether each runs. \
-             It also says what is missing when Xcode, Node.js or the simulator helper is not installed.\n\
-             - {SIMULATOR_OPEN} opens a simulator beside the chat, starts it when it is off, and waits until it shows its screen. \
-             Name it by its name or id, or leave it out for one that runs. It can take a minute when the simulator starts.\n\
+            "The user lets agents use the simulator of this Mac. The iOS simulators and Android emulators live in the right \
+             sidebar beside the chat, where the user can watch them. Use these tools when a task is about an app on an iPhone, \
+             iPad or Android device; they work with an iOS simulator or Android emulator:\n\
+             - {SIMULATOR_LIST} lists those of this Mac, with their platforms, names, ids, versions and whether each runs. \
+             It also says what is missing when Xcode, the Android SDK, Node.js or the simulator helper is not installed.\n\
+             - {SIMULATOR_OPEN} opens one beside the chat, starts it when it is off, and waits until it shows its screen. \
+             Name it by its name or id, or leave it out for one that runs. It can take a few minutes when it starts.\n\
              - {SIMULATOR_SCREENSHOT} gives you a picture of its screen, with its size in pixels. Look at it before you act, \
              and again after the screen changes.\n\
              - {SIMULATOR_TAP} taps at x and y, in pixels of the last screenshot: x from the left, y from the top. \
              {SIMULATOR_SWIPE} drags from one place to another. {SIMULATOR_TYPE} types text into the field that has the focus; \
              tap the field first. It also presses a key, such as return or delete. \
-             {SIMULATOR_LAUNCH} opens a URL or starts an app by its bundle id. {SIMULATOR_BUTTON} presses home, app_switcher or lock. {SIMULATOR_ROTATE} turns the screen.\n\
+             {SIMULATOR_LAUNCH} opens a URL or starts an app by its bundle id or Android package name. \
+             {SIMULATOR_BUTTON} presses home, app_switcher, lock or, on Android, back. {SIMULATOR_ROTATE} turns the screen.\n\
              - {SIMULATOR_CLOSE} closes the screen beside the chat, and leaves the simulator on.\n\
-             These tools work only in the simulator, and never change the files of this computer. If Xcode, Node.js or the \
-             simulator helper is missing, tell the user."
+             These tools work only in the simulator or emulator, and never change the files of this computer. If Xcode, the \
+             Android SDK, Node.js or the simulator helper is missing, tell the user."
         )
     } else {
         "The user turned off agents using the simulator in the settings. Do not use the simulator tools.".to_owned()
@@ -299,33 +301,33 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_LIST,
-            "description": "Lists the iOS simulators of this Mac: their names, ids, iOS versions and whether each runs. \
-                Also says what is missing when Xcode, Node.js or the simulator helper is not installed.",
+            "description": "Lists each iOS simulator and Android emulator of this Mac: its platform, name, id, version and whether it runs. \
+                Also says what is missing when Xcode, the Android SDK, Node.js or the simulator helper is not installed.",
             "inputSchema": picture.clone(),
             "annotations": { "readOnlyHint": true },
         }),
         json!({
             "name": SIMULATOR_OPEN,
-            "description": "Opens an iOS simulator in the right sidebar beside the chat so that you and the user can see it, \
-                and starts it when it is off. Returns the size of its screen in pixels. It can take a minute when a simulator starts.",
+            "description": "Opens an iOS simulator or Android emulator in the right sidebar beside the chat so that you and the user \
+                can see it, and starts it when it is off. Returns the size of its screen in pixels. It can take a few minutes when it starts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "device": text("The name or id of the simulator, such as “iPhone 17”. Leave it out for one that is running, or the first."),
+                    "device": text("The name or id of the iOS simulator or Android emulator, such as “iPhone 17”. Leave it out for one that is running, or the first."),
                 },
                 "additionalProperties": false,
             },
         }),
         json!({
             "name": SIMULATOR_SCREENSHOT,
-            "description": "Takes a picture of the open simulator's screen, after it stands still, and returns it to you with its size in pixels. \
+            "description": "Takes a picture of the screen of the open iOS simulator or Android emulator, after it stands still, and returns it to you with its size in pixels. \
                 Look at it before you tap and after the screen changes. Tap and swipe use its pixels.",
             "inputSchema": picture.clone(),
             "annotations": { "readOnlyHint": true },
         }),
         json!({
             "name": SIMULATOR_TAP,
-            "description": "Taps the screen of the open simulator at x and y, in pixels of the picture from app_simulator_screenshot: \
+            "description": "Taps the screen of the open iOS simulator or Android emulator at x and y, in pixels of the picture from app_simulator_screenshot: \
                 x from the left, y from the top.",
             "inputSchema": {
                 "type": "object",
@@ -339,7 +341,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_SWIPE,
-            "description": "Drags across the screen of the open simulator, from one place to another, in pixels of the picture from app_simulator_screenshot.",
+            "description": "Drags across the screen of the open iOS simulator or Android emulator, from one place to another, in pixels of the picture from app_simulator_screenshot.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -355,7 +357,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_TYPE,
-            "description": "Types text into the field of the open simulator that has the focus, or presses a key. Give either text \
+            "description": "Types text into the field of the open iOS simulator or Android emulator that has the focus, or presses a key. Give either text \
                 or key. Tap the field first. Text takes letters, digits, punctuation, spaces and new lines; not emoji or other scripts. \
                 It cannot tell whether the field took it, so check with app_simulator_screenshot.",
             "inputSchema": {
@@ -370,11 +372,11 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_BUTTON,
-            "description": "Presses a button of the open simulator.",
+            "description": "Presses a button of the open iOS simulator or Android emulator.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "button": { "type": "string", "enum": ["home", "app_switcher", "lock"], "description": "home is the Home button, app_switcher shows the open apps, and lock locks the screen." },
+                    "button": { "type": "string", "enum": ["home", "app_switcher", "lock", "back"], "description": "home is the Home button, app_switcher shows the open apps, lock locks the screen, and back is Android's Back button, which iOS does not have." },
                 },
                 "required": ["button"],
                 "additionalProperties": false,
@@ -382,7 +384,7 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_ROTATE,
-            "description": "Turns the screen of the open simulator. Leave out orientation to turn between portrait and landscape.",
+            "description": "Turns the screen of the open iOS simulator or Android emulator. Leave out orientation to turn between portrait and landscape.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -393,19 +395,19 @@ pub fn list() -> Vec<Value> {
         }),
         json!({
             "name": SIMULATOR_LAUNCH,
-            "description": "Opens a URL or starts an app in the open simulator. Give either url or bundleId.",
+            "description": "Opens a URL or starts an app in the open iOS simulator or Android emulator. Give either url or bundleId.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "url": text("An http or https address, or a link with the scheme of an app, such as myapp://settings. Not file:."),
-                    "bundleId": text("The bundle id of an installed app, such as com.apple.Preferences."),
+                    "bundleId": text("The bundle id of an installed iOS app, such as com.apple.Preferences, or the package name of an Android app, such as com.android.settings."),
                 },
                 "additionalProperties": false,
             },
         }),
         json!({
             "name": SIMULATOR_CLOSE,
-            "description": "Closes the simulator screen beside the chat. The simulator stays on.",
+            "description": "Closes the screen of the iOS simulator or Android emulator beside the chat. It stays on.",
             "inputSchema": picture,
         }),
     ]

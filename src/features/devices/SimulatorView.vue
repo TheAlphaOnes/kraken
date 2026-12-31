@@ -11,7 +11,7 @@ import type { Device } from "./api";
 import DeviceScreen from "./DeviceScreen.vue";
 import { useDevicesStore } from "./devices-store";
 
-/** The iOS simulators of the computer, in the right sidebar, with their live screens. */
+/** The iOS simulators and Android emulators of the computer, in the right sidebar, with their live screens. */
 const { isVisible } = defineProps<{ isVisible: boolean }>();
 const emit = defineEmits<{ picture: [file: File] }>();
 
@@ -31,10 +31,15 @@ function busyOf(id: string) {
   return what ? (what === "start" ? "Starting…" : "Stopping…") : null;
 }
 
+const problems = computed(() => (store.found?.kind === "devices" ? store.found.problems : []));
+/** Rust lists iOS first. The headings only stand there when there are both. */
+const hasBoth = computed(() => new Set(devices.value.map((device) => device.platform)).size > 1);
+
 const items = computed(() =>
   devices.value.map((device) => ({
     id: device.id,
     title: device.name,
+    group: hasBoth.value ? (device.platform === "ios" ? "iOS" : "Android") : undefined,
     detail: busyOf(device.id) ?? (device.isOn ? `${device.system} · On` : device.system),
   })),
 );
@@ -101,7 +106,7 @@ onBeforeUnmount(() => (isHere = false));
       title="Simulator"
       :items="items"
       :active-id="null"
-      empty-text="No iOS simulators are installed in Xcode."
+      empty-text="No iOS simulators or Android emulators are set up. Add one in Xcode or Android Studio."
       @select="select"
     >
       <template #detail="{ item }">
@@ -119,7 +124,10 @@ onBeforeUnmount(() => (isHere = false));
     </SessionList>
 
     <div v-else-if="store.found?.kind === 'noXcode'" class="note">
-      <p>Xcode is needed to run iOS simulators.</p>
+      <p>
+        Install Xcode for iOS simulators, or Android Studio with its SDK and emulator for Android emulators. Set
+        ANDROID_HOME when the SDK is not in its usual place.
+      </p>
       <Button :disabled="store.isLoading" @click="store.look()">Check again</Button>
     </div>
     <div v-else-if="store.found?.kind === 'noNode'" class="note">
@@ -148,11 +156,12 @@ onBeforeUnmount(() => (isHere = false));
     <p v-for="failure in failures" :key="failure.id" class="problem" role="alert">
       {{ failure.name }}: {{ failure.reason }}
     </p>
+    <p v-for="reason in problems" :key="reason" class="problem" role="alert">{{ reason }}</p>
 
     <ConfirmDialog
       v-if="stopping"
       :title="`Stop ${stopping.name}?`"
-      confirm-label="Stop simulator"
+      :confirm-label="stopping.platform === 'ios' ? 'Stop simulator' : 'Stop emulator'"
       is-danger
       @confirm="stop(stopping)"
       @cancel="stopping = null"
@@ -228,6 +237,7 @@ onBeforeUnmount(() => (isHere = false));
 }
 
 .problem {
+  white-space: pre-line;
   margin: 0;
   padding: var(--space-2) var(--space-4) 0;
   color: var(--text-danger);

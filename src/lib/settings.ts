@@ -62,7 +62,7 @@ export interface Settings {
   goesOnAfterLimits: boolean;
   /** Agents draw the architecture before they build, and keep the drawing up to date. */
   drawsArchitectureFirst: boolean;
-  /** Agents open, see and control iOS simulators beside the chat. */
+  /** Agents open, see and control iOS simulators and Android emulators beside the chat. */
   agentsUseSimulator: boolean;
   /** Each chat has a right sidebar of its own width. Off, all have the same. */
   sizesSidebarPerChat: boolean;

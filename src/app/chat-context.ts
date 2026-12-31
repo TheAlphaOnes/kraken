@@ -73,9 +73,9 @@ const APPS: { id: string; label: string; note: string; use: () => string }[] = [
   {
     id: "simulator",
     label: "Simulator",
-    note: "Open, see and control an iOS simulator",
+    note: "Open, see and control an iOS simulator or Android emulator",
     use: () =>
-      "With “Simulator” I mean the iOS simulators of this Mac in KrakenCode. app_simulator_list lists them, app_simulator_open opens one beside the chat, app_simulator_screenshot shows you its screen, and the other app_simulator_ tools tap, swipe, type, press its buttons, open links and apps, and rotate it.",
+      "With “Simulator” I mean the iOS simulators and Android emulators of this Mac in KrakenCode. app_simulator_list lists them, app_simulator_open opens one beside the chat, app_simulator_screenshot shows you its screen, and the other app_simulator_ tools tap, swipe, type, press its buttons, open links and apps, and rotate it.",
   },
 ];
 

@@ -2,7 +2,8 @@ import { defineStore } from "pinia";
 import { computed, shallowRef } from "vue";
 import { deviceApi, type Device, type Found, type Orientation, type Say, type ScreenMessage } from "./api";
 import { base64Of, geometryOf, jpegSize, looksAlike, uprightJpeg, type Geometry, type ScreenConfig } from "./geometry";
-import { charKey } from "./keys";
+import { charKey, isAndroidChar, keycodeOf, NAMED_KEYS, usageOf } from "./keys";
+import { openVideo, type Video } from "./video";
 
 const BOOT_TIME = 90_000;
 const POLL_TIME = 700;
@@ -15,11 +16,13 @@ const SETTLE_LIMIT = 3_000;
 /** So long after an agent used a simulator, stopping it asks first. */
 const RECENT_USE = 5 * 60_000;
 const LONGEST_TEXT = 2_000;
+/** Without a picture from the video of an emulator for this long, none will come. */
+const FIRST_PICTURE_TIME = 15_000;
 const SHIFT = 225;
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-/** The iOS simulators of this computer, and the live screen of the one that is open. */
+/** The iOS simulators and Android emulators of this computer, and the live screen of the one that is open. */
 export const useDevicesStore = defineStore("devices", () => {
   const found = shallowRef<Found | null>(null);
   const isLoading = shallowRef(false);
@@ -33,6 +36,8 @@ export const useDevicesStore = defineStore("devices", () => {
   const rawSize = shallowRef<{ width: number; height: number } | null>(null);
   /** The picture that the page shows, as an object URL. */
   const picture = shallowRef<string | null>(null);
+  /** In place of `picture` for an emulator: the canvas of its video, once there is a picture on it. */
+  const canvas = shallowRef<HTMLCanvasElement | null>(null);
   const isReady = shallowRef(false);
   const isConnecting = shallowRef(false);
   const screenProblem = shallowRef<string | null>(null);
@@ -43,6 +48,8 @@ export const useDevicesStore = defineStore("devices", () => {
   let screenId: number | null = null;
   let generation = 0;
   let latest: ArrayBuffer | null = null;
+  let video: Video | null = null;
+  let firstPictureTimer: number | undefined;
   let latestAt = 0;
   let lastInputAt = 0;
   let needsDrawn = false;
@@ -62,6 +69,7 @@ export const useDevicesStore = defineStore("devices", () => {
   const agentUses = new Map<string, Map<string, { at: number; isWorking: () => boolean }>>();
   let typing: Promise<unknown> = Promise.resolve();
 
+  const isAndroid = computed(() => shown.value?.platform === "android");
   const devices = computed<Device[]>(() => (found.value?.kind === "devices" ? found.value.devices : []));
   const geometry = computed<Geometry | null>(() => {
     const current = config.value;
@@ -71,6 +79,7 @@ export const useDevicesStore = defineStore("devices", () => {
       width: size?.width ?? current.width,
       height: size?.height ?? current.height,
       orientation: current.orientation,
+      video: current.video,
     });
   });
 
@@ -143,8 +152,10 @@ export const useDevicesStore = defineStore("devices", () => {
       await look();
       if (problem.value) throw new Error(problem.value);
       const current = devices.value.find((device) => device.id === id);
-      if (!current) throw new Error("The simulator is no longer in the list.");
-      if (current.isOn) return current;
+      // While one platform cannot be listed, its devices are missing and not gone.
+      const isHidden = found.value?.kind === "devices" && found.value.problems.length > 0;
+      if (!current && !isHidden) throw new Error("The simulator is no longer in the list.");
+      if (current?.isOn) return current;
       if (Date.now() >= until) throw new Error("The simulator did not finish starting. Try again.");
     }
   }
@@ -205,6 +216,43 @@ export const useDevicesStore = defineStore("devices", () => {
     }
   }
 
+  /** A new picture, of either kind. */
+  function arrived() {
+    latestAt = Date.now();
+    frameCount.value++;
+    wake();
+  }
+
+  function startVideo(run: number) {
+    try {
+      video = openVideo({
+        drew: (width, height) => {
+          if (run !== generation) return;
+          if (rawSize.value?.width !== width || rawSize.value.height !== height) rawSize.value = { width, height };
+          window.clearTimeout(firstPictureTimer);
+          canvas.value = video?.canvas ?? null;
+          arrived();
+        },
+        resync: () => {
+          // Not through `send`, which counts as input.
+          if (run !== generation || screenId === null) return;
+          void deviceApi.say(screenId, { kind: "refresh" }).catch((reason) => {
+            if (run === generation) fail(String(reason));
+          });
+        },
+        failed: (message) => {
+          if (run === generation) fail(message);
+        },
+      });
+    } catch (reason) {
+      fail(reason instanceof Error ? reason.message : String(reason));
+      return;
+    }
+    firstPictureTimer = window.setTimeout(() => {
+      if (run === generation) fail("No video came from the emulator.");
+    }, FIRST_PICTURE_TIME);
+  }
+
   function requestDrawn() {
     if (!needsDrawn || screenId === null) return;
     needsDrawn = false;
@@ -215,15 +263,17 @@ export const useDevicesStore = defineStore("devices", () => {
   }
 
   function onPicture(bytes: ArrayBuffer) {
-    latest = bytes;
-    latestAt = Date.now();
-    const size = jpegSize(bytes);
-    if (size) rawSize.value = size;
-    frameCount.value++;
-    if (watching > 0) showPicture(bytes);
+    if (video) {
+      video.feed(bytes);
+    } else {
+      latest = bytes;
+      const size = jpegSize(bytes);
+      if (size) rawSize.value = size;
+      if (watching > 0) showPicture(bytes);
+      arrived();
+    }
     needsDrawn = true;
     requestDrawn();
-    wake();
   }
 
   function openScreen() {
@@ -241,8 +291,12 @@ export const useDevicesStore = defineStore("devices", () => {
         return;
       }
       if (message.kind === "config") {
-        config.value = { width: message.width, height: message.height, orientation: message.orientation };
+        const { width, height, orientation } = message;
+        config.value = { width, height, orientation, video: message.video };
+        if (message.video && !video) startVideo(run);
         wake();
+      } else if (message.kind === "problem") {
+        inputProblem.value = message.message;
       } else if (message.kind === "failed") {
         fail(message.message);
       }
@@ -277,6 +331,10 @@ export const useDevicesStore = defineStore("devices", () => {
     needsDrawn = false;
     latest = null;
     latestAt = 0;
+    window.clearTimeout(firstPictureTimer);
+    video?.close();
+    video = null;
+    canvas.value = null;
     releasePictures();
     config.value = null;
     rawSize.value = null;
@@ -388,6 +446,12 @@ export const useDevicesStore = defineStore("devices", () => {
     }
   }
 
+  async function pressKeycode(keycode: number) {
+    await send({ kind: "keycode", down: true, keycode });
+    await send({ kind: "keycode", down: false, keycode });
+    await sleep(10);
+  }
+
   async function pressKey(usage: number, shiftedAs?: string) {
     if (shiftedAs !== undefined) await send({ kind: "key", down: true, usage: SHIFT });
     const shifted = shiftedAs === undefined ? {} : { key: shiftedAs, shifted: true };
@@ -398,12 +462,12 @@ export const useDevicesStore = defineStore("devices", () => {
   }
 
   /** One after the other, so that two texts do not mix, and never into a screen that was opened meanwhile. */
-  function inTurn(keys: { usage: number; shiftedAs?: string }[]): Promise<void> {
+  function inTurn(steps: (() => Promise<void>)[]): Promise<void> {
     const id = screenId;
     const work = typing.then(async () => {
-      for (const { usage, shiftedAs } of keys) {
+      for (const step of steps) {
         if (screenId !== id) throw new Error("The simulator was closed while the keys were sent.");
-        await pressKey(usage, shiftedAs);
+        await step();
       }
     });
     typing = work.catch(() => {});
@@ -414,7 +478,8 @@ export const useDevicesStore = defineStore("devices", () => {
   async function typeText(text: string): Promise<number> {
     if (text.length > LONGEST_TEXT) throw new Error("The text is too long. Type it in parts of 2,000 characters.");
     const chars = [...text].filter((char) => char !== "\r");
-    const unknown = [...new Set(chars.filter((char) => !charKey(char)))].slice(0, 10).map((char) =>
+    const canType = isAndroid.value ? isAndroidChar : charKey;
+    const unknown = [...new Set(chars.filter((char) => !canType(char)))].slice(0, 10).map((char) =>
       // One that cannot be seen is named by its number.
       /[\s\p{C}]/u.test(char) ? `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` : `“${char}”`,
     );
@@ -424,15 +489,22 @@ export const useDevicesStore = defineStore("devices", () => {
       );
     }
     await inTurn(
-      chars.map((char) => {
-        const { usage, shift } = charKey(char)!;
-        return { usage, shiftedAs: shift ? char : undefined };
-      }),
+      isAndroid.value
+        ? [() => send({ kind: "text", text: chars.join("") })]
+        : chars.map((char) => {
+            const { usage, shift } = charKey(char)!;
+            return () => pressKey(usage, shift ? char : undefined);
+          }),
     );
     return chars.length;
   }
 
-  const typeKey = (usage: number, times: number) => inTurn(Array.from({ length: times }, () => ({ usage })));
+  /** Presses a key that an agent named, so often. */
+  function typeKey(name: string, times: number): Promise<void> {
+    const code = NAMED_KEYS[name];
+    const press = isAndroid.value ? () => pressKeycode(keycodeOf(code)!) : () => pressKey(usageOf(code)!);
+    return inTurn(Array.from({ length: times }, () => press));
+  }
 
   /** Opens a URL or starts an app in the simulator that is shown. */
   async function launch(url?: string, bundleId?: string): Promise<void> {
@@ -445,14 +517,17 @@ export const useDevicesStore = defineStore("devices", () => {
   async function waitReady(timeoutMs = 30_000): Promise<void> {
     if (!shown.value) throw new Error("No simulator is open. Call app_simulator_open first.");
     if (screenProblem.value) throw new Error(screenProblem.value);
+    const hasPicture = () => latest !== null || canvas.value !== null;
     const check = () =>
-      (screenId !== null && config.value !== null && latest !== null) ||
+      (screenId !== null && config.value !== null && hasPicture()) ||
       screenProblem.value !== null ||
       shown.value === null;
     await waitUntil(check, timeoutMs);
     if (screenProblem.value) throw new Error(screenProblem.value);
     if (!shown.value) throw new Error("The simulator was closed.");
-    if (screenId === null || config.value === null || latest === null) throw new Error("The simulator did not show its screen in time.");
+    if (screenId === null || config.value === null || !hasPicture()) {
+      throw new Error("The simulator did not show its screen in time.");
+    }
   }
 
   /** Waits for a picture newer than `after`. False when none came in time. */
@@ -484,10 +559,15 @@ export const useDevicesStore = defineStore("devices", () => {
       () => config.value?.orientation === orientation || screenProblem.value !== null || screenId === null,
       3_000,
     );
-    if (!hasTurned || config.value?.orientation !== orientation) return false;
+    if (!hasTurned || config.value?.orientation !== orientation) {
+      // An emulator only reports the turn when its picture has the shape, so here the app did not turn.
+      return isAndroid.value && screenProblem.value === null && screenId !== null;
+    }
     // The picture turns a moment after the hub reports it.
     await sleep(450);
     await waitSettled();
+    // The picture of an emulator is always upright.
+    if (isAndroid.value) return false;
     // Upright, an app that never turns stands right.
     if (!isChange || orientation === "portrait" || !before || !latest) return false;
     return looksAlike(before, latest);
@@ -495,7 +575,7 @@ export const useDevicesStore = defineStore("devices", () => {
 
   /** The screen as it is now, upright. */
   async function upright(): Promise<{ bytes: ArrayBuffer; geometry: Geometry; orientation: Orientation }> {
-    const bytes = latest;
+    const bytes = video && canvas.value ? await video.jpeg() : latest;
     const current = config.value;
     const geo = geometry.value;
     if (!bytes || !current || !geo) throw new Error("The simulator has no picture yet.");
@@ -526,6 +606,8 @@ export const useDevicesStore = defineStore("devices", () => {
     shown,
     config,
     picture,
+    canvas,
+    isAndroid,
     isReady,
     isConnecting,
     screenProblem,

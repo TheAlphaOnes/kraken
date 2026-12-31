@@ -77,7 +77,7 @@ const ROWS = {
   simulator: {
     title: "Agents can use the simulator",
     description:
-      "They can open an iOS simulator beside the chat, look at its screen, tap, swipe, type, press its buttons, open links and apps, and rotate it. You watch them do it.",
+      "They can open an iOS simulator or an Android emulator beside the chat, look at its screen, tap, swipe, type, press its buttons, open links and apps, and rotate it. You watch them do it.",
   },
   archive: {
     title: "Archive chats by themselves",
@@ -143,7 +143,7 @@ const shown = computed(() => ({
   send: showsRow("send", "Chat"),
   place: showsRow("place", "Chat"),
   architecture: showsRow("architecture", "Chat"),
-  simulator: showsRow("simulator", "Chat Simulator iOS Xcode"),
+  simulator: showsRow("simulator", "Chat Simulator iOS Xcode Android Emulator"),
   goesOn: showsRow("goesOn", "Chat"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
   archive: showsRow("archive", "Chat Session"),
