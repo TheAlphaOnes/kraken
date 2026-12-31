@@ -1,0 +1,33 @@
+/* The dot that says an app works or wants the user, in the colors of the left sidebar. */
+.mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-success);
+}
+
+.mark.needs {
+  background: var(--accent-text);
+}
+
+.mark.failed {
+  background: var(--text-danger);
+}
+
+.mark.working {
+  background: var(--text-secondary);
+  animation: mark-pulse 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes mark-pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark.working {
+    animation: none;
+  }
+}

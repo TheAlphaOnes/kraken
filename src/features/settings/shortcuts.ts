@@ -14,6 +14,7 @@ const terminalTab = (key: string) => (isMac ? shortcutLabel(key, { alt: true }) 
 export const SHORTCUTS: readonly Shortcut[] = [
   { action: "Show or hide the left sidebar", keys: shortcutLabel("B") },
   { action: "Show or hide the right sidebar", keys: shortcutLabel("B", { alt: true }) },
+  { action: "Find or open an app of the right sidebar", keys: inTerminal("J") },
   { action: "Go to Agent", keys: shortcutLabel("1") },
   { action: "Go to Graph", keys: shortcutLabel("2") },
   { action: "Go to Changes", keys: shortcutLabel("3") },

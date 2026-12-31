@@ -251,6 +251,8 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** The chats that the user looks at now, while the app is in front. The app tells them. */
   const seenIds = shallowRef<string[]>([]);
+  /** The chats of the spaces that the right sidebar keeps alive. */
+  const asideShown = shallowRef<string[]>([]);
   watch(seenIds, (ids) => {
     for (const id of ids) {
       const chat = all.get(id);
@@ -1955,7 +1957,7 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Gives back the memory of the chats that nobody needs. They are read again when opened. */
   function letGo(): void {
-    const shown = new Set([active.value?.id, ...aside, ...seenIds.value]);
+    const shown = new Set([active.value?.id, ...asideShown.value, ...seenIds.value]);
     const before = shownLast.filter((id) => !shown.has(id) && all.has(id)).slice(0, KEPT_BEFORE);
     for (const chat of all.values()) {
       const { id } = chat;
@@ -2038,7 +2040,7 @@ export const useChatsStore = defineStore("chats", () => {
   }
 
   watch(
-    () => [active.value?.id, ...aside],
+    () => [active.value?.id, ...asideShown.value],
     (ids) => {
       shownLast = [...new Set([...ids.filter((id) => id !== undefined), ...shownLast])];
       letGoSoon();
@@ -2095,6 +2097,7 @@ export const useChatsStore = defineStore("chats", () => {
     dropBrowser,
     appTools,
     seenIds,
+    asideShown,
     showSubagent,
     isResuming,
     hasSession,

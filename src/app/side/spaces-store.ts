@@ -7,7 +7,7 @@ import { baseName, useProjectStore } from "../../features/project/project-store"
 import { titleOf as terminalTitle, useTerminalsStore } from "../../features/terminal/terminals-store";
 import { agentPageId, titleOf as pageTitle, useWebStore } from "../../features/web/web-store";
 import type { ViewId } from "../views";
-import { SIDE_APPS, homeOf, sideApp, type SideAppId } from "./side-apps";
+import { SIDE_APPS, homeOf, sideApp, type Mark, type SideAppId } from "./side-apps";
 
 /** An app that the user opened in the right sidebar. The same app can be there several times. */
 export interface Space {
@@ -299,6 +299,16 @@ export const useSpacesStore = defineStore("spaces", () => {
     return chats.chatOf(target)?.title || "New chat";
   }
 
+  /** Whether it works, or wants the user. */
+  function markOf({ app, target }: Space): Mark | undefined {
+    if (target === null) return undefined;
+    if (app === "terminal") return terminals.tabOf(Number(target))?.failed ? "failed" : undefined;
+    const chat = app === "chat" ? chats.chatOf(target) : null;
+    if (!chat) return undefined;
+    if (chats.isWaiting(chat)) return "needs";
+    return chat.unseen ?? (chat.isWorking ? "working" : undefined);
+  }
+
   /** The name of its project, when that is not the open one. */
   function strangerOf({ app, target }: Space): string | undefined {
     const project = app === "chat" && target !== null ? chats.chatOf(target)?.project : undefined;
@@ -374,6 +384,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     moveToCenter,
     titleOf,
     strangerOf,
+    markOf,
     step,
     settled,
     isMoving,

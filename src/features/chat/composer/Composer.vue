@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
+import { computed, inject, onMounted, useId, useTemplateRef, shallowRef, watch, watchEffect } from "vue";
 import Document from "@tiptap/extension-document";
 import HardBreak from "@tiptap/extension-hard-break";
 import MentionNode from "@tiptap/extension-mention";
@@ -13,6 +13,7 @@ import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
 import { useSettingsStore } from "../../../lib/settings";
 import { leavesFocus } from "../../../ui/beside";
+import { PAGE_SHOWN } from "../../../lib/page-shown";
 import ContextMenu from "../../../ui/ContextMenu.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import SuggestionMenu from "../../../ui/suggestions/SuggestionMenu.vue";
@@ -177,8 +178,10 @@ watchEffect(() => {
 
 /** What the user says shows at the cursor. It goes to the unsent message when the box is gone. */
 const voice = useVoiceStore();
-// When the box is gone, the recording stops.
-const dictation = useDictation(chatId, liveWords, editor);
+/** A space of the right sidebar stays alive when it goes out of sight. */
+const pageShown = inject(PAGE_SHOWN, null);
+// When the box is gone or out of sight, the recording stops.
+const dictation = useDictation(chatId, liveWords, editor, () => pageShown?.value !== false);
 /** The user sent it while they still spoke. It goes out when all of it is written. */
 const sendsWhenWritten = shallowRef(false);
 watch(dictation, (now) => {

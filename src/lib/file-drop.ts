@@ -36,8 +36,9 @@ export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: 
   let isGone = false;
 
   function contains(position: { x: number; y: number }): boolean {
-    const bounds = element.value?.getBoundingClientRect();
-    if (!bounds) return false;
+    // A hidden space of the right sidebar still has a place in the window.
+    if (!element.value || getComputedStyle(element.value).visibility === "hidden") return false;
+    const bounds = element.value.getBoundingClientRect();
     // Called physical, but only Windows gives pixels of the screen. The others give those of the window.
     const scale = isWindows ? window.devicePixelRatio : appZoom;
     const x = position.x / scale;

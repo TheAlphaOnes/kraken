@@ -3,21 +3,60 @@ import { motionValue } from "motion-v";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { GLIDE, glide, isMotionOff } from "../../ui/motion";
 import type { IconComponent } from "reicon-vue";
+import { MARK_LABELS, type Mark } from "./side-apps";
 
 export interface SidePage {
   id: string;
   label: string;
+  /** Says more than the label, such as the path of a file. */
+  detail?: string;
   icon: IconComponent;
+  mark?: Mark;
   /** It was closed, and goes as soon as it is out of sight. */
   isLeaving?: boolean;
 }
 
-/** Pages side by side, as the spaces of a browser. A swipe or a dot goes to another one. */
+/** Pages side by side, as the spaces of a browser. A swipe or an icon goes to another one. */
 const { pages } = defineProps<{ pages: readonly SidePage[] }>();
 const current = defineModel<string>({ required: true });
-const emit = defineEmits<{ move: []; settle: [id: string]; menu: [id: string, dot: HTMLElement] }>();
+const emit = defineEmits<{
+  move: [];
+  settle: [id: string];
+  menu: [id: string, dot: HTMLElement];
+  close: [id: string];
+  alive: [ids: string[]];
+}>();
 
 const staying = computed(() => pages.filter(({ isLeaving }) => !isLeaving));
+
+/** The current space and this many before it stay mounted so going back is instant. */
+const KEPT_BEFORE = 3;
+const KEPT_ALIVE = 1 + KEPT_BEFORE;
+
+/** The width of an icon in the row, and the room that each side of the row keeps for its button. */
+const ICON = 24;
+const SIDE = 44;
+const row = useTemplateRef<HTMLElement>("row");
+const room = shallowRef(Infinity);
+/** When not all fit, those around the current one. The list has the rest. */
+const inRow = computed(() => {
+  const all = staying.value;
+  if (all.length <= room.value) return all;
+  const index = Math.max(
+    0,
+    all.findIndex(({ id }) => id === current.value),
+  );
+  const start = Math.max(0, Math.min(all.length - room.value, index - Math.floor(room.value / 2)));
+  return all.slice(start, start + room.value);
+});
+const hiddenMark = computed(
+  () => staying.value.find((page) => page.mark && page.mark !== "working" && !inRow.value.includes(page))?.mark,
+);
+const rowSizes = new ResizeObserver(([{ contentRect }]) => {
+  room.value = Math.max(1, Math.floor((contentRect.width - 2 * SIDE) / ICON));
+});
+const tooltip = ({ label, detail, mark }: SidePage) =>
+  [label, detail, mark && MARK_LABELS[mark]].filter(Boolean).join(" · ");
 
 /** Without another movement for this long, the fingers rest or have left. */
 const REST = 90;
@@ -28,77 +67,111 @@ interface Swipe {
   /** It has chosen its page. What still comes is only its momentum. */
   isOver: boolean;
   from: number;
-  left: number;
+  x: number;
   step: number;
 }
 
 const id = useId();
+const viewport = useTemplateRef<HTMLElement>("viewport");
 const track = useTemplateRef<HTMLElement>("track");
 const dots = useTemplateRef<HTMLElement>("dots");
-/** Those that can be seen now. The others need no content. */
+/** Those kept mounted in the DOM. */
+const alive = shallowRef(new Set([current.value]));
+/** Those that can be seen now. The others are hidden with content-visibility. */
 const visible = shallowRef(new Set([current.value]));
+let recent = [current.value];
+
+watch(alive, (set) => emit("alive", [...set]), { immediate: true });
 
 const indexOf = (wanted: string) => pages.findIndex(({ id }) => id === wanted);
+const setTransform = (x: number) => {
+  if (track.value) track.value.style.transform = x === 0 ? "" : `translateX(${x}px)`;
+};
 const place = motionValue(0);
-place.on("change", (left) => {
-  if (!isGliding || !track.value) return;
-  track.value.scrollLeft = left;
+place.on("change", (x) => {
+  setTransform(x);
   // The spring goes on for a while after the eye sees no movement.
-  if (Math.abs(left - goal) < 0.5) finish();
+  if (isGliding && Math.abs(x - goal) < 0.5) finish();
 });
 
 let isGliding = false;
 let goal = 0;
+let moveId = 0;
 let swipe: Swipe | null = null;
 let timer: number | undefined;
 
 const pageAt = (index: number) => track.value?.children[index] as HTMLElement | undefined;
+/** Takes a page out of the row. Not with `display`, which styles all that a kept page has again on its way back. */
+const skip = (index: number, isOut: boolean) => pageAt(index)!.toggleAttribute("data-skipped", isOut);
+const isSkipping = () => pages.some((_, i) => pageAt(i)?.hasAttribute("data-skipped"));
 
 /** Keeps the chosen page in front when something else moved the row, such as a new width. */
 function align() {
-  if (isGliding || (swipe && !swipe.isElsewhere && !swipe.isOver) || !track.value) return;
-  track.value.scrollLeft = indexOf(current.value) * track.value.clientWidth;
+  if (isGliding || (swipe && !swipe.isElsewhere && !swipe.isOver) || !viewport.value) return;
+  const x = -indexOf(current.value) * viewport.value.clientWidth;
+  place.jump(x);
+  setTransform(x);
 }
 
 /** Puts every page back in its place, with the chosen one in front. */
 function finish() {
-  if (!track.value) return;
+  moveId++;
+  if (!viewport.value) return;
   isGliding = false;
   place.stop();
-  pages.forEach((_, i) => (pageAt(i)!.hidden = false));
-  track.value.scrollLeft = indexOf(current.value) * track.value.clientWidth;
+  pages.forEach((_, i) => skip(i, false));
+  const x = -indexOf(current.value) * viewport.value.clientWidth;
+  place.jump(x);
+  setTransform(x);
   settle();
 }
 
 function settle() {
+  const stayingIds = new Set(staying.value.map(({ id }) => id));
+  recent = [current.value, ...recent.filter((id) => id !== current.value && stayingIds.has(id))];
+  alive.value = new Set(recent.slice(0, KEPT_ALIVE));
   visible.value = new Set([current.value]);
   emit("settle", current.value);
 }
 
-function goTo(next: string, from: string) {
-  const element = track.value;
+async function goTo(next: string, from: string, fromSwipe = false) {
+  const element = viewport.value;
   if (!element) return;
+  const token = ++moveId;
   if (swipe) swipe.isOver = true;
   const width = element.clientWidth;
   const to = indexOf(next);
+  const before = indexOf(from);
   emit("move");
-  if (isMotionOff() || width === 0) return finish();
-  let start = element.scrollLeft;
-  let end = to * width;
-  const wasSkipping = pages.some((_, i) => pageAt(i)!.hidden);
-  if (wasSkipping || Math.abs(end - start) >= 2 * width) {
+  if (isMotionOff() || width === 0 || to < 0) return finish();
+  let start = place.get();
+  let end = -to * width;
+  if (isSkipping() || Math.abs(end - start) >= 2 * width) {
     // Those between would only flash by, so they leave the row until the end.
-    const before = indexOf(from);
-    pages.forEach((_, i) => (pageAt(i)!.hidden = i !== to && i !== before));
-    start = to > before ? 0 : width;
-    end = width - start;
+    pages.forEach((_, i) => skip(i, i !== to && i !== before));
+    start = to > before ? 0 : -width;
+    end = to > before ? -width : 0;
   }
-  visible.value = new Set([from, next]);
+  const needsPrepare = !fromSwipe && (!alive.value.has(next) || !visible.value.has(next));
+  if (!fromSwipe && !alive.value.has(next)) {
+    // Add without evicting yet so `from` stays intact during the glide.
+    alive.value = new Set([...alive.value, next]);
+  }
+  visible.value = new Set(alive.value.has(next) ? [from, next] : [from]);
   if (Math.abs(end - start) < 0.5) return finish();
-  goal = end;
-  isGliding = true;
-  element.scrollLeft = start;
+  isGliding = false;
+  place.stop();
   place.jump(start);
+  setTransform(start);
+  goal = end;
+  // Already on its way: a new width or page must not move the row while `next` is made.
+  isGliding = true;
+  if (needsPrepare) {
+    // `next` is made or shown while `from` stands, and the row moves after it was painted.
+    await nextTick();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    if (token !== moveId || current.value !== next || !viewport.value) return;
+  }
   glide(place, end, GLIDE.slow);
 }
 
@@ -106,6 +179,10 @@ function goTo(next: string, from: string) {
 watch(
   [current, () => pages.map(({ id }) => id).join()],
   ([next, ids], [before, idsBefore]) => {
+    // A page that stays alive out of sight must not keep the keys. Not with `inert`, which styles
+    // all that a page has again and held up each switch.
+    const focused = document.activeElement as HTMLElement | null;
+    if (next !== before && track.value?.contains(focused) && !pageAt(indexOf(next))?.contains(focused)) focused?.blur();
     if (next === before) {
       // Another one came or went, so this one has a new place.
       if (isGliding) finish();
@@ -115,7 +192,7 @@ watch(
       }
     }
     // With the pages of another project, there is no way between the two.
-    else if (indexOf(before) >= 0) goTo(next, before);
+    else if (indexOf(before) >= 0) void goTo(next, before, Boolean(swipe?.isOver));
     else if (ids !== idsBefore) {
       emit("move");
       finish();
@@ -126,7 +203,7 @@ watch(
 
 /** Whether something between the pointer and the row, such as a wide table, scrolls that way itself. */
 function scrollsInside(target: EventTarget | null, step: number): boolean {
-  for (let at = target as Element | null; at && at !== track.value; at = at.parentElement) {
+  for (let at = target as Element | null; at && at !== viewport.value; at = at.parentElement) {
     const room = at.scrollWidth - at.clientWidth;
     if (room < 1 || !/auto|scroll/.test(getComputedStyle(at).overflowX)) continue;
     if (step < 0 ? at.scrollLeft > 0 : at.scrollLeft < room - 1) return true;
@@ -139,7 +216,7 @@ function scrollsInside(target: EventTarget | null, step: number): boolean {
  * when pages come or go while it snaps, and the whole app then loads again.
  */
 function follow(event: WheelEvent) {
-  const element = track.value;
+  const element = viewport.value;
   const { deltaX: step, deltaY } = event;
   if (!element?.clientWidth || event.defaultPrevented || event.ctrlKey || (!step && !deltaY)) return;
   window.clearTimeout(timer);
@@ -149,12 +226,15 @@ function follow(event: WheelEvent) {
     swipe?.isOver && step !== 0 && (step * swipe.step < 0 || Math.abs(step) > 2 * Math.abs(swipe.step) + 8);
   if (!swipe || isNext) {
     const isElsewhere = Math.abs(step) <= Math.abs(deltaY) || scrollsInside(event.target, step);
-    if (!isElsewhere && isGliding) {
-      if (pages.some((_, i) => pageAt(i)!.hidden)) finish();
-      isGliding = false;
-      place.stop();
+    if (!isElsewhere) {
+      moveId++;
+      if (isGliding) {
+        if (isSkipping()) finish();
+        isGliding = false;
+        place.stop();
+      }
     }
-    swipe = { isElsewhere, isOver: false, from: indexOf(current.value), left: element.scrollLeft, step };
+    swipe = { isElsewhere, isOver: false, from: indexOf(current.value), x: place.get(), step };
   }
   if (swipe.isElsewhere) return;
   if (step) swipe.step = step;
@@ -162,12 +242,12 @@ function follow(event: WheelEvent) {
   const { from } = swipe;
   const width = element.clientWidth;
   const [first, last] = [Math.max(0, from - 1), Math.min(pages.length - 1, from + 1)];
-  swipe.left = Math.max(first * width, Math.min(last * width, swipe.left + step));
-  const at = swipe.left / width;
+  swipe.x = Math.max(-last * width, Math.min(-first * width, swipe.x - step));
+  const at = -swipe.x / width;
   if (at === from && visible.value.size === 1) return;
   emit("move");
   visible.value = new Set([pages[Math.floor(at)].id, pages[Math.ceil(at)].id]);
-  element.scrollLeft = swipe.left;
+  place.jump(swipe.x);
   if (Math.abs(at - from) < 0.5) return;
   swipe.isOver = true;
   current.value = pages[at > from ? last : first].id;
@@ -177,21 +257,25 @@ function follow(event: WheelEvent) {
 function rest() {
   const isUndecided = swipe && !swipe.isElsewhere && !swipe.isOver;
   swipe = null;
-  if (isUndecided && track.value) {
-    const { scrollLeft, clientWidth } = track.value;
+  if (isUndecided && viewport.value) {
+    const width = viewport.value.clientWidth;
     const index = indexOf(current.value);
-    const beside = scrollLeft < index * clientWidth ? index - 1 : index + 1;
-    goTo(current.value, pages[beside]?.id ?? current.value);
+    const beside = -place.get() < index * width ? index - 1 : index + 1;
+    void goTo(current.value, pages[beside]?.id ?? current.value, true);
   }
 }
 
 const resizes = new ResizeObserver(align);
 onMounted(() => {
-  if (track.value) resizes.observe(track.value);
+  if (row.value) rowSizes.observe(row.value);
+  if (viewport.value) resizes.observe(viewport.value);
+  align();
   settle();
 });
 onBeforeUnmount(() => {
+  moveId++;
   resizes.disconnect();
+  rowSizes.disconnect();
   window.clearTimeout(timer);
   place.stop();
 });
@@ -203,28 +287,34 @@ async function handleKey(event: KeyboardEvent) {
   if (next === undefined) return;
   event.preventDefault();
   current.value = staying.value[Math.max(0, Math.min(last, next))].id;
+  await focusCurrent();
+}
+
+async function focusCurrent() {
   await nextTick();
   dots.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
 }
+defineExpose({ focusCurrent });
 </script>
 
 <template>
   <div class="pager">
-    <div ref="track" class="track" @wheel.passive="follow" @scroll.passive="align">
-      <div
-        v-for="page in pages"
-        :id="`${id}-${page.id}`"
-        :key="page.id"
-        class="page"
-        :class="{ away: !visible.has(page.id) }"
-        role="tabpanel"
-        :aria-label="page.label"
-        :inert="page.id !== current"
-      >
-        <slot :id="page.id" :is-visible="visible.has(page.id)" />
+    <div ref="viewport" class="viewport" @wheel.passive="follow">
+      <div ref="track" class="track">
+        <div
+          v-for="page in pages"
+          :id="`${id}-${page.id}`"
+          :key="page.id"
+          class="page"
+          :class="{ away: !visible.has(page.id) }"
+          role="tabpanel"
+          :aria-label="page.label"
+        >
+          <slot :id="page.id" :is-visible="visible.has(page.id)" :is-alive="alive.has(page.id)" />
+        </div>
       </div>
     </div>
-    <div class="row">
+    <div ref="row" class="row">
       <span class="side"><slot name="start" /></span>
       <!-- One page alone needs no way to another. -->
       <div
@@ -236,23 +326,30 @@ async function handleKey(event: KeyboardEvent) {
         @keydown="handleKey"
       >
         <button
-          v-for="page in staying"
+          v-for="page in inRow"
           :key="page.id"
           type="button"
           class="dot"
           role="tab"
-          :title="page.label"
-          :aria-label="page.label"
+          :title="tooltip(page)"
+          :aria-label="tooltip(page)"
           :aria-selected="page.id === current"
           :aria-controls="`${id}-${page.id}`"
           :tabindex="page.id === current ? 0 : -1"
           @click="current = page.id"
+          @auxclick="$event.button === 1 && emit('close', page.id)"
           @contextmenu.prevent="emit('menu', page.id, $event.currentTarget as HTMLElement)"
         >
-          <component :is="page.icon" class="icon" :size="16" aria-hidden="true" />
+          <component :is="page.icon" :size="15" aria-hidden="true" />
+          <span
+            v-if="page.mark"
+            class="mark"
+            :class="page.mark"
+            :data-progress="page.mark === 'working' || undefined"
+          />
         </button>
       </div>
-      <span class="side end"><slot name="end" /></span>
+      <span class="side end"><slot name="end" :hidden-mark="hiddenMark" /></span>
     </div>
   </div>
 </template>
@@ -264,14 +361,22 @@ async function handleKey(event: KeyboardEvent) {
   height: 100%;
 }
 
-.track {
-  display: flex;
+.viewport {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  /* Not `hidden`: a hidden box can still be scrolled horizontally by scrollIntoView. */
+  overflow: clip;
+}
+
+.track {
+  display: flex;
+  height: 100%;
+  will-change: transform;
 }
 
 .page {
+  /* The moved track would else be what a `position: fixed` in a page is placed in. */
+  contain: layout;
   position: relative;
   flex: none;
   width: 100%;
@@ -280,11 +385,14 @@ async function handleKey(event: KeyboardEvent) {
   overflow: hidden;
 }
 
-.page[hidden] {
-  display: none;
+.page[data-skipped] {
+  position: absolute;
+  inset: 0;
 }
 
+/* A kept space is not laid out or painted, and keeps its scroll places. */
 .away {
+  content-visibility: hidden;
   visibility: hidden;
 }
 
@@ -297,7 +405,7 @@ async function handleKey(event: KeyboardEvent) {
   padding-inline: var(--space-2);
 }
 
-/* As wide as each other, so that the dots stand in the middle. */
+/* As wide as each other, so that the icons stand in the middle. */
 .side {
   display: flex;
   flex: 1 0 28px;
@@ -316,57 +424,23 @@ async function handleKey(event: KeyboardEvent) {
 .dot {
   position: relative;
   display: grid;
-  flex: 0 1 auto;
+  flex: none;
   place-items: center;
-  width: 20px;
-  min-width: 8px;
+  width: 24px;
   height: 100%;
   padding: 0;
   border: 0;
   outline: none;
   background: none;
   color: var(--text-tertiary);
-  transition:
-    width var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.dot::before {
-  content: "";
-  position: absolute;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.6;
-}
-
-.icon {
-  opacity: 0;
-  transform: scale(0.4);
-}
-
-.dot::before,
-.icon {
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    transform var(--duration-fast) var(--ease-out);
-}
-
-/* The chosen one is its icon, and so is the one that the user is about to choose. */
-.dot:is([aria-selected="true"], :hover, :focus-visible)::before {
-  opacity: 0;
-  transform: scale(2);
-}
-
-.dot:is([aria-selected="true"], :hover, :focus-visible) .icon {
-  opacity: 1;
-  transform: none;
+.dot:hover {
+  color: var(--text-secondary);
 }
 
 .dot[aria-selected="true"] {
-  flex-shrink: 0;
-  width: 28px;
   color: var(--text-primary);
 }
 
@@ -374,4 +448,13 @@ async function handleKey(event: KeyboardEvent) {
   border-radius: var(--radius-small);
   background: var(--bg-selected);
 }
+
+.dot .mark {
+  position: absolute;
+  top: calc(50% - 11px);
+  right: 2px;
+  width: 5px;
+  height: 5px;
+}
 </style>
+<style scoped src="./marks.css"></style>
