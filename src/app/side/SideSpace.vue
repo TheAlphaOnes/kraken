@@ -41,9 +41,10 @@ const DiagramView = defineAsyncComponent(() => import("../../features/diagrams/D
 const ChatSubagents = defineAsyncComponent(() => import("../../features/chat/ChatSubagents.vue"));
 const ProjectRuns = defineAsyncComponent(() => import("../../features/github/ProjectRuns.vue"));
 const ProjectItems = defineAsyncComponent(() => import("../../features/github/ProjectItems.vue"));
+const SimulatorView = defineAsyncComponent(() => import("../../features/devices/SimulatorView.vue"));
 
 const spaces = useSpacesStore();
-const { settled, fresh, area } = storeToRefs(spaces);
+const { settled, fresh, area, shownApp } = storeToRefs(spaces);
 const isSettled = computed(() => settled.value === space.id);
 /** Only what the user just opened may take the focus from the center. */
 const beside = computed(() => (fresh.value === space.id ? "opened" : "still"));
@@ -182,6 +183,7 @@ async function enlarge() {
     :is-visible="isVisible"
     @chat="emit('chat')"
   />
+  <SimulatorView v-else-if="space.app === 'simulator'" :is-visible="isVisible && shownApp === 'simulator'" />
 </template>
 
 <style scoped>

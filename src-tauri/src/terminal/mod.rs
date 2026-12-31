@@ -22,7 +22,8 @@ use std::{
 
 use protocol::{FindResult, FindStep, Input, Link, PasteResult, SessionInfo, Size, Theme};
 use crate::{agents::Agents, project::Projects};
-use session::{FrameChannel, Session};
+pub use session::FrameChannel;
+use session::Session;
 use tauri::{AppHandle, Emitter, State, async_runtime::spawn_blocking};
 
 const EVENT: &str = "terminal";
