@@ -67,6 +67,12 @@ export const useLimitsStore = defineStore("limits", () => {
     );
   }
 
+  /** It answered, and has no limits to tell, such as OpenCode for the providers that it only passes on. */
+  function isSilent(agent: Agent): boolean {
+    const { limits, error } = known[agent.id] ?? {};
+    return limits !== undefined && !error && windowsOf(agent).length === 0;
+  }
+
   /** The limit that the user is about to reach. */
   function tightest(agent: Agent): LimitWindow | null {
     const near = windowsOf(agent).filter(({ used, isReached }) => isReached || used >= NEARLY_USED);
@@ -82,7 +88,7 @@ export const useLimitsStore = defineStore("limits", () => {
     return resets.length > 0 ? Math.min(...resets) : null;
   }
 
-  return { known, load, change, windowsOf, tightest, resetOf };
+  return { known, load, change, windowsOf, isSilent, tightest, resetOf };
 });
 
 /** The same in one or two words, such as "8:40 PM" or "Mon 4". */

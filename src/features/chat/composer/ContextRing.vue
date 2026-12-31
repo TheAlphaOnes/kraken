@@ -77,6 +77,7 @@ function show() {
           <p class="note">Limits of {{ agent.name }}</p>
           <LimitMeter v-for="window in windows" :key="window.id" :window="window" />
         </section>
+        <p v-else-if="limits.isSilent(agent)" class="note">{{ agent.name }} tells no limits for your account.</p>
         <button type="button" class="more" @click="emit('openUsage')">Show all usage</button>
       </div>
     </Transition>

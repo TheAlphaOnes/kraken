@@ -49,9 +49,7 @@ const limited = computed(() =>
     }))
     .filter(({ windows, error }) => windows.length > 0 || error),
 );
-const silent = computed(() =>
-  agents.kept.filter(({ id }) => limits.known[id]?.limits === null).map(({ name }) => name),
-);
+const silent = computed(() => agents.kept.filter(limits.isSilent).map(({ name }) => name));
 const isAskingLimits = computed(() => agents.kept.some(({ id }) => limits.known[id]?.isLoading));
 
 const kinds = computed(() => [
