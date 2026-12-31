@@ -7,7 +7,6 @@ import { useDrawingsStore } from "../features/diagrams/drawings-store";
 import type { Device, Found, Orientation } from "../features/devices/api";
 import { useDevicesStore } from "../features/devices/devices-store";
 import { hubPointOfPixels, ORIENTATIONS, type Geometry } from "../features/devices/geometry";
-import { NAMED_KEYS } from "../features/devices/keys";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { useProjectStore } from "../features/project/project-store";
 import { terminalApi } from "../features/terminal/api";
@@ -35,6 +34,9 @@ const READY_TIME = 20_000;
 /** After a tap, a field takes a moment to take keys, and nothing tells when it does. */
 const FIELD_TIME = 600;
 const CHECK = "Check with app_simulator_screenshot";
+/** How a platform and its devices are named to an agent. */
+const KIND = { ios: "iOS simulator", android: "Android emulator" };
+const EITHER = "iOS simulator or Android emulator";
 
 /**
  * The tools of the app for the agents. Keep in step with `src-tauri/src/agents/app_tools.rs`, which describes them.
@@ -171,7 +173,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
   /** What is missing before any simulator can run, in words for the agent. */
   function missingOf(found: Found | null): string | null {
     if (found?.kind === "devices") return null;
-    if (found?.kind === "noXcode") return "Xcode is needed for iOS simulators, and it is not installed. Tell the user.";
+    if (found?.kind === "noXcode")
+      return "Neither Xcode (for iOS simulators) nor the Android SDK (for Android emulators) is installed. Tell the user.";
     if (found?.kind === "noNode")
       return "Node.js and npm are needed to show simulators, and they are not installed. Tell the user.";
     if (found?.kind === "noHub")
@@ -195,13 +198,20 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     const missing = missingOf(devices.found);
     if (missing) return missing;
     const list = devices.devices;
-    if (list.length === 0) return "There is no iOS simulator on this Mac. Open Xcode → Settings → Components and install one.";
+    if (list.length === 0) {
+      return `There is no ${EITHER} on this Mac. The user can add one in Xcode → Settings → Components, or in the Device Manager of Android Studio.`;
+    }
     const lines = list
       .slice(0, 40)
-      .map((device) => `- ${device.name} (${device.system}, id: ${device.id}, ${device.isOn ? "running" : "off"})`);
+      .map(
+        (device) =>
+          `- ${device.name} (${KIND[device.platform]}, ${device.system}, id: ${device.id}, ${device.isOn ? "running" : "off"})`,
+      );
     if (list.length > 40) lines.push(`…and ${list.length - 40} more.`);
-    return lines.join("\n");
+    return [...lines, ...problemsOf(devices.found)].join("\n");
   }
+
+  const problemsOf = (found: Found | null) => (found?.kind === "devices" ? found.problems : []);
 
   async function openSimulator(chat: Chat, input: Input): Promise<string> {
     const wanted = wordOf(input, "device");
@@ -212,7 +222,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     const found = pickSimulator(list, wanted);
     if (!found) {
       const names = list.map((one) => one.name).join(", ") || "none";
-      throw new Error(`There is no simulator “${wanted}”. The simulators are: ${names}.`);
+      const problems = problemsOf(devices.found).join(" ");
+      throw new Error(`There is no ${EITHER} “${wanted}”. There are: ${names}. ${problems}`.trim());
     }
     const device = found.isOn ? found : await devices.boot(found.id);
     await spaces.showApp("simulator");
@@ -284,7 +295,7 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     await devices.waitSettled(FIELD_TIME);
     if (key) {
       const times = Number(input.times ?? 1);
-      await devices.typeKey(NAMED_KEYS[key], times);
+      await devices.typeKey(key, times);
       return `Sent ${key}${times === 1 ? "" : ` ${times} times`}. ${CHECK} what it did.`;
     }
     const count = await devices.typeText(text);
@@ -302,8 +313,10 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
   async function buttonSimulator(chat: Chat, input: Input): Promise<string> {
     await readySimulator(chat);
     const button = wordOf(input, "button");
-    if (button !== "home" && button !== "lock" && button !== "app_switcher")
-      throw new Error("Give button: home, lock or app_switcher.");
+    if (button !== "home" && button !== "lock" && button !== "app_switcher" && button !== "back")
+      throw new Error("Give button: home, lock, app_switcher or, on Android, back.");
+    if (button === "back" && !devices.isAndroid)
+      throw new Error("iOS has no Back button. Swipe from the left edge, or tap the back button of the app.");
     await devices.send({ kind: "button", button });
     return `Pressed ${button}.`;
   }
@@ -325,9 +338,11 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     devices.touch();
     const geo = devices.geometry;
     const size = geo ? ` It is now ${geo.width}×${geo.height} pixels.` : "";
-    const note = isWrong
-      ? " The app on the screen does not seem to turn, so it stands sideways or upside down in the screenshot."
-      : "";
+    const note = !isWrong
+      ? ""
+      : devices.isAndroid
+        ? " The app on the screen does not turn, so the screen stayed as it was."
+        : " The app on the screen does not seem to turn, so it stands sideways or upside down in the screenshot.";
     return `Turned the screen to ${orientation}.${size}${note}`;
   }
 

@@ -6,6 +6,8 @@ export interface ScreenConfig {
   width: number;
   height: number;
   orientation: Orientation;
+  /** The pictures are upright as they come, however the screen is turned. */
+  video?: boolean;
 }
 
 export interface Geometry {
@@ -29,6 +31,9 @@ export const ORIENTATIONS: Orientation[] = ["portrait", "landscape_left", "lands
 
 /** The hub sends pictures in the frame of the device, which may be turned from the screen. */
 export function geometryOf(current: ScreenConfig): Geometry {
+  if (current.video) {
+    return { width: current.width, height: current.height, rotation: 0, inputOrientation: undefined };
+  }
   const degrees = ROTATION[current.orientation];
   const sideways = Math.abs(degrees) === 90;
   const rawLandscape = current.width > current.height;

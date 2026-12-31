@@ -1,4 +1,7 @@
-/** Keys of the keyboard as USB HID usages, which the simulator takes as its hardware keyboard. */
+/**
+ * Keys of the keyboard as USB HID usages, which the simulator takes as its hardware keyboard, and as Android
+ * keycodes, which an emulator takes. Keep the two in step.
+ */
 
 /** The `code` of a key on a US keyboard. */
 const USAGES: Record<string, number> = {
@@ -105,16 +108,75 @@ const USAGES: Record<string, number> = {
 
 export const usageOf = (code: string): number | undefined => USAGES[code];
 
-/** The keys that an agent can name. */
-export const NAMED_KEYS: Record<string, number> = {
-  return: USAGES.Enter,
-  delete: USAGES.Backspace,
-  tab: USAGES.Tab,
-  escape: USAGES.Escape,
-  up: USAGES.ArrowUp,
-  down: USAGES.ArrowDown,
-  left: USAGES.ArrowLeft,
-  right: USAGES.ArrowRight,
+/** The same keys as `KeyEvent` of Android numbers them. Without the Command keys: alone they open a launcher. */
+const KEYCODES: Record<string, number> = {
+  ...Object.fromEntries([..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((letter, q) => [`Key${letter}`, 29 + q])),
+  ...Object.fromEntries([..."0123456789"].map((digit, q) => [`Digit${digit}`, 7 + q])),
+  ...Object.fromEntries([..."0123456789"].map((digit, q) => [`Numpad${digit}`, 144 + q])),
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, q) => [`F${q + 1}`, 131 + q])),
+  Enter: 66,
+  Escape: 111,
+  Backspace: 67,
+  Tab: 61,
+  Space: 62,
+  Minus: 69,
+  Equal: 70,
+  BracketLeft: 71,
+  BracketRight: 72,
+  Backslash: 73,
+  Semicolon: 74,
+  Quote: 75,
+  Backquote: 68,
+  Comma: 55,
+  Period: 56,
+  Slash: 76,
+  CapsLock: 115,
+  Insert: 124,
+  Home: 122,
+  PageUp: 92,
+  Delete: 112,
+  End: 123,
+  PageDown: 93,
+  ArrowRight: 22,
+  ArrowLeft: 21,
+  ArrowDown: 20,
+  ArrowUp: 19,
+  NumpadDivide: 154,
+  NumpadMultiply: 155,
+  NumpadSubtract: 156,
+  NumpadAdd: 157,
+  NumpadEnter: 160,
+  NumpadDecimal: 158,
+  ControlLeft: 113,
+  ShiftLeft: 59,
+  AltLeft: 57,
+  ControlRight: 114,
+  ShiftRight: 60,
+  AltRight: 58,
+};
+
+export const keycodeOf = (code: string): number | undefined => KEYCODES[code];
+
+/** The keys that are held, as Android's `metaState`. */
+export function metaOf(held: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): number {
+  return (
+    (held.shiftKey ? 0x41 : 0) | (held.altKey ? 0x12 : 0) | (held.ctrlKey ? 0x3000 : 0) | (held.metaKey ? 0x30000 : 0)
+  );
+}
+
+/** An emulator types a whole text itself, as long as it is ASCII. */
+export const isAndroidChar = (char: string) => /^[\x20-\x7e\n\t]$/.test(char);
+
+/** The keys that an agent can name, by their `code`. */
+export const NAMED_KEYS: Record<string, string> = {
+  return: "Enter",
+  delete: "Backspace",
+  tab: "Tab",
+  escape: "Escape",
+  up: "ArrowUp",
+  down: "ArrowDown",
+  left: "ArrowLeft",
+  right: "ArrowRight",
 };
 
 export interface CharKey {

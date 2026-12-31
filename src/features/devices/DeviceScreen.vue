@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
-import { ArrowLeft, Camera, Grid, Home, Lock, PhoneRotate } from "reicon-vue";
+import { ArrowLeft, Camera, CaretLeft, Grid, Home, Lock, PhoneRotate } from "reicon-vue";
 import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import type { Button as DeviceButton, Device, Say } from "./api";
 import { useDevicesStore } from "./devices-store";
 import { clamp01, hubPoint } from "./geometry";
-import { usageOf } from "./keys";
+import { isAndroidChar, keycodeOf, metaOf, usageOf } from "./keys";
 
-/** The live picture of one simulator, with the touches and keys that go back to it. */
+/** The live picture of one simulator or emulator, with the touches and keys that go back to it. */
 const { device, isVisible = true } = defineProps<{ device: Device; isVisible?: boolean }>();
 const emit = defineEmits<{
   close: [];
@@ -23,11 +23,14 @@ const isInside = shallowRef(false);
 
 const geometry = computed(() => store.geometry);
 const picture = computed(() => store.picture);
+const hasPicture = computed(() => picture.value !== null || store.canvas !== null);
+const isAndroid = computed(() => device.platform === "android");
+const noun = computed(() => (isAndroid.value ? "emulator" : "simulator"));
 const problem = computed(() => store.screenProblem);
 /** Why the last paste or picture did not work. */
 const actionProblem = shallowRef<string | null>(null);
 const inputProblem = computed(() => store.inputProblem ?? actionProblem.value);
-const isTablet = computed(() => device.name.includes("iPad"));
+const isTablet = computed(() => /iPad|Tablet/i.test(device.name));
 const isReady = computed(() => store.isReady);
 
 const pictureStyle = computed(() => {
@@ -83,6 +86,15 @@ watch(
 function send(say: Say) {
   void store.send(say).catch(() => {});
 }
+
+// The store decodes into this canvas also while nobody looks, so it moves here and nothing is decoded twice.
+watch(
+  () => [store.canvas, screen.value, isVisible] as const,
+  ([canvas, surface, visible]) => {
+    if (canvas && surface && visible && canvas.parentElement !== surface) surface.replaceChildren(canvas);
+  },
+  { flush: "post" },
+);
 
 function retry() {
   store.retry();
@@ -218,8 +230,13 @@ function pointerCancel(event: PointerEvent) {
   if (point) send({ kind: "touch", phase: "end", ...point });
 }
 
+/** A key by its number: a keycode of Android, or a USB usage for a simulator. */
+function sendKey(down: boolean, key: number, meta = 0) {
+  send(isAndroid.value ? { kind: "keycode", down, keycode: key, meta } : { kind: "key", down, usage: key });
+}
+
 function releaseHeldKeys() {
-  for (const usage of heldKeys) send({ kind: "key", down: false, usage });
+  for (const key of heldKeys) sendKey(false, key);
   heldKeys.clear();
 }
 
@@ -240,15 +257,24 @@ function keyEvent(event: KeyboardEvent) {
     releaseHeldKeys();
     return;
   }
-  const usage = usageOf(event.code);
-  if (usage === undefined) return;
+  const key = (isAndroid.value ? keycodeOf : usageOf)(event.code);
+  // An emulator takes the character itself, so that the layout of the user's keyboard holds. A key that went down
+  // by its number, as with Ctrl, also goes up by it.
+  const isHeld = event.type === "keyup" && key !== undefined && heldKeys.has(key);
+  if (isAndroid.value && !isHeld && !event.metaKey && !event.ctrlKey && isAndroidChar(event.key)) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === "keydown") send({ kind: "text", text: event.key });
+    return;
+  }
+  if (key === undefined) return;
   event.preventDefault();
   event.stopPropagation();
   if (event.type === "keydown") {
-    heldKeys.add(usage);
-    send({ kind: "key", down: true, usage });
-  } else if (heldKeys.delete(usage)) {
-    send({ kind: "key", down: false, usage });
+    heldKeys.add(key);
+    sendKey(true, key, metaOf(event));
+  } else if (heldKeys.delete(key)) {
+    sendKey(false, key, metaOf(event));
   }
 }
 
@@ -285,7 +311,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <div class="room">
         <div
-          v-if="picture && geometry"
+          v-if="hasPicture && geometry"
           class="stage"
           :class="{ tablet: isTablet }"
           :style="{ '--width': geometry.width, '--height': geometry.height }"
@@ -310,10 +336,26 @@ onBeforeUnmount(() => {
               @keydown="keyEvent"
               @keyup="keyEvent"
             >
-              <img class="picture" :src="picture" alt="" draggable="false" :style="pictureStyle" @load="pictureLoaded" />
+              <img
+                v-if="picture"
+                class="picture"
+                :src="picture"
+                alt=""
+                draggable="false"
+                :style="pictureStyle"
+                @load="pictureLoaded"
+              />
             </div>
           </div>
           <div class="controls" role="toolbar" aria-label="Simulator controls">
+            <IconButton
+              v-if="isAndroid"
+              :icon="CaretLeft"
+              label="Back"
+              :disabled="!isReady"
+              @mousedown.prevent
+              @click="press('back')"
+            />
             <IconButton :icon="Home" label="Home" :disabled="!isReady" @mousedown.prevent @click="press('home')" />
             <IconButton :icon="Lock" label="Lock" :disabled="!isReady" @mousedown.prevent @click="press('lock')" />
             <IconButton
@@ -339,11 +381,11 @@ onBeforeUnmount(() => {
             />
           </div>
         </div>
-        <p v-else class="waiting" role="status">Connecting to the simulator…</p>
+        <p v-else class="waiting" role="status">Connecting to the {{ noun }}…</p>
       </div>
       <p v-if="inputProblem" class="problem" role="alert">{{ inputProblem }}</p>
-      <p v-if="picture && geometry" class="hint">
-        {{ isInside ? "Your keys go to the simulator. Esc takes them back." : "Click the screen to tap and type." }}
+      <p v-if="hasPicture && geometry" class="hint">
+        {{ isInside ? `Your keys go to the ${noun}. Esc takes them back.` : "Click the screen to tap and type." }}
       </p>
     </template>
   </section>
@@ -509,6 +551,14 @@ onBeforeUnmount(() => {
   max-width: none;
   pointer-events: none;
   user-select: none;
+}
+
+/* The video, which is not part of this template. */
+.screen :deep(canvas) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .waiting {

@@ -9,6 +9,8 @@ export interface SessionItem {
   detail?: string;
   /** A data URL. */
   preview?: string | null;
+  /** A heading over the items that have it. Those of one group follow each other. */
+  group?: string;
 }
 
 const {
@@ -101,49 +103,60 @@ function finishRename(save: boolean) {
     </label>
 
     <ul v-if="shown.length > 0" class="list">
-      <li v-for="item in shown" :key="item.id" class="item" :class="{ active: item.id === activeId }">
-        <input
-          v-if="editing === item.id"
-          v-model="draft"
-          class="rename"
-          type="text"
-          :aria-label="`New name for ${item.title}`"
-          :placeholder="canClearName ? 'Its own title' : undefined"
-          spellcheck="false"
-          @keydown.enter="finishRename(true)"
-          @keydown.esc.stop="finishRename(false)"
-          @blur="finishRename(true)"
-        />
-        <template v-else>
-          <button
-            type="button"
-            class="open"
-            :aria-current="item.id === activeId ? 'true' : undefined"
-            @click="emit('select', item.id)"
-            @dblclick="renames && startRename(item)"
-          >
-            <span v-if="item.preview !== undefined" class="preview">
-              <img v-if="item.preview" :src="item.preview" alt="" draggable="false" />
-            </span>
-            <slot name="icon" :item="item" />
-            <span class="name">{{ item.title }}</span>
-            <slot name="detail" :item="item"
-              ><span v-if="item.detail" class="detail">{{ item.detail }}</span></slot
+      <template v-for="(item, index) in shown" :key="item.id">
+        <li v-if="item.group && item.group !== shown[index - 1]?.group" class="group" role="presentation">
+          <h3>{{ item.group }}</h3>
+        </li>
+        <li class="item" :class="{ active: item.id === activeId }">
+          <input
+            v-if="editing === item.id"
+            v-model="draft"
+            class="rename"
+            type="text"
+            :aria-label="`New name for ${item.title}`"
+            :placeholder="canClearName ? 'Its own title' : undefined"
+            spellcheck="false"
+            @keydown.enter="finishRename(true)"
+            @keydown.esc.stop="finishRename(false)"
+            @blur="finishRename(true)"
+          />
+          <template v-else>
+            <button
+              type="button"
+              class="open"
+              :aria-current="item.id === activeId ? 'true' : undefined"
+              @click="emit('select', item.id)"
+              @dblclick="renames && startRename(item)"
             >
-          </button>
-          <span class="actions">
-            <IconButton small v-if="renames" :icon="Edit" :label="`Rename ${item.title}`" @click="startRename(item)" />
-            <slot name="actions" :item="item" />
-            <IconButton
-              v-if="removeLabel"
-              small
-              :icon="X"
-              :label="`${removeLabel} ${item.title}`"
-              @click="emit('remove', item.id)"
-            />
-          </span>
-        </template>
-      </li>
+              <span v-if="item.preview !== undefined" class="preview">
+                <img v-if="item.preview" :src="item.preview" alt="" draggable="false" />
+              </span>
+              <slot name="icon" :item="item" />
+              <span class="name">{{ item.title }}</span>
+              <slot name="detail" :item="item"
+                ><span v-if="item.detail" class="detail">{{ item.detail }}</span></slot
+              >
+            </button>
+            <span class="actions">
+              <IconButton
+                small
+                v-if="renames"
+                :icon="Edit"
+                :label="`Rename ${item.title}`"
+                @click="startRename(item)"
+              />
+              <slot name="actions" :item="item" />
+              <IconButton
+                v-if="removeLabel"
+                small
+                :icon="X"
+                :label="`${removeLabel} ${item.title}`"
+                @click="emit('remove', item.id)"
+              />
+            </span>
+          </template>
+        </li>
+      </template>
     </ul>
     <p v-else class="empty">
       {{ items.length === 0 ? (emptyText ?? `${title} you open are listed here.`) : "Nothing matches your search." }}
@@ -233,6 +246,14 @@ function finishRename(save: boolean) {
   padding: 0;
   overflow-y: auto;
   list-style: none;
+}
+
+.group h3 {
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .item {
