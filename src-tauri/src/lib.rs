@@ -1,4 +1,5 @@
 mod agents;
+mod devices;
 mod downloads;
 mod dropped_files;
 mod key_repeat;
@@ -44,6 +45,7 @@ pub fn run() {
         .on_page_load(|webview, page| {
             if page.event() == PageLoadEvent::Started {
                 webview.state::<agents::Agents>().close_all();
+                devices::close_all();
             }
         })
         .register_asynchronous_uri_scheme_protocol(project::media::SCHEME, |context, request, responder| {
@@ -236,6 +238,14 @@ pub fn run() {
             servers::server_sign_in,
             servers::server_cancel_sign_in,
             servers::server_sign_out,
+            devices::device_look,
+            devices::device_start,
+            devices::device_stop,
+            devices::device_copy_in,
+            devices::device_open,
+            devices::device_say,
+            devices::device_drawn,
+            devices::device_close,
             web_pages::web_open,
             web_pages::web_show,
             web_pages::web_focus,
@@ -272,6 +282,7 @@ pub fn run() {
                 app.state::<servers::Servers>().quit();
                 app.state::<project::clone::Clones>().quit();
                 web_pages::quit();
+                devices::quit();
             }
         });
 }

@@ -63,6 +63,11 @@ impl Response {
         Ok(text)
     }
 
+    /// Ends it from elsewhere.
+    pub fn call(&self) -> Call {
+        self.call.clone()
+    }
+
     /// Why it ended, in the words of `curl`.
     pub fn complaint(&mut self) -> String {
         complaint(&mut self.errors)

@@ -4,6 +4,7 @@ import {
   Folder,
   Globe,
   Hierarchy,
+  Mobile,
   Note,
   PlayCircle,
   PlusMinus,
@@ -15,7 +16,18 @@ import {
 import type { ViewId } from "../views";
 
 export type SideAppId =
-  "chat" | "files" | "changes" | "terminal" | "web" | "draw" | "notes" | "subagents" | "pulls" | "issues" | "actions";
+  | "chat"
+  | "files"
+  | "changes"
+  | "terminal"
+  | "web"
+  | "draw"
+  | "notes"
+  | "subagents"
+  | "pulls"
+  | "issues"
+  | "actions"
+  | "simulator";
 
 export interface SideApp {
   id: SideAppId;
@@ -33,6 +45,7 @@ export const SIDE_APPS: readonly SideApp[] = [
   { id: "draw", label: "Draw", icon: Brush, view: "graph" },
   { id: "changes", label: "Changes", icon: PlusMinus, view: "changes", isSingle: true },
   { id: "web", label: "Browser", icon: Globe, view: "web" },
+  { id: "simulator", label: "Simulator", icon: Mobile, isSingle: true },
   { id: "terminal", label: "Terminal", icon: TerminalSquare, view: "terminal" },
   { id: "files", label: "Files", icon: Folder, view: "editor" },
   { id: "subagents", label: "Subagents", icon: Users, isSingle: true },
