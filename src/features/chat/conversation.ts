@@ -226,8 +226,6 @@ export type AgentEvent =
   | { type: "subagentEnd"; id: string; failed?: boolean }
   /** Text, thinking or a tool of a subagent. */
   | { type: "subagentWork"; id: string; work: AgentEvent }
-  /** The agent needs these no more, so they leave the list. */
-  | { type: "subagentsCleared"; ids: string[] }
   /** Only as the work of a subagent, which reads it now. */
   | WrittenPart
   | ({ type: "approval" } & Approval)

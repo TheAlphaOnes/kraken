@@ -71,6 +71,11 @@ impl Session {
         Ok(session)
     }
 
+    /// Whether the agent has the tools of the app, and with them those for other agents.
+    pub(super) fn has_app(&self) -> bool {
+        self.has_app
+    }
+
     pub fn prompt(&self, mut prompt: Prompt) -> Result<(), String> {
         let mut credit = self.credit.lock().map_err(|error| error.to_string())?;
         if credit.is_some_and(|credit| credit.add_to_prompt(&mut prompt)) {

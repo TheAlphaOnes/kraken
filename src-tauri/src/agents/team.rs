@@ -27,8 +27,7 @@ pub const RUN: &str = "run_agents";
 pub const WAIT: &str = "wait_for_agents";
 pub const MESSAGE: &str = "message_agent";
 pub const STOP: &str = "stop_agents";
-pub const CLEAR: &str = "clear_agents";
-pub const ALL: [&str; 6] = [LIST, RUN, WAIT, MESSAGE, STOP, CLEAR];
+pub const ALL: [&str; 5] = [LIST, RUN, WAIT, MESSAGE, STOP];
 /// For agents that can be told how long a tool may take. Their own limit is a bit longer.
 pub const LONG_TOOL_TIME: Duration = Duration::from_secs(60 * 60);
 pub const MOST_AT_WORK: usize = 8;
@@ -92,6 +91,9 @@ pub struct Retired {
     pub title: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// It failed or was stopped.
+    #[serde(default)]
+    failed: bool,
     /// Missing for one from before the agent of the chat started.
     #[serde(skip)]
     ended: Option<Instant>,
@@ -113,6 +115,10 @@ pub struct Finding {
     pub outcome: Outcome,
     /// What the user wrote to it meanwhile. The agent of the chat did not see that.
     pub user_words: Vec<String>,
+    /// How far one that still works has come.
+    pub progress: String,
+    /// It has a session, so more work can go to it.
+    pub can_go_on: bool,
 }
 
 /// A message to a child that works.
@@ -168,6 +174,10 @@ pub(super) struct State {
     children: BTreeMap<String, Child>,
     /// Those that can go on, by their id.
     retired: HashMap<String, Retired>,
+    /// The sessions of those that the last list in a prompt named, so that it is not said again and again.
+    told: HashSet<String>,
+    /// The tokens in the memory of the agent of the chat. Much less of them means that it was summarized.
+    context: u64,
     /// Calls of the tools of this app. The rows of the subagents already show them.
     hidden_tools: HashSet<String>,
     pub(super) gate: app_tasks::Gate,
@@ -184,17 +194,40 @@ impl State {
         self.children.iter().find(|(_, child)| is_at_work(child) && child.retires.session == *session).map(|(id, _)| id.clone())
     }
 
+    /// Every subagent of the chat once, the newest first.
+    fn known(&self) -> Vec<Known<'_>> {
+        let retired = self.retired.values().map(|one| (one.id.as_str(), (one, false)));
+        let children = self.children.iter().map(|(id, child)| (id.as_str(), (&child.retires, child.outcome == Outcome::Working)));
+        let turns: HashMap<_, _> = retired.chain(children).collect();
+        let mut turns: Vec<_> = turns.into_iter().collect();
+        turns.sort_by_key(|(id, _)| age(id));
+        // The turns of one session are one subagent: its newest id, under the title of its first work.
+        let mut known: Vec<Known> = Vec::new();
+        let mut places = HashMap::new();
+        for (id, (one, is_working)) in turns {
+            let session = if one.session.is_empty() { id } else { &one.session };
+            let place = *places.entry(session).or_insert(known.len());
+            match known.get_mut(place) {
+                Some(subagent) => {
+                    subagent.titles.push(&one.title);
+                    (subagent.id, subagent.one, subagent.is_working) = (id, one, is_working);
+                }
+                None => known.push(Known { id, one, titles: vec![&one.title], is_working }),
+            }
+        }
+        known.sort_by_key(|subagent| std::cmp::Reverse(age(subagent.id)));
+        known
+    }
+
     /// One that is done and can go on.
     fn resting(&self, id: &str) -> Result<Retired, String> {
         let works = |session: &str| {
             self.children.values().any(|child| child.outcome == Outcome::Working && child.retires.session == session)
         };
         match self.retired.get(id) {
-            Some(one) if works(&one.session) => Err(format!("“{id}” still works. Call {WAIT} first.")),
+            Some(one) if works(&one.session) => Err(still_works(id)),
             Some(one) => Ok(one.clone()),
-            None if self.children.get(id).is_some_and(|child| child.outcome == Outcome::Working) => {
-                Err(format!("“{id}” still works. Call {WAIT} first."))
-            }
+            None if self.children.get(id).is_some_and(|child| child.outcome == Outcome::Working) => Err(still_works(id)),
             None => Err(format!("“{id}” cannot go on. Give the task to a new agent.")),
         }
     }
@@ -226,8 +259,81 @@ struct Child {
     user_words: Vec<String>,
     /// The agent of the chat knows the outcome.
     is_told: bool,
+    began: Instant,
+    /// When it last did something, and what that was.
+    last: (Instant, String),
+    /// The ids of its tools.
+    steps: HashSet<String>,
     /// The user gave it the work, and the agent of the chat knows nothing of it.
     is_of_user: bool,
+}
+
+impl Child {
+    fn did(&mut self, what: impl FnOnce() -> String) {
+        self.last = (Instant::now(), what());
+    }
+
+    /// In words, so that the agent of the chat can tell a slow one from one that is stuck.
+    fn progress(&self) -> String {
+        let time = span(self.began.elapsed());
+        if !self.approvals.is_empty() {
+            return format!("Still works, for {time}. It waits for the user to answer its question.");
+        }
+        let (quiet, what) = (self.last.0.elapsed(), &self.last.1);
+        let steps = match self.steps.len() {
+            1 => "1 step".to_owned(),
+            count => format!("{count} steps"),
+        };
+        if quiet >= QUIET {
+            format!("Still works, for {time}, {steps}. Nothing new for {}; the last was {what}.", span(quiet))
+        } else {
+            format!("Still works, for {time}, {steps}, the last {} ago: {what}. Long work is normal.", span(quiet))
+        }
+    }
+}
+
+fn span(time: Duration) -> String {
+    match time.as_secs() {
+        seconds @ ..60 => format!("{seconds} s"),
+        seconds @ ..3600 => format!("{} min", seconds / 60),
+        seconds => format!("{} h {} min", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// A subagent with all its turns, see `State::known`.
+struct Known<'a> {
+    id: &'a str,
+    /// Of its newest turn.
+    one: &'a Retired,
+    /// Of all its turns, the first one first.
+    titles: Vec<&'a str>,
+    is_working: bool,
+}
+
+impl Known<'_> {
+    fn can_go_on(&self) -> bool {
+        !self.is_working && !self.one.session.is_empty()
+    }
+
+    /// Titles are words of a model or of the user, so they must not look like a part of a note.
+    fn title(&self) -> String {
+        let line = self.titles.first().and_then(|title| title.trim().lines().next()).unwrap_or_default();
+        line.replace("krakencode_note", "krakencode-note").chars().take(LONGEST_TITLE).collect()
+    }
+}
+
+/// The ids of a team count up, and a later team has a later name. As text, 10 would come before 2.
+fn age(id: &str) -> (&str, u32) {
+    id.rsplit_once('-').and_then(|(team, number)| Some((team, number.parse().ok()?))).unwrap_or((id, 0))
+}
+
+fn still_works(id: &str) -> String {
+    format!("“{id}” still works. Write to it with {MESSAGE}, or call {WAIT} first.")
+}
+
+/// Ends every result, so that the agent of the chat still knows the way at the next task.
+pub fn how_to_go_on(id: &str) -> String {
+    format!("Go on with this agent: {MESSAGE} with id “{id}” (several at once: “continue” in {RUN}).")
 }
 
 /// Tells the ids of the children from those of the agent of the chat.
@@ -361,12 +467,22 @@ impl Team {
             Event::ToolStart { id, .. } | Event::ToolEnd { id, .. } if state.hidden_tools.contains(id) => return,
             Event::Done | Event::Failed { .. } => {
                 let failed = state.gate.end_turn(matches!(event, Event::Failed { .. }));
+                // The list of subagents in the prompt may be lost with it.
+                if matches!(event, Event::Failed { .. }) {
+                    state.told.clear();
+                }
                 if let Some(tasks) = self.tasks.get().filter(|_| !failed.is_empty()) {
                     tasks.untell(&failed);
                 }
                 self.end_reply(&mut state);
             }
             Event::Exited { .. } => self.end_children(&mut state),
+            Event::Context { used, .. } => {
+                if *used < state.context / 2 {
+                    state.told.clear();
+                }
+                state.context = *used;
+            }
             // It works by itself, in the way that the last message allowed.
             Event::Woke => {
                 state.gate.turns += 1;
@@ -403,7 +519,7 @@ impl Team {
     /// False when there is no such child.
     pub fn stop_child(&self, id: &str) -> bool {
         let mut state = self.state();
-        self.end(&mut state, id, Outcome::Failed("The user stopped it.".to_owned()));
+        self.end(&mut state, id, Outcome::Failed(USER_STOPPED.to_owned()));
         state.children.contains_key(id)
     }
 
@@ -453,8 +569,15 @@ impl Team {
         Ok(format!("It did not work any more, and goes on with this under the id “{}”. Call {WAIT} for its result.", ids.join(", ")))
     }
 
-    /// For the agent of the chat, which must not end what the user asked for.
-    pub fn stop_own(&self, ids: &[String]) -> Result<String, String> {
+    /// For the agent of the chat, which must not end what the user asked for. The user reads the reason.
+    pub fn stop_own(&self, ids: &[String], reason: &str) -> Result<String, String> {
+        let reason: String = reason.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(LONGEST_REASON).collect();
+        if reason.is_empty() {
+            return Err(format!(
+                "Say why in “reason”. Stop one only when the user wants it, or it goes the wrong way in a manner that a \
+                 message with {MESSAGE} cannot fix. Never because it is slow."
+            ));
+        }
         let mut state = self.state();
         let found = ids.iter().map(|id| {
             let id = state.at_work_as(id).ok_or_else(|| format!("“{id}” does not work."))?;
@@ -464,51 +587,88 @@ impl Team {
         if found.is_empty() {
             return Err("Name at least one id.".to_owned());
         }
-        for id in &found {
-            self.end(&mut state, id, Outcome::Failed("The agent of the chat stopped it.".to_owned()));
+        let answers = found.iter().map(|id| {
+            self.end(&mut state, id, Outcome::Failed(format!("{AGENT_STOPPED}: {reason}")));
             if let Some(child) = state.children.get_mut(id) {
                 child.is_told = true;
             }
-        }
-        Ok(format!("Stopped. Each one still knows its work, and goes on when you call {MESSAGE}."))
+            if state.retired.contains_key(id) {
+                format!("Stopped “{id}”, which keeps its work. {}", how_to_go_on(id))
+            } else {
+                format!("Stopped “{id}” before it had a session, so it cannot go on.")
+            }
+        });
+        Ok(answers.collect::<Vec<_>>().join("\n"))
     }
 
-    /// Takes those that are done out of the list of the user. They can still go on.
-    pub fn clear(&self, ids: Vec<String>) -> Result<String, String> {
-        let state = self.state();
-        if let Some(id) = ids.iter().find(|id| state.at_work_as(id).is_some()) {
-            return Err(format!("“{id}” still works. Stop it first, or wait for it."));
-        }
-        if let Some(id) = ids.iter().find(|id| !state.children.contains_key(*id) && !state.retired.contains_key(*id)) {
-            return Err(format!("There is no agent with the id “{id}”."));
-        }
-        (self.report)(Event::SubagentsCleared { ids });
-        Ok("They are out of the list of the user.".to_owned())
-    }
-
-    /// The subagents of the chat, one line each. The last work of a session stands for it.
+    /// The subagents of the chat, one line each. Those that broke off come first, to go on with.
     pub fn own(&self) -> String {
         let state = self.state();
-        let mut lines = BTreeMap::new();
-        for one in state.retired.values() {
-            lines.insert(one.id.clone(), (one, "done, can go on"));
-        }
-        for (id, child) in &state.children {
-            let status = match child.outcome {
-                Outcome::Working => "works",
-                Outcome::Done(_) => "done, can go on",
-                Outcome::Failed(_) if child.retires.session.is_empty() => "failed",
-                Outcome::Failed(_) => "stopped or failed, can go on",
+        let mut known = state.known();
+        let broke_off = |one: &Known| one.can_go_on() && one.one.failed;
+        known.sort_by_key(|one| !broke_off(one));
+        let lines = known.iter().take(MOST_LISTED).map(|one| {
+            let status = match () {
+                _ if one.is_working => "works",
+                _ if broke_off(one) => "stopped or failed, go on with it",
+                _ if one.can_go_on() => "done, can go on",
+                _ => "failed",
             };
-            lines.insert(id.clone(), (&child.retires, status));
-        }
-        let mut seen = HashSet::new();
-        let lines = lines.values().rev().filter(|(one, _)| one.session.is_empty() || seen.insert(&one.session));
-        let lines: Vec<_> = lines
-            .take(MOST_LISTED)
-            .map(|(one, status)| format!("- {} (id: {}, agent: {}): {status}", one.title, one.id, one.agent))
-            .collect();
+            format!("- {} (id: {}, agent: {}): {status}", one.title(), one.id, one.one.agent)
+        });
+        let lines: Vec<_> = lines.collect();
         if lines.is_empty() { "You have no subagents here yet.".to_owned() } else { lines.join("\n") }
+    }
+
+    /// Those that wait for more work. An agent that the chat no longer has cannot.
+    fn idle<'a>(&self, state: &'a State) -> impl Iterator<Item = Known<'a>> {
+        let known = state.known().into_iter();
+        known.filter(|one| one.can_go_on() && self.members.iter().any(|member| member.id == one.one.agent))
+    }
+
+    /// Those that could have done some of the new tasks, so that the agent of the chat can choose one next time.
+    pub fn idle_beside(&self, tasks: &[Task]) -> Option<String> {
+        let state = self.state();
+        let kinds: HashSet<_> = tasks.iter().filter(|task| task.earlier.is_none()).map(|task| task.agent.as_str()).collect();
+        let continued: HashSet<_> =
+            tasks.iter().filter_map(|task| Some(state.retired.get(task.earlier.as_deref()?)?.session.as_str())).collect();
+        let mut idle: Vec<_> = self
+            .idle(&state)
+            .filter(|one| kinds.contains(one.one.agent.as_str()) && !continued.contains(one.one.session.as_str()))
+            .collect();
+        idle.sort_by_key(|one| !one.one.failed);
+        let names = idle.iter().take(MOST_NAMED).map(|one| {
+            let failed = if one.one.failed { ", broke off" } else { "" };
+            format!("{} (id: {}{failed})", one.title(), one.id)
+        });
+        let names: Vec<_> = names.collect();
+        (!names.is_empty()).then(|| format!("Idle agents of this kind that still know their work: {}.", names.join(", ")))
+    }
+
+    /// The idle ones, for a prompt, when the session has not heard of one of them: in a new reply, after a restart,
+    /// and after its memory was summarized. With the sessions, for `heard_of` once the prompt is out.
+    pub(super) fn roster(&self) -> Option<(String, Vec<String>)> {
+        let state = self.state();
+        let idle: Vec<_> = self.idle(&state).take(MOST_NAMED).collect();
+        if idle.iter().all(|one| state.told.contains(&one.one.session)) {
+            return None;
+        }
+        let names: Vec<_> = idle.iter().map(|one| format!("{} ({}, {})", one.title(), one.id, one.one.agent)).collect();
+        let line = format!(
+            "<krakencode_note>\nThis note is from the app, not from the user. Do not mention it.\n\
+             Your subagents here: {}. More work on their topics goes to them, with {MESSAGE}.\n</krakencode_note>",
+            names.join(", ")
+        );
+        Some((line, idle.iter().map(|one| one.one.session.clone()).collect()))
+    }
+
+    pub(super) fn heard_of(&self, sessions: Vec<String>) {
+        self.state().told.extend(sessions);
+    }
+
+    /// The agent of the chat summarizes its memory, and may forget them.
+    pub(super) fn forget_told(&self) {
+        self.state().told.clear();
     }
 
     /// The chat is closed, so that no command of the app starts any more.
@@ -559,6 +719,8 @@ impl Team {
             let mut state = self.state();
             let Some(child) = state.children.get_mut(id) else { return Ok(true) };
             child.approvals.remove(approval);
+            // The wait for the user was no silence of its own.
+            child.last.0 = Instant::now();
             child.session.clone()
         };
         // Without the lock, because the child reports while it holds its own.
@@ -610,6 +772,26 @@ impl Team {
         if !state.is_replying {
             return Err("The reply is over.".to_owned());
         }
+        for (_, _, task) in tasks.iter().filter(|(_, earlier, _)| earlier.is_none()) {
+            let title = task.title.trim();
+            let known = state.known();
+            let same = known.iter().filter(|one| one.titles.iter().any(|known| known.trim() == title));
+            // One that works wins, and then one that can go on.
+            if let Some(one) = same.clone().find(|one| one.is_working) {
+                let id = one.id;
+                return Err(format!(
+                    "“{title}” works already, as “{id}”: write to it with {MESSAGE}. To start a second one anyway, \
+                     give it another title."
+                ));
+            }
+            if let Some(one) = self.idle(&state).find(|one| one.titles.iter().any(|known| known.trim() == title)) {
+                let id = one.id;
+                return Err(format!(
+                    "“{title}” is idle and still knows its work: go on with {MESSAGE} and id “{id}”, or with \
+                     “continue”: “{id}” in {RUN}. To start a second one anyway, give it another title."
+                ));
+            }
+        }
         let at_work = state.at_work();
         if tasks.is_empty() || at_work + tasks.len() > MOST_AT_WORK {
             return Err(format!("Give 1 to {MOST_AT_WORK} tasks. {at_work} agents work already."));
@@ -655,6 +837,7 @@ impl Team {
                     title: work.title.clone(),
                     model: work.prompt.model.clone(),
                     effort: work.prompt.effort.clone(),
+                    failed: false,
                     ended: None,
                 },
                 title: work.title.clone(),
@@ -668,6 +851,9 @@ impl Team {
                 waiting: VecDeque::new(),
                 user_words: Vec::new(),
                 is_told: false,
+                began: Instant::now(),
+                last: (Instant::now(), "its start".to_owned()),
+                steps: HashSet::new(),
                 is_of_user,
             },
         );
@@ -712,13 +898,14 @@ impl Team {
         let mut state = self.state();
         let news: Vec<_> = state
             .children
-            .values_mut()
-            .filter(|child| child.is_of_user && !child.is_told)
-            .filter_map(|child| {
+            .iter_mut()
+            .filter(|(_, child)| child.is_of_user && !child.is_told)
+            .filter_map(|(id, child)| {
                 let (Outcome::Done(result) | Outcome::Failed(result)) = &child.outcome else { return None };
                 child.is_told = true;
                 let words: String = child.user_words.drain(..).map(|word| format!("\n\nThen the user wrote to it:\n{word}")).collect();
-                Some(format!("The task for {}:\n{}{words}\n\nIts last message:\n{}", child.agent, child.title, result.trim()))
+                let go_on = if child.retires.session.is_empty() { String::new() } else { format!("\n{}", how_to_go_on(id)) };
+                Some(format!("The task for {}:\n{}{words}\n\nIts last message:\n{}{go_on}", child.agent, child.title, result.trim()))
             })
             .collect();
         (!news.is_empty()).then(|| {
@@ -772,13 +959,34 @@ impl Team {
                     child.answer.clear();
                 }
                 child.answer.push_str(text);
+                child.did(|| "writing".to_owned());
                 event
             }
-            Event::ToolStart { .. } => {
+            Event::ToolStart { id: ref tool, kind, ref target } => {
                 child.has_used_tool = true;
+                child.steps.insert(tool.clone());
+                child.did(|| {
+                    let kind = match kind {
+                        ToolKind::Read => "read",
+                        ToolKind::Edit => "edit",
+                        ToolKind::Search => "search",
+                        ToolKind::Run => "command",
+                        ToolKind::Ask => "question",
+                    };
+                    let target: String = target.lines().next().unwrap_or_default().chars().take(LONGEST_TITLE).collect();
+                    format!("{kind} “{target}”")
+                });
                 event
             }
-            Event::Thinking { .. } | Event::ToolEnd { .. } => event,
+            Event::Thinking { .. } => {
+                child.did(|| "thinking".to_owned());
+                event
+            }
+            // A long one was just at work.
+            Event::ToolEnd { .. } => {
+                child.last.0 = Instant::now();
+                event
+            }
             Event::Approval(approval) => {
                 let approval_id = format!("{id}/{}", approval.id);
                 child.approvals.insert(approval_id.clone());
@@ -811,23 +1019,22 @@ impl Team {
             }
             // They end with it, so they need no other word when it does.
             Event::Tasks { tasks, .. } => return (self.report)(Event::Tasks { of: Some(id.to_owned()), tasks }),
-            // Its limits and its context are not those of the chat, and the view has one level.
+            // Not shown, because the view has one level, but it is at work.
+            Event::SubagentStart { .. } | Event::SubagentWork { .. } => return child.did(|| "work of its own subagents".to_owned()),
+            // Its limits and its context are not those of the chat.
             // The browser is that of the chat, which hears of it by itself.
             Event::Woke
             | Event::Plan { .. }
             | Event::Resting
             | Event::TakenBack
             | Event::Message { .. }
-            | Event::SubagentsCleared { .. }
             | Event::Browser { .. }
             | Event::AppCall { .. }
             | Event::Context { .. }
             | Event::Limits { .. }
-            | Event::SubagentStart { .. }
             | Event::SubagentSetup { .. }
             | Event::SubagentAssigned { .. }
             | Event::SubagentSession { .. }
-            | Event::SubagentWork { .. }
             | Event::SubagentEnd { .. } => return,
         };
         (self.report)(Event::SubagentWork { id: id.to_owned(), work: Box::new(work) });
@@ -874,6 +1081,7 @@ impl Team {
         child.outcome = outcome;
         // Its program ends here, and gives back its memory.
         child.session = None;
+        child.retires.failed = failed;
         let retired = Retired { ended: Some(Instant::now()), ..child.retires.clone() };
         child.approvals.drain().for_each(|id| (self.report)(Event::ApprovalEnd { id }));
         if !retired.session.is_empty() {
@@ -887,9 +1095,14 @@ impl Team {
     pub fn wait(&self, ids: &[String]) -> Result<Vec<Finding>, String> {
         let deadline = Instant::now() + self.patience;
         let mut state = self.state();
+        // An earlier id of one that went on stands for its work of now.
+        let ids: Vec<_> = ids
+            .iter()
+            .map(|id| if state.children.contains_key(id) { None } else { state.at_work_as(id) }.unwrap_or_else(|| id.clone()))
+            .collect();
         if let Some(id) = ids.iter().find(|id| !state.children.contains_key(*id)) {
             return Err(if state.retired.contains_key(id) {
-                format!("“{id}” is done, and you had its result. Give it more work with “continue” in {RUN}.")
+                format!("“{id}” is done, and you had its result. Give it more work with {MESSAGE}, or “continue” in {RUN}.")
             } else {
                 format!("There is no agent with the id “{id}”.")
             });
@@ -916,7 +1129,10 @@ impl Team {
             .map(|(id, child)| {
                 child.is_told = child.outcome != Outcome::Working;
                 let user_words = if child.is_told { std::mem::take(&mut child.user_words) } else { Vec::new() };
-                Finding { id: id.clone(), title: child.title.clone(), outcome: child.outcome.clone(), user_words }
+                let progress = if child.is_told { String::new() } else { child.progress() };
+                let can_go_on = !child.retires.session.is_empty();
+                let (title, outcome) = (child.title.clone(), child.outcome.clone());
+                Finding { id: id.clone(), title, outcome, user_words, progress, can_go_on }
             })
             .collect())
     }
@@ -932,6 +1148,13 @@ fn setup_of(listing: &Listing, (model, effort): (Option<String>, Option<String>)
 
 const LONGEST_TITLE: usize = 80;
 const MOST_LISTED: usize = 20;
+/// In a line of a prompt or of an answer.
+const MOST_NAMED: usize = 5;
+const LONGEST_REASON: usize = 200;
+/// Longer than this without a step is worth a word.
+const QUIET: Duration = Duration::from_secs(5 * 60);
+pub const USER_STOPPED: &str = "The user stopped it.";
+pub const AGENT_STOPPED: &str = "The agent of the chat stopped it";
 
 const LAST_WORD: &str = "Only your last message is passed on, so put the whole result in it.";
 
@@ -960,7 +1183,7 @@ mod tests {
     }
 
     fn retired(id: &str, session: &str) -> Retired {
-        Retired { id: id.into(), agent: "claude".into(), session: session.into(), title: "Before".into(), model: Some("m".into()), effort: None, ended: None }
+        Retired { id: id.into(), agent: "claude".into(), session: session.into(), title: "Before".into(), model: Some("m".into()), effort: None, failed: false, ended: None }
     }
 
     #[test]
@@ -1012,6 +1235,9 @@ mod tests {
             waiting: VecDeque::new(),
             user_words: Vec::new(),
             is_told: false,
+            began: Instant::now(),
+            last: (Instant::now(), "its start".into()),
+            steps: HashSet::new(),
             is_of_user: false,
         }
     }
@@ -1029,7 +1255,6 @@ mod tests {
         team.state().children.insert("team-a".into(), one);
         team.state().retired.insert("old".into(), retired("old", "S"));
         assert_eq!(write("old", "Also the tests"), Ok(true), "an earlier id leads to the same session");
-        assert!(team.clear(vec!["old".into()]).unwrap_err().contains("still works"));
         assert_eq!(team.own(), "- Before (id: team-a, agent: claude): works");
 
         // It was busy, so it gets one more turn, and the result is the answer to that.
@@ -1043,8 +1268,6 @@ mod tests {
         assert_eq!(found[0].outcome, Outcome::Done("Second.".into()));
         assert_eq!(found[0].user_words, ["Also the tests"]);
         assert_eq!(write("old", "More"), Ok(false), "its session has to go on");
-        team.clear(vec!["old".into(), "team-a".into()]).unwrap();
-        assert!(matches!(events.try_iter().last(), Some(Event::SubagentsCleared { ids }) if ids.len() == 2));
     }
 
     #[test]
@@ -1055,13 +1278,135 @@ mod tests {
         let mut one = child();
         one.waiting.push_back(Word { shown: "And this".into(), prompt: Prompt::default(), by: Author::User });
         team.state().children.extend([("team-a".to_owned(), one), ("team-b".to_owned(), Child { is_of_user: true, ..child() })]);
-        assert!(team.stop_own(&["team-b".into()]).unwrap_err().contains("only the user"));
-        assert!(team.stop_own(&["nobody".into()]).is_err() && team.stop_own(&[]).is_err());
-        team.stop_own(&["team-a".into()]).unwrap();
+        assert!(team.stop_own(&["team-b".into()], "Wrong way").unwrap_err().contains("only the user"));
+        assert!(team.stop_own(&["nobody".into()], "Wrong way").is_err() && team.stop_own(&[], "Wrong way").is_err());
+        team.stop_own(&["team-a".into()], "Wrong way").unwrap();
         let events: Vec<_> = events.try_iter().collect();
         let Event::SubagentWork { work, .. } = &events[0] else { panic!("{events:?}") };
         assert!(matches!(&**work, Event::Text { text } if text.contains("did not read this: “And this”")));
         assert_eq!(events[1], Event::SubagentEnd { id: "team-a".into(), failed: true });
+    }
+
+    /// A team of Codex and Claude, in a reply.
+    fn replying() -> (Arc<Team>, Receiver<Event>) {
+        let (sender, events) = channel();
+        let report = Box::new(move |event| drop(sender.send(event)));
+        let mut members: Vec<_> = super::super::driver::built_in().into_iter().filter(|one| ["claude", "codex"].contains(&one.id.as_str())).collect();
+        members.iter_mut().for_each(|member| member.program = "kraken-no-such-program".into());
+        let team = Team::new(std::env::temp_dir(), false, members, Duration::from_millis(100), report);
+        team.begin_reply(&Prompt::default());
+        (team, events)
+    }
+
+    fn task(agent: &str, title: &str) -> Task {
+        Task { agent: agent.into(), earlier: None, title: title.into(), task: "Look".into(), model: None, effort: None }
+    }
+
+    #[test]
+    fn one_at_work_tells_how_far_it_is() {
+        let (team, _events) = replying();
+        let mut one = child();
+        one.began = Instant::now() - Duration::from_secs(14 * 60);
+        team.state().children.insert("team-a".into(), one);
+        let progress = || team.wait(&["team-a".to_owned()]).unwrap().remove(0).progress;
+        assert_eq!(progress(), "Still works, for 14 min, 0 steps, the last 0 s ago: its start. Long work is normal.");
+        let start = |id: &str, target: &str| Event::ToolStart { id: id.into(), kind: ToolKind::Run, target: target.into() };
+        team.hear("team-a", start("1", ""));
+        team.hear("team-a", start("1", "cargo test\nand more"));
+        assert!(progress().contains("1 step, the last 0 s ago: command “cargo test”."), "{}", progress());
+        team.state().children.get_mut("team-a").unwrap().last.0 -= Duration::from_secs(7 * 60);
+        assert!(progress().ends_with("Nothing new for 7 min; the last was command “cargo test”."), "{}", progress());
+        // A long tool that ends was at work.
+        team.hear("team-a", Event::ToolEnd { id: "1".into(), failed: false, output: None });
+        assert!(progress().contains("Long work is normal"));
+        team.state().children.get_mut("team-a").unwrap().approvals.insert("team-a/1".into());
+        assert!(progress().contains("waits for the user"));
+    }
+
+    #[test]
+    fn an_earlier_id_waits_for_the_work_of_now() {
+        let (team, _events) = replying();
+        let now = Child { retires: retired("team-a", "S"), ..child() };
+        team.state().children.insert("team-a".into(), now);
+        team.state().retired.insert("old".into(), retired("old", "S"));
+        assert_eq!(team.wait(&["old".to_owned()]).unwrap()[0].id, "team-a");
+    }
+
+    #[test]
+    fn a_new_one_beside_an_idle_one_is_named_or_refused() {
+        let (team, _events) = replying();
+        for (id, session, title) in [("team-2", "A", "Look at tests"), ("team-10", "B", "Fix login")] {
+            team.state().retired.insert(id.into(), Retired { title: title.into(), ..retired(id, session) });
+        }
+        // A later turn of the same session, under another title.
+        team.state().retired.insert("team-11".into(), Retired { title: "And the docs".into(), ..retired("team-11", "A") });
+        let note = team.idle_beside(&[task("claude", "Else")]).unwrap();
+        assert_eq!(note, "Idle agents of this kind that still know their work: Look at tests (id: team-11), Fix login (id: team-10).");
+        assert_eq!(team.idle_beside(&[task("codex", "Else")]), None, "another kind");
+        let going_on = Task { earlier: Some("team-10".into()), ..task("", "More") };
+        assert!(!team.idle_beside(&[going_on, task("claude", "Else")]).unwrap().contains("team-10"));
+
+        for title in ["Look at tests", " And the docs "] {
+            let refused = team.run(vec![task("codex", "Else"), task("claude", title)]).unwrap_err();
+            assert!(refused.contains("message_agent and id “team-11”") && refused.contains("another title"), "{refused}");
+        }
+        assert!(team.state().children.is_empty(), "none started");
+        team.state().children.insert("team-20".into(), Child { retires: Retired { title: "Watch".into(), ..retired("team-20", "") }, ..child() });
+        let refused = team.run(vec![task("claude", "Watch")]).unwrap_err();
+        assert!(refused.contains("works already, as “team-20”"), "{refused}");
+        assert_eq!(team.run(vec![task("claude", "Watch more")]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn what_broke_off_comes_first() {
+        let (team, _events) = replying();
+        for (id, session) in [("team-1", "A"), ("team-2", "B")] {
+            team.state().children.insert(id.into(), Child { retires: retired(id, session), ..child() });
+        }
+        team.hear("team-1", Event::Failed { message: "You hit your usage limit.".into() });
+        team.hear("team-2", Event::Done);
+        assert_eq!(
+            team.own(),
+            "- Before (id: team-1, agent: claude): stopped or failed, go on with it\n- Before (id: team-2, agent: claude): done, can go on"
+        );
+        assert!(team.wait(&["team-1".to_owned()]).unwrap()[0].can_go_on);
+        assert!(team.idle_beside(&[task("claude", "Else")]).unwrap().contains("Before (id: team-1, broke off), Before (id: team-2)"));
+    }
+
+    #[test]
+    fn a_stop_needs_a_reason_that_the_user_reads() {
+        let (team, events) = replying();
+        team.state().children.insert("team-a".into(), Child { retires: retired("team-a", "S"), ..child() });
+        for reason in ["", " \n "] {
+            assert!(team.stop_own(&["team-a".into()], reason).unwrap_err().contains("reason"));
+        }
+        assert!(events.try_recv().is_err(), "it still works");
+        let answer = team.stop_own(&["team-a".into()], "It edits\nthe wrong file.").unwrap();
+        assert!(answer.contains("message_agent with id “team-a”"), "{answer}");
+        let Ok(Event::SubagentWork { work, .. }) = events.try_recv() else { panic!("the reason comes first") };
+        assert!(matches!(&*work, Event::Text { text } if text.ends_with("stopped it: It edits the wrong file.")));
+    }
+
+    #[test]
+    fn the_idle_ones_are_said_once_until_the_memory_is_summarized() {
+        let (team, _events) = replying();
+        assert_eq!(team.roster(), None, "there are none");
+        // From before a restart.
+        team.remember((1..=7).map(|n| Retired { title: format!("Area {n}"), ..retired(&format!("team-{n}"), &format!("S{n}")) }).collect());
+        let (line, sessions) = team.roster().unwrap();
+        assert!(line.contains("Your subagents here: Area 7 (team-7, claude), Area 6"), "{line}");
+        assert!(line.contains("Area 3 (team-3, claude).") && !line.contains("Area 2"), "{line}");
+        assert!(team.roster().is_some(), "not heard yet");
+        team.heard_of(sessions);
+        assert_eq!(team.roster(), None);
+        team.pass_on(Event::Context { used: 100_000, size: None });
+        team.pass_on(Event::Context { used: 90_000, size: None });
+        assert_eq!(team.roster(), None);
+        team.pass_on(Event::Context { used: 20_000, size: None });
+        let (_, sessions) = team.roster().expect("summarized");
+        team.heard_of(sessions);
+        team.state().retired.insert("team-8".into(), retired("team-8", "S8"));
+        assert!(team.roster().is_some(), "a new one");
     }
 
     #[test]

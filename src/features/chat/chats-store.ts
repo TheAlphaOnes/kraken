@@ -977,10 +977,12 @@ export const useChatsStore = defineStore("chats", () => {
   function listenerOf(chat: Chat, agent: Agent): Listener {
     return {
       retired: () =>
-        chatSubagents(chat.messages).flatMap(({ id, provider, session, task, status, model, effort }) =>
-          provider && session && status !== "running"
-            ? [{ id, agent: provider, session, title: task, model, effort }]
-            : [],
+        // A side chat must not go on with those of its chat, which may do so at the same time.
+        chatSubagents(chat.messages.slice(chat.side?.from ?? 0)).flatMap(
+          ({ id, provider, session, task, status, model, effort }) =>
+            provider && session && status !== "running"
+              ? [{ id, agent: provider, session, title: task, model, effort, failed: status === "failed" }]
+              : [],
         ),
       tasks: (source, tasks) => {
         // An archived chat has no list any more.
@@ -1021,7 +1023,6 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Adds an event to the last reply, or to the earlier one whose subagent it is about. */
   function note(chat: Chat, { name }: Agent, event: AgentEvent): void {
-    if (event.type === "subagentsCleared") return clearSubagents(chat.id, event.ids);
     const id = "id" in event ? event.id : null;
     const isOwner = event.type.startsWith("subagent")
       ? hasRunning

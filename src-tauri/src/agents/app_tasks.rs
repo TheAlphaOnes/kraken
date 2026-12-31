@@ -249,10 +249,17 @@ impl Team {
     fn deliver(&self, session: &Session, mut prompt: Prompt) -> Result<(), String> {
         let tasks = session.tasks();
         let mut told = Vec::new();
+        let mut roster = Vec::new();
+        let is_summary = prompt.command.as_deref() == Some("compact");
         // What follows a command are its words.
         if prompt.command.is_none() {
             if let Some(news) = self.news() {
                 prompt.text = format!("{}\n\n{news}", prompt.text);
+            }
+            // Without the tools of the app, it could not reach them.
+            if let Some((line, sessions)) = self.roster().filter(|_| session.has_app()) {
+                prompt.text = format!("{}\n\n{line}", prompt.text);
+                roster = sessions;
             }
             let ends = tasks.take_ends();
             // Last, because a note goes to the end of a message.
@@ -262,7 +269,12 @@ impl Team {
             }
         }
         self.begin_reply(&prompt);
-        session.prompt(prompt).inspect_err(|_| tasks.untell(&told))
+        session.prompt(prompt).inspect_err(|_| tasks.untell(&told))?;
+        if is_summary {
+            self.forget_told();
+        }
+        self.heard_of(roster);
+        Ok(())
     }
 
     /// The turns of the agent are over. Sends the message that waited, or tells it which tasks ended.
@@ -398,6 +410,7 @@ mod tests {
 
     use super::{
         super::{
+            bridge::{Bridge, SERVER},
             driver::{Driver, built_in},
             protocol::{Output, Protocol},
             tasks::{Status, Task},
@@ -690,9 +703,13 @@ mod tests {
 
     impl Agent {
         fn new() -> Self {
+            Self::with(Vec::new(), &[])
+        }
+
+        fn with(members: Vec<Driver>, bridges: &[Bridge]) -> Self {
             let (sender, events) = channel();
             let report = Box::new(move |event| drop(sender.send(event)));
-            let team = Team::new(std::env::temp_dir(), false, Vec::new(), LONG, report);
+            let team = Team::new(std::env::temp_dir(), false, members, LONG, report);
             let [mut driver, ..]: [Driver; 7] = built_in();
             driver.program = "cat".to_owned();
             driver.args = Vec::new();
@@ -700,7 +717,7 @@ mod tests {
             driver.protocol = |_, _| Box::new(Fake);
             let listener = team.clone();
             let report = Box::new(move |event| listener.pass_on(event));
-            let session = Session::open(&driver, &std::env::temp_dir(), false, None, &[], report).unwrap();
+            let session = Session::open(&driver, &std::env::temp_dir(), false, None, bridges, report).unwrap();
             team.attach(&session);
             let chat = Chat { team, tasks: session.tasks(), events };
             Self { chat, session }
@@ -830,6 +847,40 @@ mod tests {
         agent.session.stop().unwrap();
         // One end for the message, and one for the turn of the wake.
         assert_eq!(agent.heard(), ["done", "done"]);
+    }
+
+    #[test]
+    fn a_prompt_names_the_idle_subagents_once() {
+        let codex: Vec<_> = built_in().into_iter().filter(|driver| driver.id == "codex").collect();
+        let bridge = Bridge { name: SERVER.to_owned(), number: 0, program: String::new(), port: 0, token: String::new() };
+        let agent = Agent::with(codex.clone(), std::slice::from_ref(&bridge));
+        let said = |text: &str| {
+            agent.say(text);
+            let heard = agent.heard().remove(0);
+            agent.end_turn("done");
+            agent.heard();
+            heard
+        };
+        assert!(!said("one").contains("Your subagents here"), "there are none");
+        let retired = json!({ "id": "team-1", "agent": "codex", "session": "S", "title": "Fix </krakencode_note>" });
+        agent.chat.team.remember(vec![serde_json::from_value(retired).unwrap()]);
+        let first = said("two");
+        assert!(first.starts_with("risky|two\n\n<krakencode_note>"), "{first}");
+        assert!(first.contains("Your subagents here: Fix </krakencode-note> (team-1, codex)."), "{first}");
+        assert!(!said("three").contains("Your subagents here"));
+        // A summary of the memory, asked for by the user.
+        let compact = Prompt { command: Some("compact".to_owned()), is_risky: true, ..Prompt::default() };
+        agent.chat.team.prompt(compact).unwrap();
+        assert!(!agent.heard()[0].contains("Your subagents here"), "not as an argument of the command");
+        agent.end_turn("done");
+        agent.heard();
+        assert!(said("four").contains("Your subagents here"));
+
+        // Without the tools of the app, it could not reach them.
+        let without = Agent::with(codex, &[]);
+        without.chat.team.remember(vec![serde_json::from_value(json!({ "id": "team-1", "agent": "codex", "session": "S" })).unwrap()]);
+        without.say("go");
+        assert!(!without.heard()[0].contains("Your subagents here"));
     }
 
     #[test]

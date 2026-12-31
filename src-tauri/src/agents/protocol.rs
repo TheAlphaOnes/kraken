@@ -43,8 +43,6 @@ pub enum Event {
     /// Where its agent keeps what was said, so that it can go on with more work.
     SubagentSession { id: String, session: String },
     SubagentEnd { id: String, failed: bool },
-    /// The agent of the chat needs these no more, so they leave the list.
-    SubagentsCleared { ids: Vec<String> },
     /// Only as the work of a subagent: somebody wrote to it, and it reads that now.
     Message { text: String, by: Author },
     /// What a subagent does: its text, its thinking and its tools.

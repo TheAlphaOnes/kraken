@@ -125,6 +125,8 @@ export interface RetiredSubagent {
   title: string;
   model?: string;
   effort?: string;
+  /** It failed or was stopped. */
+  failed: boolean;
 }
 
 /** What comes from an agent also between two replies. */

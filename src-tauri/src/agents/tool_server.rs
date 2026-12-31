@@ -164,20 +164,20 @@ const APP: &str = "Uses KrakenCode, the app that you work in: its drawings, the 
     to run a server or another long command where the user sees it, and to prepare a command that only the user can run.";
 
 fn about_others() -> String {
-        format!(
-            "Runs other coding agents of the user, such as Codex or Claude, as your subagents. Use {} when the user asks \
-             for another agent or for a model that is not yours. For all other subagents, use your own. \
-             Call {} first to see the agents and their models. An agent that is done uses no memory. When more work is about \
-             the same topic, continue it, because it still knows what it read and did. Start a new one for a new topic.\n\n\
-             You manage them yourself. When the plan changes, write to one with {}, also while it works or after it was stopped. \
-             Stop one that goes the wrong way with {}. Clear those that you need no more with {}. \
-             The user can write to them and stop them too, and a result tells you what the user wrote.",
-            team::RUN,
-            team::LIST,
-            team::MESSAGE,
-            team::STOP,
-            team::CLEAR
-        )
+    format!(
+        "Runs other coding agents of the user, such as Codex or Claude, as your subagents. Use {run} when the user asks \
+         for another agent or for a model that is not yours. For all other subagents, use your own. \
+         Call {list} first to see the agents and their models.\n\n\
+         Keep one agent for each area of work. Follow-ups, review comments, fixes and failures go to the same one, with \
+         {message}, or with “continue” in {run} for several at once: it still knows what it read and did, and uses no \
+         memory while it is idle. Start a new one only for work that needs nothing of what an earlier one read, or that \
+         has to run at the same time. {list} with “own” lists yours.\n\n\
+         You manage them yourself. {message} also reaches one that works or was stopped. Long work is normal. \
+         The user can write to them and stop them too, and a result tells you what the user wrote.",
+        run = team::RUN,
+        list = team::LIST,
+        message = team::MESSAGE,
+    )
 }
 
 fn tools(has_others: bool) -> Vec<Value> {
@@ -189,14 +189,14 @@ fn tools(has_others: bool) -> Vec<Value> {
     tools
 }
 
-fn team_tools() -> [Value; 6] {
+fn team_tools() -> [Value; 5] {
     let text = |description: &str| json!({ "type": "string", "description": description });
     let ids = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
     let task = json!({
         "type": "object",
         "properties": {
             "agent": text("The id of the agent. Leave it out with “continue”."),
-            "continue": text("The id of an earlier result, to give more work to the agent that is done with it. It remembers its work."),
+            "continue": text("The id of an earlier agent, for more work on its area. It still knows what it read and did."),
             "title": text("What it does, in 2 to 6 words. The user sees it."),
             "task": text("Everything it must know. It does not see this chat. One that continues only needs what is new."),
             "model": text("The id of a model of this agent. Leave it out for its default, or for that of before."),
@@ -208,7 +208,7 @@ fn team_tools() -> [Value; 6] {
     [
         json!({
             "name": team::LIST,
-            "description": "Lists the other coding agents of the user, with the ids of their models. With “own”, it lists your subagents of this chat instead, with their ids and whether they work.",
+            "description": "Lists the other coding agents of the user, with the ids of their models. With “own”, it lists your subagents of this chat instead, with their ids and whether they work or can go on. Look there when you no longer know them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -226,8 +226,10 @@ fn team_tools() -> [Value; 6] {
                  in the project folder, so two of them must not edit the same files. When a result says that an agent \
                  still works, call {} for its result, because nothing else tells you when it is done. Agents go on after the end \
                  of your reply, also when the user stops it, and you can still wait for them in a later one. \
-                 With “background”, it returns their ids at once, so that you can do other work, write to them or stop them meanwhile.",
-                team::WAIT
+                 With “background”, it returns their ids at once, so that you can do other work or write to them meanwhile. \
+                 More work on the area of an earlier agent goes to that one, with “continue” or {}.",
+                team::WAIT,
+                team::MESSAGE
             ),
             "inputSchema": {
                 "type": "object",
@@ -241,7 +243,7 @@ fn team_tools() -> [Value; 6] {
         }),
         json!({
             "name": team::WAIT,
-            "description": "Waits for agents that still work, and returns their results.",
+            "description": "Waits for agents that still work, and returns their results. For one that is not done yet, it tells what it does. Long work is normal.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "ids": ids("Leave it out for all whose result you do not have yet.") },
@@ -251,8 +253,8 @@ fn team_tools() -> [Value; 6] {
         }),
         json!({
             "name": team::MESSAGE,
-            "description": "Writes to one of these agents, such as new instructions or an answer. One that works reads it on the way. \
-                One that is done or was stopped goes on with it, and still knows its work.",
+            "description": "Writes to one of these agents: more work, a fix, review comments or an answer. One that works reads it \
+                on the way. One that is done, failed or was stopped goes on with it, and still knows its work.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": text("The id of the agent."), "message": text("Only what is new.") },
@@ -262,21 +264,12 @@ fn team_tools() -> [Value; 6] {
         }),
         json!({
             "name": team::STOP,
-            "description": "Stops agents that work. What they did stays, and they can go on later.",
+            "description": "Stops agents that work. Only when the user wants it, or one goes the wrong way in a manner that a \
+                message cannot fix. Never because it is slow. What they did stays, and they can go on later.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "ids": ids("Those to stop.") },
-                "required": ["ids"],
-                "additionalProperties": false,
-            },
-        }),
-        json!({
-            "name": team::CLEAR,
-            "description": "Takes agents that are done out of the list of the user. Their work stays in the chat, and they can still go on.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "ids": ids("Those to clear.") },
-                "required": ["ids"],
+                "properties": { "ids": ids("Those to stop."), "reason": text("Why, in a few words. The user sees it.") },
+                "required": ["ids", "reason"],
                 "additionalProperties": false,
             },
         }),
@@ -291,17 +284,21 @@ fn call(team: &Arc<Team>, tool: &str, arguments: &Value) -> Result<AppReply, Str
         team::RUN => {
             let tasks: Vec<Task> =
                 serde_json::from_value(arguments["tasks"].clone()).map_err(|error| format!("The tasks are not right: {error}"))?;
+            // Before they start, so that it names none of them.
+            let idle = team.idle_beside(&tasks);
             let ids = team.run(tasks)?;
-            if arguments["background"] == true {
-                Ok(format!("They work now. Their ids, in the order of the tasks: {}. Call {} for their results.", ids.join(", "), team::WAIT))
+            let answer = if arguments["background"] == true {
+                let ids = ids.join(", ");
+                format!("They work now. Their ids, in the order of the tasks: {ids}. Call {} for their results.", team::WAIT)
             } else {
-                Ok(report(&team.wait(&ids)?))
-            }
+                report(&team.wait(&ids)?)
+            };
+            // First, so that each result still ends with the way to go on.
+            Ok(idle.map_or_else(|| answer.clone(), |idle| format!("{idle}\n\n{answer}")))
         }
         team::WAIT => Ok(report(&team.wait(&ids())?)),
         team::MESSAGE => team.message(text(arguments, "/id"), text(arguments, "/message")),
-        team::STOP => team.stop_own(&ids()),
-        team::CLEAR => team.clear(ids()),
+        team::STOP => team.stop_own(&ids(), text(arguments, "/reason")),
         tool if app_tools::ALL.contains(&tool) => return app_tools::call(team, tool, arguments),
         tool if app_tasks::ALL.contains(&tool) => app_tasks::call(team, tool, arguments),
         _ => Err(format!("There is no tool “{tool}”.")),
@@ -362,17 +359,40 @@ fn report(findings: &[Finding]) -> String {
     if findings.is_empty() {
         return "No agent works, and you had all results.".to_owned();
     }
-    let texts = findings.iter().map(|Finding { id, title, outcome, user_words }| {
+    let texts = findings.iter().map(|Finding { id, title, outcome, user_words, progress, can_go_on }| {
+        let go_on = if *can_go_on { team::how_to_go_on(id) } else { "It has no session, so it cannot go on.".to_owned() };
         let result = match outcome {
-            Outcome::Working => format!("Still works. Call {} with this id.", team::WAIT),
-            Outcome::Done(answer) if answer.trim().is_empty() => "Done, without a message.".to_owned(),
-            Outcome::Done(answer) => answer.trim().to_owned(),
-            Outcome::Failed(message) => format!("Failed: {message} Call {} to let it go on.", team::MESSAGE),
+            Outcome::Working => format!(
+                "{progress}\nWrite to it with {} and id “{id}”, or call {} again for its result.",
+                team::MESSAGE,
+                team::WAIT
+            ),
+            Outcome::Done(answer) if answer.trim().is_empty() => format!("Done, without a message.\n{go_on}"),
+            Outcome::Done(answer) => format!("{}\n\n{go_on}", answer.trim()),
+            Outcome::Failed(message) if *can_go_on => format!("Failed: {message}\n{} {go_on}", why(message)),
+            Outcome::Failed(message) => format!("Failed: {message}\n{go_on}"),
         };
         let words: String = user_words.iter().map(|word| format!("The user wrote to it: {word}\n\n")).collect();
         format!("# {title} (id: {id})\n{words}{result}")
     });
     texts.collect::<Vec<_>>().join("\n\n")
+}
+
+/// What a failure means for the work of one that can go on. The agents say it only in words.
+fn why(message: &str) -> &'static str {
+    // A reason can say anything, also the words below.
+    if message == team::USER_STOPPED || message.starts_with(team::AGENT_STOPPED) {
+        return "Its work is kept, for when the user wants more.";
+    }
+    let message = message.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    if has(&["limit", "quota", "exhausted"]) && !has(&["context"]) {
+        "A usage limit ended it, not the task. Its work is kept: go on with it first, when the limit is over."
+    } else if has(&["connect", "network", "timed out", "timeout", "socket", "overloaded", "unreachable"]) {
+        "The connection failed, not the task. Its work is kept: go on with it first."
+    } else {
+        "Its work is kept: go on with it first, not with a new one."
+    }
 }
 
 #[cfg(test)]
@@ -447,6 +467,55 @@ mod tests {
         assert!(events.try_recv().is_err());
         team.pass_on(Event::Done);
         assert_eq!(events.try_recv(), Ok(Event::Done));
+    }
+
+    #[test]
+    fn every_result_says_how_to_go_on() {
+        let finding = |outcome, can_go_on| Finding {
+            id: "team-1".into(),
+            title: "Look".into(),
+            outcome,
+            user_words: Vec::new(),
+            progress: "Still works, for 1 min.".into(),
+            can_go_on,
+        };
+        let way = team::how_to_go_on("team-1");
+        assert!(way.contains("message_agent with id “team-1”") && way.contains("“continue” in run_agents"));
+        let of = |outcome, can_go_on| report(&[finding(outcome, can_go_on)]);
+        assert!(of(Outcome::Done("Found it.".into()), true).ends_with(&format!("Found it.\n\n{way}")));
+        assert!(of(Outcome::Done(String::new()), true).ends_with(&way));
+        let working = of(Outcome::Working, false);
+        assert!(working.contains("Still works, for 1 min.\nWrite to it with message_agent and id “team-1”"), "{working}");
+        for (message, said) in [
+            ("You've hit your usage limit.", "A usage limit"),
+            ("stream disconnected: connection reset", "The connection failed"),
+            ("The context limit was exceeded.", "Its work is kept: go on"),
+            (team::USER_STOPPED, "when the user wants more"),
+            ("The agent of the chat stopped it: it ignores the time limit", "when the user wants more"),
+        ] {
+            let failed = of(Outcome::Failed(message.into()), true);
+            assert!(failed.contains(said) && failed.ends_with(&way), "{failed}");
+        }
+        assert!(of(Outcome::Failed("Not installed.".into()), false).ends_with("cannot go on."));
+    }
+
+    #[test]
+    fn a_new_agent_beside_an_idle_one_is_told_of_it_and_a_stop_needs_a_reason() {
+        let team = team(Box::new(drop));
+        team.remember(vec![serde_json::from_value(json!({ "id": "team-1", "agent": "codex", "session": "S", "title": "Look" })).unwrap()]);
+        team.begin_reply(&Prompt::default());
+        let run = json!({ "tasks": [{ "agent": "codex", "title": "Else", "task": "Look around" }], "background": true });
+        let answer = call(&team, team::RUN, &run).unwrap().text;
+        assert!(answer.starts_with("Idle agents of this kind that still know their work: Look (id: team-1).\n\n"), "{answer}");
+        // As an agent of a running chat would call it.
+        assert!(call(&team, team::STOP, &json!({ "ids": ["team-1"] })).unwrap_err().contains("reason"));
+        let tools = team_tools();
+        let stop = tools.iter().find(|tool| tool["name"] == team::STOP).unwrap();
+        assert_eq!(stop["inputSchema"]["required"], json!(["ids", "reason"]));
+        let names: Vec<_> = tools.iter().map(|tool| text(tool, "/name")).collect();
+        assert_eq!(names, ["list_agents", "run_agents", "wait_for_agents", "message_agent", "stop_agents"]);
+        let words = format!("{}{}", about_others(), json!(tools));
+        assert!(!words.contains("clear_agents") && !words.contains("new topic"), "{words}");
     }
 
     fn team(report: super::super::session::Report) -> Arc<Team> {
