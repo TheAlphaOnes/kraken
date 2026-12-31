@@ -30,9 +30,9 @@ const REMOVE_PAUSE: Duration = Duration::from_millis(250);
 const STORE: [u8; 16] = *b"kraken-web-pages";
 
 /// While a page has the focus, the app gets no keys. These are the ones that a browser keeps for itself too.
-const KEYS: [&str; 13] = [
+const KEYS: [&str; 14] = [
     "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Comma", "KeyL", "KeyR", "KeyT", "KeyW", "BracketLeft",
-    "BracketRight",
+    "BracketRight", "KeyJ",
 ];
 
 /// Logins, cookies and a cache of its own. `None` is the one that is always there.

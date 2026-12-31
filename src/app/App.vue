@@ -236,6 +236,13 @@ function speak(event: KeyboardEvent) {
   void voice.start(id);
 }
 
+/** Also opens the sidebar, when it is closed. */
+function listApps() {
+  if (document.querySelector("dialog[open]")) return;
+  shell.value?.showRight();
+  sideApps.value?.toggleList();
+}
+
 const SIDE_STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1 };
 
 function handleShortcut(event: KeyboardEvent) {
@@ -245,6 +252,8 @@ function handleShortcut(event: KeyboardEvent) {
     side.step(SIDE_STEPS[event.code]);
   } else if (event.code === "KeyP" && !event.shiftKey) findFile();
   else if (event.code === "KeyD" && event.shiftKey) speak(event);
+  // With Shift outside of a Mac, because Ctrl alone belongs to the programs in a terminal.
+  else if (event.code === "KeyJ" && event.shiftKey !== isMac) listApps();
   // In a terminal of Windows and Linux, these keys look in its output.
   else if (event.code === "KeyF" && event.shiftKey && (isMac || activeView.value !== "terminal")) searchProject();
   else return;

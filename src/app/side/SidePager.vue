@@ -3,22 +3,27 @@ import { motionValue } from "motion-v";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { GLIDE, glide, isMotionOff } from "../../ui/motion";
 import type { IconComponent } from "reicon-vue";
+import { MARK_LABELS, type Mark } from "./side-apps";
 
 export interface SidePage {
   id: string;
   label: string;
+  /** Says more than the label, such as the path of a file. */
+  detail?: string;
   icon: IconComponent;
+  mark?: Mark;
   /** It was closed, and goes as soon as it is out of sight. */
   isLeaving?: boolean;
 }
 
-/** Pages side by side, as the spaces of a browser. A swipe or a dot goes to another one. */
+/** Pages side by side, as the spaces of a browser. A swipe or an icon goes to another one. */
 const { pages } = defineProps<{ pages: readonly SidePage[] }>();
 const current = defineModel<string>({ required: true });
 const emit = defineEmits<{
   move: [];
   settle: [id: string];
   menu: [id: string, dot: HTMLElement];
+  close: [id: string];
   alive: [ids: string[]];
 }>();
 
@@ -27,6 +32,31 @@ const staying = computed(() => pages.filter(({ isLeaving }) => !isLeaving));
 /** The current space and this many before it stay mounted so going back is instant. */
 const KEPT_BEFORE = 3;
 const KEPT_ALIVE = 1 + KEPT_BEFORE;
+
+/** The width of an icon in the row, and the room that each side of the row keeps for its button. */
+const ICON = 24;
+const SIDE = 44;
+const row = useTemplateRef<HTMLElement>("row");
+const room = shallowRef(Infinity);
+/** When not all fit, those around the current one. The list has the rest. */
+const inRow = computed(() => {
+  const all = staying.value;
+  if (all.length <= room.value) return all;
+  const index = Math.max(
+    0,
+    all.findIndex(({ id }) => id === current.value),
+  );
+  const start = Math.max(0, Math.min(all.length - room.value, index - Math.floor(room.value / 2)));
+  return all.slice(start, start + room.value);
+});
+const hiddenMark = computed(
+  () => staying.value.find((page) => page.mark && page.mark !== "working" && !inRow.value.includes(page))?.mark,
+);
+const rowSizes = new ResizeObserver(([{ contentRect }]) => {
+  room.value = Math.max(1, Math.floor((contentRect.width - 2 * SIDE) / ICON));
+});
+const tooltip = ({ label, detail, mark }: SidePage) =>
+  [label, detail, mark && MARK_LABELS[mark]].filter(Boolean).join(" · ");
 
 /** Without another movement for this long, the fingers rest or have left. */
 const REST = 90;
@@ -237,6 +267,7 @@ function rest() {
 
 const resizes = new ResizeObserver(align);
 onMounted(() => {
+  if (row.value) rowSizes.observe(row.value);
   if (viewport.value) resizes.observe(viewport.value);
   align();
   settle();
@@ -244,6 +275,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   moveId++;
   resizes.disconnect();
+  rowSizes.disconnect();
   window.clearTimeout(timer);
   place.stop();
 });
@@ -255,9 +287,14 @@ async function handleKey(event: KeyboardEvent) {
   if (next === undefined) return;
   event.preventDefault();
   current.value = staying.value[Math.max(0, Math.min(last, next))].id;
+  await focusCurrent();
+}
+
+async function focusCurrent() {
   await nextTick();
   dots.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
 }
+defineExpose({ focusCurrent });
 </script>
 
 <template>
@@ -277,7 +314,7 @@ async function handleKey(event: KeyboardEvent) {
         </div>
       </div>
     </div>
-    <div class="row">
+    <div ref="row" class="row">
       <span class="side"><slot name="start" /></span>
       <!-- One page alone needs no way to another. -->
       <div
@@ -289,23 +326,30 @@ async function handleKey(event: KeyboardEvent) {
         @keydown="handleKey"
       >
         <button
-          v-for="page in staying"
+          v-for="page in inRow"
           :key="page.id"
           type="button"
           class="dot"
           role="tab"
-          :title="page.label"
-          :aria-label="page.label"
+          :title="tooltip(page)"
+          :aria-label="tooltip(page)"
           :aria-selected="page.id === current"
           :aria-controls="`${id}-${page.id}`"
           :tabindex="page.id === current ? 0 : -1"
           @click="current = page.id"
+          @auxclick="$event.button === 1 && emit('close', page.id)"
           @contextmenu.prevent="emit('menu', page.id, $event.currentTarget as HTMLElement)"
         >
-          <component :is="page.icon" class="icon" :size="16" aria-hidden="true" />
+          <component :is="page.icon" :size="15" aria-hidden="true" />
+          <span
+            v-if="page.mark"
+            class="mark"
+            :class="page.mark"
+            :data-progress="page.mark === 'working' || undefined"
+          />
         </button>
       </div>
-      <span class="side end"><slot name="end" /></span>
+      <span class="side end"><slot name="end" :hidden-mark="hiddenMark" /></span>
     </div>
   </div>
 </template>
@@ -361,7 +405,7 @@ async function handleKey(event: KeyboardEvent) {
   padding-inline: var(--space-2);
 }
 
-/* As wide as each other, so that the dots stand in the middle. */
+/* As wide as each other, so that the icons stand in the middle. */
 .side {
   display: flex;
   flex: 1 0 28px;
@@ -380,57 +424,23 @@ async function handleKey(event: KeyboardEvent) {
 .dot {
   position: relative;
   display: grid;
-  flex: 0 1 auto;
+  flex: none;
   place-items: center;
-  width: 20px;
-  min-width: 8px;
+  width: 24px;
   height: 100%;
   padding: 0;
   border: 0;
   outline: none;
   background: none;
   color: var(--text-tertiary);
-  transition:
-    width var(--duration-fast) var(--ease-out),
-    color var(--duration-fast) var(--ease-out);
+  transition: color var(--duration-fast) var(--ease-out);
 }
 
-.dot::before {
-  content: "";
-  position: absolute;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.6;
-}
-
-.icon {
-  opacity: 0;
-  transform: scale(0.4);
-}
-
-.dot::before,
-.icon {
-  transition:
-    opacity var(--duration-fast) var(--ease-out),
-    transform var(--duration-fast) var(--ease-out);
-}
-
-/* The chosen one is its icon, and so is the one that the user is about to choose. */
-.dot:is([aria-selected="true"], :hover, :focus-visible)::before {
-  opacity: 0;
-  transform: scale(2);
-}
-
-.dot:is([aria-selected="true"], :hover, :focus-visible) .icon {
-  opacity: 1;
-  transform: none;
+.dot:hover {
+  color: var(--text-secondary);
 }
 
 .dot[aria-selected="true"] {
-  flex-shrink: 0;
-  width: 28px;
   color: var(--text-primary);
 }
 
@@ -438,4 +448,13 @@ async function handleKey(event: KeyboardEvent) {
   border-radius: var(--radius-small);
   background: var(--bg-selected);
 }
+
+.dot .mark {
+  position: absolute;
+  top: calc(50% - 11px);
+  right: 2px;
+  width: 5px;
+  height: 5px;
+}
 </style>
+<style scoped src="./marks.css"></style>

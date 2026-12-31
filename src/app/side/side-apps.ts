@@ -29,6 +29,16 @@ export type SideAppId =
   | "actions"
   | "simulator";
 
+/** What an open app tells with a dot on its icon. */
+export type Mark = "needs" | "failed" | "done" | "working";
+
+export const MARK_LABELS: Record<Mark, string> = {
+  needs: "Needs you",
+  failed: "Could not finish",
+  done: "Done",
+  working: "Working",
+};
+
 export interface SideApp {
   id: SideAppId;
   label: string;
