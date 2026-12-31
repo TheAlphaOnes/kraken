@@ -6,10 +6,11 @@ import { version } from "../../../package.json";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
-import { useSettingsStore } from "../../lib/settings";
+import { APP_SCALES, useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import MenuPicker from "../../ui/MenuPicker.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import Switch from "../../ui/Switch.vue";
 import AddAgent from "../chat/AddAgent.vue";
@@ -29,7 +30,10 @@ const PLACES = [
   { value: "worktree", label: "New worktree" },
 ] as const;
 
+const SCALES = APP_SCALES.map((scale) => ({ value: String(scale), label: `${scale}%` }));
+
 const ROWS = {
+  scale: { title: "Size", description: "Of everything in the app: text, icons and spaces." },
   animations: {
     title: "Animations",
     description: "Turn off to make the app snappy. Loading and progress still move.",
@@ -109,12 +113,19 @@ const agents = useAgentsStore();
 const query = shallowRef("");
 const confirmingReset = shallowRef(false);
 
+/** The picker has text for its values. */
+const scale = computed({
+  get: () => String(settings.appScale),
+  set: (value) => (settings.appScale = APP_SCALES.find((one) => String(one) === value) ?? settings.appScale),
+});
+
 const matches = (...texts: string[]) => texts.join(" ").toLowerCase().includes(query.value.trim().toLowerCase());
 
 const showsRow = (id: keyof typeof ROWS, section: string) => matches(section, ROWS[id].title, ROWS[id].description);
 
 const shown = computed(() => ({
   theme: matches("Appearance", "Theme", "Colors"),
+  scale: showsRow("scale", "Appearance Zoom Scale"),
   motion: matches("Motion", "Animations", "Snappy"),
   cat: showsRow("cat", "Pet Neko"),
   agents: matches("Agents", "ACP", ...agents.all.map(({ name }) => name)),
@@ -212,9 +223,18 @@ function restart() {
         </label>
       </header>
 
-      <section v-if="shown.theme" class="section">
+      <section v-if="shown.theme || shown.scale" class="section">
         <h2 class="section-title">Appearance</h2>
-        <ThemePicker />
+        <div class="look">
+          <SettingRow
+            v-if="shown.scale"
+            :title="ROWS.scale.title"
+            :description="settings.scaleProblem || ROWS.scale.description"
+          >
+            <MenuPicker v-model="scale" :options="SCALES" :label="ROWS.scale.title" />
+          </SettingRow>
+          <ThemePicker v-if="shown.theme" />
+        </div>
       </section>
 
       <section v-if="shown.motion" class="section">
@@ -459,6 +479,17 @@ function restart() {
 .section {
   padding-block: var(--space-6);
   border-top: 1px solid var(--border-default);
+}
+
+.look {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* The first row centers its text in 40px. This lines it up with the title. */
+.look > .row:first-child {
+  margin-top: -10px;
 }
 
 .section-title {

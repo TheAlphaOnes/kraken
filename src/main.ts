@@ -16,14 +16,12 @@ const app = createApp(App).use(createPinia());
 
 // Painted before the first view shows.
 useThemesStore().start();
-useSettingsStore();
+const scaled = useSettingsStore().applyScale();
 markScrolling();
 hideSystemMenu();
 watchLeaving();
 // The message box takes its text when it is made.
-void useDraftStore()
-  .load()
-  .then(() => {
-    app.mount("#app");
-    showWindow();
-  });
+void Promise.all([useDraftStore().load(), scaled]).then(() => {
+  app.mount("#app");
+  showWindow();
+});

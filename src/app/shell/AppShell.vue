@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, useTemplateRef } from "vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../lib/platform";
+import { stepScale, useSettingsStore } from "../../lib/settings";
 import { VIEWS, type ViewId } from "../views";
 import BottomBar from "./BottomBar.vue";
 import SidebarFooter from "./SidebarFooter.vue";
@@ -34,6 +35,9 @@ const { drag, drop } = usePanelMotion(useTemplateRef<HTMLElement>("center"), use
 useWindowControls(leftOpen);
 
 const shortcuts = { left: shortcutLabel("B"), right: shortcutLabel("B", { alt: true }) };
+const settings = useSettingsStore();
+/** By the character and not the key, because layouts have plus and minus in other places. */
+const ZOOM_STEPS: Record<string, number> = { "+": 1, "=": 1, "-": -1, "0": 0 };
 const viewShortcuts = new Map(VIEWS.map((view, index) => [`Digit${index + 1}`, view.id]));
 
 function handleShortcut(event: KeyboardEvent) {
@@ -42,6 +46,13 @@ function handleShortcut(event: KeyboardEvent) {
   if (hasMainModifier(event) && event.code === "Comma") {
     event.preventDefault();
     activeView.value = "settings";
+    return;
+  }
+  // Here and not before the views: a terminal or a drawing with the focus has taken its keys by now.
+  // Shift is free, because plus needs it on many keyboards.
+  if (hasMainModifier(event) && !event.altKey && event.key in ZOOM_STEPS) {
+    event.preventDefault();
+    settings.appScale = stepScale(settings.appScale, ZOOM_STEPS[event.key]);
     return;
   }
   if (!hasMainModifier(event) || event.shiftKey || event.repeat) return;
@@ -169,6 +180,8 @@ defineExpose({
 }
 
 .panel-header.beside-window-controls {
+  /* The name stays level with the buttons, below the padding of the shell. */
+  height: calc(2 * (var(--window-controls-middle) - var(--space-2)));
   padding-left: var(--window-controls-width);
 }
 

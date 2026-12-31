@@ -69,7 +69,7 @@ struct Event {
     told: Told,
 }
 
-/// In the pixels of the page of the app.
+/// In the logical pixels of the window. The page of the app converts its own, because it can be zoomed.
 #[derive(Clone, Copy, Deserialize)]
 pub struct Place {
     x: f64,
