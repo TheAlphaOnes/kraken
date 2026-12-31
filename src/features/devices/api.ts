@@ -39,8 +39,6 @@ export const deviceApi = {
   look: () => invoke<Found>("device_look"),
   start: (id: string) => invoke<void>("device_start", { id }),
   stop: (id: string) => invoke<void>("device_stop", { id }),
-  /** Puts text on the clipboard of the simulator. The page then presses the keys that paste it. */
-  copyIn: (id: string, text: string) => invoke<void>("device_copy_in", { id, text }),
   /** Starts the live picture. Returns the number of the screen. */
   open: (id: string, onMessage: (message: ScreenMessage) => void) => {
     const events = new Channel<ScreenMessage>(onMessage);

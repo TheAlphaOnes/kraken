@@ -6,7 +6,6 @@ mod screen;
 
 use std::{
     collections::HashMap,
-    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -67,21 +66,17 @@ fn simctl_in(developer: &Path) -> PathBuf {
     developer.join("usr/bin/simctl")
 }
 
-fn simctl(arguments: &[&str], input: Option<&str>) -> Result<String, String> {
+fn simctl(arguments: &[&str]) -> Result<String, String> {
     let developer = developer().ok_or("Xcode was not found.")?;
     let failed = |error: std::io::Error| format!("The simulators could not be reached. {error}");
-    let mut child = Command::new(simctl_in(&developer))
+    let output = Command::new(simctl_in(&developer))
         .args(arguments)
         .env("DEVELOPER_DIR", &developer)
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .output()
         .map_err(failed)?;
-    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
-        stdin.write_all(text.as_bytes()).map_err(failed)?;
-    }
-    let output = child.wait_with_output().map_err(failed)?;
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
@@ -143,7 +138,7 @@ pub async fn device_look(app: AppHandle) -> Result<Found, String> {
         if !hub::is_installed(&folder) {
             return Ok(Found::NoHub { command: hub::install_command(&folder)? });
         }
-        Ok(Found::Devices { devices: read_list(&simctl(&["list", "devices", "available", "-j"], None)?)? })
+        Ok(Found::Devices { devices: read_list(&simctl(&["list", "devices", "available", "-j"])?)? })
     })
     .await
 }
@@ -151,7 +146,7 @@ pub async fn device_look(app: AppHandle) -> Result<Found, String> {
 #[tauri::command]
 pub async fn device_start(id: String) -> Result<(), String> {
     check(&id)?;
-    blocking(move || match simctl(&["boot", &id], None) {
+    blocking(move || match simctl(&["boot", &id]) {
         // Somebody else was faster.
         Err(reason) if reason.contains("current state: Booted") => Ok(()),
         result => result.map(|_| ()),
@@ -162,18 +157,11 @@ pub async fn device_start(id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn device_stop(id: String) -> Result<(), String> {
     check(&id)?;
-    blocking(move || match simctl(&["shutdown", &id], None) {
+    blocking(move || match simctl(&["shutdown", &id]) {
         Err(reason) if reason.contains("current state: Shutdown") => Ok(()),
         result => result.map(|_| ()),
     })
     .await
-}
-
-/// Puts text on the clipboard of the simulator. The page then presses the keys that paste it.
-#[tauri::command]
-pub async fn device_copy_in(id: String, text: String) -> Result<(), String> {
-    check(&id)?;
-    blocking(move || simctl(&["pbcopy", &id], Some(&text)).map(|_| ())).await
 }
 
 /// Sends the live picture until `device_close`. Returns the number of the screen.

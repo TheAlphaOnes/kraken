@@ -12,7 +12,7 @@ import {
   type ScreenMessage,
   type Told,
 } from "./api";
-import { MODIFIER_KEY, usageOf } from "./keys";
+import { usageOf } from "./keys";
 
 /** The live picture of one simulator, with the touches and keys that go back to it. */
 const { device, isVisible = true } = defineProps<{ device: Device; isVisible?: boolean }>();
@@ -42,8 +42,6 @@ const isReady = shallowRef(false);
 const isInside = shallowRef(false);
 const problem = shallowRef<string | null>(null);
 const inputProblem = shallowRef<string | null>(null);
-const text = shallowRef("");
-const isSendingText = shallowRef(false);
 
 let screenId: number | null = null;
 let generation = 0;
@@ -309,55 +307,14 @@ function press(button: DeviceButton) {
 function rotate() {
   send({ kind: "turn", orientation: isLandscape.value ? "portrait" : "landscape_left" });
 }
-
-async function sendText() {
-  if (!text.value || isSendingText.value) return;
-  const id = screenId;
-  if (id === null) return;
-  isSendingText.value = true;
-  inputProblem.value = null;
-  try {
-    await deviceApi.copyIn(device.id, text.value);
-    if (screenId !== id) return;
-    const keyV = usageOf("KeyV")!;
-    await deviceApi.say(id, { kind: "key", down: true, usage: MODIFIER_KEY.command });
-    await deviceApi.say(id, { kind: "key", down: true, usage: keyV });
-    await deviceApi.say(id, { kind: "key", down: false, usage: keyV });
-    await deviceApi.say(id, { kind: "key", down: false, usage: MODIFIER_KEY.command });
-    if (screenId === id) text.value = "";
-  } catch (reason) {
-    inputProblem.value = reason instanceof Error ? reason.message : String(reason);
-  } finally {
-    isSendingText.value = false;
-  }
-}
-
-function enterText(event: KeyboardEvent) {
-  if (event.isComposing) return;
-  event.preventDefault();
-  void sendText();
-}
 </script>
 
 <template>
   <section class="device" :aria-label="device.name">
-    <header class="bar">
+    <header class="bar" data-tauri-drag-region>
       <IconButton small :icon="ArrowLeft" label="All simulators" @click="emit('close')" />
       <h2 class="name">{{ device.name }}</h2>
     </header>
-    <div class="controls" role="toolbar" aria-label="Simulator controls">
-      <IconButton small :icon="Home" label="Home" :disabled="!isReady" @click="press('home')" />
-      <IconButton small :icon="Lock" label="Lock" :disabled="!isReady" @click="press('lock')" />
-      <IconButton small :icon="Grid" label="App switcher" :disabled="!isReady" @click="press('app_switcher')" />
-      <IconButton
-        small
-        :icon="ArrowsRotate"
-        :label="isLandscape ? 'Rotate upright' : 'Rotate to landscape'"
-        :disabled="!isReady"
-        @click="rotate"
-      />
-    </div>
-
     <div v-if="problem" class="room">
       <div class="failed">
         <p class="problem" role="alert">{{ problem }}</p>
@@ -368,48 +325,54 @@ function enterText(event: KeyboardEvent) {
       <div class="room">
         <div
           v-if="picture && geometry"
-          ref="screen"
-          class="screen"
-          tabindex="0"
-          role="application"
-          :aria-label="`${device.name} screen. Escape leaves it.`"
+          class="stage"
           :style="{ '--width': geometry.width, '--height': geometry.height }"
-          @focus="isInside = true"
-          @blur="blurScreen"
-          @pointerdown="pointerDown"
-          @pointermove="pointerMove"
-          @pointerup="pointerEnd"
-          @pointercancel="pointerCancel"
-          @lostpointercapture="pointerCancel"
-          @contextmenu.prevent
-          @keydown="keyEvent"
-          @keyup="keyEvent"
         >
-          <img class="picture" :src="picture" alt="" draggable="false" :style="pictureStyle" @load="pictureLoaded" />
+          <div class="phone" :class="{ sideways: isLandscape }">
+            <div
+              ref="screen"
+              class="screen"
+              tabindex="0"
+              role="application"
+              :aria-label="`${device.name} screen. Escape leaves it.`"
+              @focus="isInside = true"
+              @blur="blurScreen"
+              @pointerdown="pointerDown"
+              @pointermove="pointerMove"
+              @pointerup="pointerEnd"
+              @pointercancel="pointerCancel"
+              @lostpointercapture="pointerCancel"
+              @contextmenu.prevent
+              @keydown="keyEvent"
+              @keyup="keyEvent"
+            >
+              <img class="picture" :src="picture" alt="" draggable="false" :style="pictureStyle" @load="pictureLoaded" />
+            </div>
+          </div>
+          <div class="controls" role="toolbar" aria-label="Simulator controls">
+            <IconButton :icon="Home" label="Home" :disabled="!isReady" @mousedown.prevent @click="press('home')" />
+            <IconButton :icon="Lock" label="Lock" :disabled="!isReady" @mousedown.prevent @click="press('lock')" />
+            <IconButton
+              :icon="Grid"
+              label="App switcher"
+              :disabled="!isReady"
+              @mousedown.prevent
+              @click="press('app_switcher')"
+            />
+            <IconButton
+              :icon="ArrowsRotate"
+              :label="isLandscape ? 'Rotate upright' : 'Rotate to landscape'"
+              :disabled="!isReady"
+              @mousedown.prevent
+              @click="rotate"
+            />
+          </div>
         </div>
         <p v-else class="waiting" role="status">Connecting to the simulator…</p>
       </div>
-      <div class="text">
-        <input
-          v-model="text"
-          class="field"
-          type="text"
-          placeholder="Text to send"
-          aria-label="Text to send to the simulator"
-          autocomplete="off"
-          spellcheck="false"
-          :disabled="!isReady"
-          @keydown.enter="enterText"
-        />
-        <Button :disabled="!isReady || !text || isSendingText" @click="sendText">Send</Button>
-      </div>
       <p v-if="inputProblem" class="problem" role="alert">{{ inputProblem }}</p>
-      <p class="hint">
-        {{
-          isInside
-            ? "Your keys go to the simulator. Esc takes them back."
-            : "Tap the screen to focus it. Type or send text above."
-        }}
+      <p v-if="picture && geometry" class="hint">
+        {{ isInside ? "Your keys go to the simulator. Esc takes them back." : "Click the screen to tap and type." }}
       </p>
     </template>
   </section>
@@ -430,7 +393,8 @@ function enterText(event: KeyboardEvent) {
   align-items: center;
   gap: var(--space-1);
   height: var(--header-height);
-  padding-right: var(--space-2);
+  padding-inline: var(--space-2);
+  font-size: var(--text-small);
 }
 
 .name {
@@ -438,35 +402,92 @@ function enterText(event: KeyboardEvent) {
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: var(--text-small);
+  font-size: inherit;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.controls {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2) var(--space-1);
+  pointer-events: none;
 }
 
 .room {
+  --bezel: 9px;
+  --gap: var(--space-2);
+  --rail: var(--control-size);
   container: room / size;
   display: grid;
   flex: 1;
   place-items: center;
   min-height: 0;
-  margin-inline: var(--space-3);
+  margin: var(--space-2) var(--space-3);
+}
+
+.stage {
+  --screen-w: min(
+    calc(100cqw - var(--rail) - var(--gap) - 2 * var(--bezel)),
+    calc((100cqh - 2 * var(--bezel)) * var(--width) / var(--height))
+  );
+  --screen-h: calc(var(--screen-w) * var(--height) / var(--width));
+  --corner: calc(min(var(--screen-w), var(--screen-h)) * 0.14);
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+}
+
+/* The body of the phone around the screen: bezel, rounded corners and its buttons. */
+.phone {
+  position: relative;
+  flex: none;
+  padding: var(--bezel);
+  border-radius: calc(var(--corner) + var(--bezel));
+  background: var(--bg-panel);
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    var(--shadow-panel);
+}
+
+.phone::before,
+.phone::after {
+  content: "";
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+/* Volume on the left and the power button on the right. In landscape they lie along the top and bottom. */
+.phone::before {
+  top: 22%;
+  left: -2px;
+  height: 16%;
+}
+
+.phone::after {
+  top: 28%;
+  right: -2px;
+  height: 12%;
+}
+
+.phone.sideways::before {
+  top: -2px;
+  left: 22%;
+  width: 16%;
+  height: 3px;
+}
+
+.phone.sideways::after {
+  top: auto;
+  right: auto;
+  bottom: -2px;
+  left: 28%;
+  width: 12%;
+  height: 3px;
 }
 
 .screen {
   position: relative;
-  width: min(100cqw, 100cqh * var(--width) / var(--height));
+  width: var(--screen-w);
   aspect-ratio: var(--width) / var(--height);
-  border-radius: var(--radius-medium);
+  border-radius: var(--corner);
   background: var(--bg-panel);
   outline: 2px solid transparent;
   outline-offset: 2px;
@@ -477,6 +498,16 @@ function enterText(event: KeyboardEvent) {
 
 .screen:focus {
   outline-color: var(--focus-ring);
+}
+
+/* Beside the phone, in the room that it leaves on either side. */
+.controls {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  width: var(--rail);
 }
 
 .picture {
@@ -510,42 +541,6 @@ function enterText(event: KeyboardEvent) {
   color: var(--text-danger);
   font-size: var(--text-small);
   text-align: center;
-}
-
-.text {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-3) var(--space-3) 0;
-  padding-left: var(--space-2);
-  border-radius: var(--radius-medium);
-  background: var(--bg-panel);
-}
-
-.text:focus-within {
-  background: var(--bg-hover);
-}
-
-.field {
-  flex: 1;
-  min-width: 0;
-  height: var(--control-size);
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-small);
-}
-
-.field::placeholder {
-  color: var(--text-tertiary);
-}
-
-.field:disabled {
-  opacity: 0.4;
 }
 
 .hint {
