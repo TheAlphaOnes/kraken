@@ -1,13 +1,17 @@
 /** What a chat holds. Free of Vue and of any agent, so both can change. */
 
 export interface Mention {
-  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path, for an issue its page, for a tool server its name, for an app of KrakenCode its own id. */
-  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill" | "issue" | "server" | "app";
+  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path, for a chat its id, for an issue its page, for a tool server its name, for an app of KrakenCode its own id. */
+  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill" | "issue" | "server" | "app" | "chat";
   id: string;
   label: string;
   /** What the menu says about it. Not kept in the message. */
   note?: string;
-  /** What a terminal showed when the message was sent, or what an app can do for the agent. */
+  /** Who answers in that chat, for its icon in the menu. Not kept in the message. */
+  agent?: string;
+  /** Offered in the menu only when letters match its title. Not kept in the message. */
+  onlyWhenMatched?: boolean;
+  /** What a terminal showed when the message was sent, what an app can do, or a transcript of a tagged chat. */
   text?: string;
 }
 

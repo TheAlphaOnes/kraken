@@ -2,6 +2,7 @@ import { h, shallowRef } from "vue";
 import type { Editor, Range } from "@tiptap/core";
 import {
   Brush,
+  ChatRoundLine,
   Github,
   Command as CommandIcon,
   Globe,
@@ -15,6 +16,7 @@ import {
 } from "reicon-vue";
 import FileIcon from "../../../ui/file-icons/FileIcon.vue";
 import { useSuggestionMenu, type SuggestionItem } from "../../../ui/suggestions/use-suggestion-menu";
+import AgentLogo from "../AgentLogo.vue";
 import type { Command, Skill } from "../agents/agent";
 import type { Mention } from "../conversation";
 import { CLEAR_COMMAND, type ChatAction } from "./commands";
@@ -39,8 +41,20 @@ const APP_ICONS: Record<string, IconComponent> = {
 };
 
 /** How something of the app looks in the menu. */
-function looksOf({ kind, id, label, note = "" }: Mention): Pick<SuggestionItem, "group" | "icon" | "description"> {
+function looksOf({
+  kind,
+  id,
+  label,
+  note = "",
+  agent,
+}: Mention): Pick<SuggestionItem, "group" | "icon" | "description"> {
   switch (kind) {
+    case "chat":
+      return {
+        group: "Chats",
+        icon: agent ? () => h(AgentLogo, { agent, size: 15 }) : ChatRoundLine,
+        description: note,
+      };
     case "terminal":
       return { group: "Terminals", icon: TerminalSquare, description: "" };
     case "drawing":
@@ -123,11 +137,13 @@ export function useSuggestions({ actions, findMentions, findSkills, findCommands
   }
 
   function mentionItem(mention: Mention, mentionSuggestionChar: "@" | "$"): SuggestionItem {
-    const { kind, id, label } = mention;
+    const { kind, id, label, onlyWhenMatched } = mention;
     return {
       id: `${kind}-${id}`,
       label,
       ...looksOf(mention),
+      onlyWhenMatched,
+      labelOnly: kind === "chat",
       choose: (editor, range) => insertChip(editor, range, { id, label, kind, mentionSuggestionChar }),
     };
   }

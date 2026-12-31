@@ -1,6 +1,8 @@
 import type { Ref } from "vue";
 import type { Comment } from "../features/changes/changes-store";
-import type { Chat } from "../features/chat/chats-store";
+import { useAgentsStore } from "../features/chat/agents/agents-store";
+import { formatChatTranscript, safeTitle } from "../features/chat/chat-transcript";
+import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import type { ChatAction } from "../features/chat/composer/commands";
 import type { Mention } from "../features/chat/conversation";
 import { useGithubStore } from "../features/git/github-store";
@@ -10,6 +12,7 @@ import { serversApi } from "../features/toolbox/servers/api";
 import { terminalApi } from "../features/terminal/api";
 import { titleOf, useTerminalsStore } from "../features/terminal/terminals-store";
 import { useWebStore } from "../features/web/web-store";
+import { shortAge } from "../lib/age";
 import { GITHUB_VIEW, SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, VIEWS, type ViewId } from "./views";
 
 /** Connects the chat to the rest of the app, which it does not know. */
@@ -95,14 +98,64 @@ async function findServers(agent: string, project: string): Promise<Mention[]> {
   }));
 }
 
+/** So that many chats do not push the servers and the files out of the menu before the user types. */
+const CHATS_AT_ONCE = 8;
+
+/** Other chats that the user can tag with `@`, newest first within each group. */
+async function findChatMentions(current: Chat): Promise<Mention[]> {
+  const chats = useChatsStore();
+  const agents = useAgentsStore();
+  const projects = useProjectStore();
+  const places = projects.places.filter(({ isMissing }) => !isMissing);
+  await Promise.all(places.map(({ path }) => chats.load(path)));
+
+  const available = new Set(places.map(({ path }) => path));
+  const projectName = (path: string) => places.find((place) => place.path === path)?.name ?? baseName(path);
+  const hasMessages = (chat: Chat) => (chat.isLoaded ? chat.messages.length > 0 : chat.isSaved);
+  const eligible = (chat: Chat) =>
+    chat.id !== current.id && !chat.side && available.has(chat.project) && hasMessages(chat);
+
+  const now = Date.now();
+  const toMention = (chat: Chat, at: number): Mention => {
+    const isOther = chat.project !== current.project;
+    const note = [
+      isOther ? projectName(chat.project) : "",
+      chat.isArchived ? "Archived" : "",
+      shortAge(chat.updatedAt, now),
+      agents.agentOf(chat.setup).name,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      kind: "chat",
+      id: chat.id,
+      label: chat.title.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || "New chat",
+      note,
+      agent: chat.setup.agent,
+      onlyWhenMatched: isOther || chat.isArchived || at >= CHATS_AT_ONCE,
+    };
+  };
+
+  const active = chats.allChats().filter(eligible);
+  const archived = chats.archivedChats().filter(eligible);
+  return [
+    ...active.filter(({ project }) => project === current.project),
+    ...archived.filter(({ project }) => project === current.project),
+    ...active.filter(({ project }) => project !== current.project),
+    ...archived.filter(({ project }) => project !== current.project),
+  ].map(toMention);
+}
+
 /** A chat beside the center can be of another project or worktree. It gets the files of its own. */
-export async function findMentions(agent: string, { project, worktree }: Chat): Promise<Mention[]> {
+export async function findMentions(agent: string, current: Chat): Promise<Mention[]> {
   // Loaded on first use, because the drawing engine is large.
   const { useDrawingsStore } = await import("../features/diagrams/drawings-store");
   const drawings = useDrawingsStore();
   const projects = useProjectStore();
+  const { project, worktree } = current;
   const folder = worktree ?? project;
-  const [servers, files] = await Promise.all([
+  const [chatMentions, servers, files] = await Promise.all([
+    findChatMentions(current),
     findServers(agent, project),
     folder === projects.folder ? projects.listFiles() : filesOf(folder).all(),
   ]);
@@ -110,6 +163,7 @@ export async function findMentions(agent: string, { project, worktree }: Chat): 
   const isOpen = project === projects.openPath;
   return [
     ...APPS.map(({ id, label, note }) => ({ kind: "app" as const, id, label, note })),
+    ...chatMentions,
     ...servers,
     ...useTerminalsStore().tabs.map((tab) => ({
       kind: "terminal" as const,
@@ -140,11 +194,34 @@ export function commentsAsContent(comments: Comment[]): (string | Mention)[] {
   });
 }
 
-/** An agent can open a file, but it cannot see a terminal, and does not know the apps. */
-export async function readMention(mention: Mention): Promise<Mention> {
+/** An agent can open a file, but it cannot see a terminal or another chat, and does not know the apps. */
+export async function readMention(mention: Mention, current?: Chat): Promise<Mention> {
   if (mention.kind === "app") return { ...mention, text: APPS.find(({ id }) => id === mention.id)?.use() };
+  if (mention.kind === "chat") return readChatMention(mention, current);
   if (mention.kind !== "terminal") return mention;
   // A terminal that was closed meanwhile has nothing to show.
   const text = await terminalApi.text(Number(mention.id)).catch(() => "It was closed.");
   return { ...mention, text };
+}
+
+async function readChatMention(mention: Mention, current?: Chat): Promise<Mention> {
+  const chats = useChatsStore();
+  const agents = useAgentsStore();
+  const target = chats.chatOf(mention.id);
+  if (!target) throw new Error(`The tagged chat “${safeTitle(mention.label)}” is no longer there.`);
+  try {
+    return await chats.hold(target.id, async () => {
+      await chats.loadMessages(target);
+      return {
+        ...mention,
+        text: formatChatTranscript(target, {
+          currentProject: current?.project,
+          agentName: agents.agentOf(target.setup).name,
+        }),
+      };
+    });
+  } catch (reason) {
+    const detail = reason instanceof Error ? reason.message : String(reason);
+    throw new Error(`Could not read the tagged chat “${safeTitle(mention.label)}”: ${detail}`);
+  }
 }

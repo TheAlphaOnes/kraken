@@ -1464,7 +1464,7 @@ mod tests {
 
     #[test]
     fn knows_its_own_tools_by_every_name() {
-        for name in ["krakencode: run_agents", "mcp__krakencode__list_agents", "wait_for_agents (krakencode MCP Server)", "MCP Tool run_agents", "krakencode: app_draw"] {
+        for name in ["krakencode: run_agents", "mcp__krakencode__list_agents", "wait_for_agents (krakencode MCP Server)", "MCP Tool run_agents", "krakencode: app_draw", "krakencode: app_read_chat"] {
             assert!(is_own_tool(name), "{name}");
         }
         assert!(is_team_tool("krakencode: run_agents") && !is_team_tool("krakencode: app_draw"));

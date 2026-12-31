@@ -8,18 +8,25 @@ export interface SuggestionItem {
   description: string;
   icon: Component;
   group: string;
+  /** Shown only once the user types letters that match. */
+  onlyWhenMatched?: boolean;
+  /** Typing matches only `label`, never `description`. */
+  labelOnly?: boolean;
   choose: (editor: Editor, range: Range) => void;
 }
 
 const MOST_SHOWN = 50;
 
-/** Names that start with the text come first in their group. Descriptions count too. */
+/** Names that start with the text come first in their group. Descriptions count too, unless `labelOnly`. */
 function search(items: SuggestionItem[], query: string, limit: number): SuggestionItem[] {
   const wanted = query.toLowerCase();
+  const hasQuery = query.trim().length > 0;
   const groups = [...new Set(items.map(({ group }) => group))];
-  const rank = ({ label, description }: SuggestionItem) => {
+  const rank = ({ label, description, onlyWhenMatched, labelOnly }: SuggestionItem) => {
+    if (onlyWhenMatched && !hasQuery) return 3;
     const at = label.toLowerCase().indexOf(wanted);
     if (at >= 0) return Math.min(at, 1);
+    if (labelOnly) return 3;
     return description.toLowerCase().includes(wanted) ? 2 : 3;
   };
   return items

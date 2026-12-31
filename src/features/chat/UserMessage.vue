@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
-import { Edit } from "reicon-vue";
+import { computed, inject, shallowRef } from "vue";
+import { ChatRoundLine, Edit } from "reicon-vue";
 import CopyButton from "../../ui/CopyButton.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { clockTime } from "../../lib/age";
 import AttachmentList from "./AttachmentList.vue";
+import { OPEN_CHAT } from "./chat-links";
 import { mentionText, messageText, type UserMessage } from "./conversation";
 import QuotedReply from "./QuotedReply.vue";
 
 const { message } = defineProps<{ message: UserMessage; canEdit?: boolean }>();
 const emit = defineEmits<{ edit: [] }>();
+const openChat = inject(OPEN_CHAT, null);
 
 /** Pasted logs and files would push the replies far apart. */
 const LONG_TEXT = 1400;
@@ -28,7 +30,19 @@ const isWhole = shallowRef(false);
       >{{ message.command ? " " : ""
       }}<template v-for="(piece, i) in message.content" :key="i"
         ><template v-if="typeof piece === 'string'">{{ piece }}</template
-        ><span v-else class="chip" :title="piece.id">{{ mentionText(piece) }}</span></template
+        ><button
+          v-else-if="piece.kind === 'chat' && openChat"
+          type="button"
+          class="chip chat-chip"
+          :title="piece.label"
+          @click="openChat(piece.id)"
+        >
+          <ChatRoundLine class="chip-icon" :size="13" aria-hidden="true" />{{ mentionText(piece) }}</button
+        ><span v-else class="chip" :title="piece.kind === 'chat' ? piece.label : piece.id"
+          ><ChatRoundLine v-if="piece.kind === 'chat'" class="chip-icon" :size="13" aria-hidden="true" />{{
+            mentionText(piece)
+          }}</span
+        ></template
       >
     </p>
     <button v-if="isLong" type="button" class="more" :aria-expanded="isWhole" @click="isWhole = !isWhole">
@@ -111,5 +125,28 @@ const isWhole = shallowRef(false);
 .chip {
   color: var(--accent-text);
   font-weight: 500;
+}
+
+.chat-chip {
+  display: inline;
+  padding: 1px 5px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--bg-selected);
+  font: inherit;
+  font-weight: 500;
+  line-height: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.chat-chip:hover {
+  background: var(--bg-pressed);
+}
+
+.chip-icon {
+  margin-right: 3px;
+  vertical-align: -2px;
 }
 </style>

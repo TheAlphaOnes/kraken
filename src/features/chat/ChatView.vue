@@ -75,7 +75,7 @@ const {
   /** What the user can name after `@`, for the agent with this id. */
   findMentions: (agent: string, chat: Chat) => Promise<Mention[]>;
   /** Adds what the agent cannot look up itself. */
-  readMention: (mention: Mention) => Promise<Mention>;
+  readMention: (mention: Mention, chat: Chat) => Promise<Mention>;
 }>();
 
 const emit = defineEmits<{ openUsage: []; openChanges: []; openTask: [key: string]; openBrowser: [] }>();
@@ -239,7 +239,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleKey));
 const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(paths));
 
 async function read(draft: Draft): Promise<Draft> {
-  const pieces = draft.content.map((piece) => (typeof piece === "string" ? piece : readMention(piece)));
+  const pieces = draft.content.map((piece) => (typeof piece === "string" ? piece : readMention(piece, chat)));
   return { ...draft, content: await Promise.all(pieces) };
 }
 
@@ -285,23 +285,37 @@ function sideQuestion(draft: Draft): Draft | null {
 }
 
 async function send(draft: Draft) {
-  const question = sideQuestion(draft);
-  if (question) {
-    const isEmpty = question.content.length === 0 && question.attachments.length === 0;
-    return void chats.askAside(chat.id, isEmpty ? undefined : await chats.hold(chat.id, () => read(question)));
+  const restoreDraft = (reason: unknown, intoEdit = false) => {
+    const back = { ...draft, id: "", role: "user" as const };
+    // The user can be in another chat by now, and then this view is gone.
+    if (composer.value) composer.value.restore(back);
+    else drafts.restore(chat.id, back);
+    const message = reason instanceof Error ? reason.message : String(reason);
+    if (intoEdit) editProblem.value = `The message was not sent. ${message}`;
+    else chats.error = `The message was not sent. ${message}`;
+  };
+
+  let whole: Draft;
+  try {
+    const question = sideQuestion(draft);
+    if (question) {
+      const isEmpty = question.content.length === 0 && question.attachments.length === 0;
+      const ready = isEmpty ? undefined : await chats.hold(chat.id, () => read(question));
+      return void chats.askAside(chat.id, ready);
+    }
+    // The user can open another chat while the mentions are read.
+    whole = await chats.hold(chat.id, () => read(draft));
+  } catch (reason) {
+    restoreDraft(reason, Boolean(chat.editing && !chat.isWorking));
+    return;
   }
-  // The user can open another chat while the mentions are read.
-  const whole = await chats.hold(chat.id, () => read(draft));
+
   if (chat.editing && !chat.isWorking) {
     try {
       isReplacing.value = true;
       await chats.sendInstead(chat.id, chat.editing.id, whole, undo.value);
     } catch (reason) {
-      editProblem.value = `The message was not sent. ${reason instanceof Error ? reason.message : reason}`;
-      const back = { ...whole, id: "", role: "user" as const };
-      // The user can be in another chat by now, and then this view is gone.
-      if (composer.value) composer.value.restore(back);
-      else drafts.restore(chat.id, back);
+      restoreDraft(reason, true);
       refusals.value++;
       return;
     } finally {

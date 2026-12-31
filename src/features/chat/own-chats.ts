@@ -2,7 +2,7 @@ import { watch } from "vue";
 import { useProjectStore } from "../project/project-store";
 import { useAgentsStore } from "./agents/agents-store";
 import type { ChatHeader } from "./chat-file";
-import type { Message, Subagent, UserMessage } from "./conversation";
+import { mentionText, type Message, type Subagent, type UserMessage } from "./conversation";
 
 const KEY = "kraken.own-chats";
 
@@ -120,7 +120,13 @@ export function useOwnChats() {
     contentOf(id: string, content: Content): Content {
       if (ids.has(id)) return content;
       for (const message of content.messages) {
-        if (message.role !== "agent") continue;
+        if (message.role === "user") {
+          // A tagged chat lets the agent read it, so only the user of this computer tags one.
+          message.content = message.content.map((piece) =>
+            typeof piece !== "string" && piece.kind === "chat" ? mentionText(piece) : piece,
+          );
+          continue;
+        }
         // It would plan to go on by itself when the user changes the agent.
         delete message.limitedUntil;
         for (const part of message.parts) {

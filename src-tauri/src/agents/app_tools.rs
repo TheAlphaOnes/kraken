@@ -16,6 +16,7 @@ use super::{
 
 pub const DRAW: &str = "app_draw";
 pub const READ_DRAWING: &str = "app_read_drawing";
+pub const READ_CHAT: &str = "app_read_chat";
 pub const READ_NOTES: &str = "app_read_notes";
 pub const ADD_NOTES: &str = "app_add_notes";
 pub const SHOW: &str = "app_show";
@@ -31,9 +32,10 @@ pub const SIMULATOR_BUTTON: &str = "app_simulator_button";
 pub const SIMULATOR_ROTATE: &str = "app_simulator_rotate";
 pub const SIMULATOR_CLOSE: &str = "app_simulator_close";
 pub const SIMULATOR_LAUNCH: &str = "app_simulator_launch";
-pub const ALL: [&str; 17] = [
+pub const ALL: [&str; 18] = [
     DRAW,
     READ_DRAWING,
+    READ_CHAT,
     READ_NOTES,
     ADD_NOTES,
     SHOW,
@@ -81,6 +83,7 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
          Its arrows are attached to the shapes. Never write .opendraw files by hand. {READ_DRAWING} reads one, also one that the user drew.\n\
          - {READ_NOTES} reads the scratchpad, where the user keeps notes and to-dos of the project. \
          {ADD_NOTES} adds to it, when the user wants something kept there.\n\
+         - {READ_CHAT} reads earlier messages or searches inside another chat that the user tagged with @ in this chat.\n\
          - {SHOW} opens a file, a drawing, the changes or a page of localhost beside the chat, when the user should look at it.\n\
          - {OPEN_TERMINAL} writes a command in a terminal for the user, who runs it. Use it for what only the user can do, \
          such as a login or a password. {READ_TERMINAL} reads what it printed.\n\
@@ -220,6 +223,22 @@ pub fn list() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": { "name": text("The name of the drawing.") },
+                "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true },
+        }),
+        json!({
+            "name": READ_CHAT,
+            "description": "Reads earlier messages or searches inside another chat that the user tagged with @ in this chat. \
+                Without before or search, it reads the end of that chat.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "chat": text("The id of the tagged chat."),
+                    "before": { "type": "integer", "minimum": 1, "description": "Read messages before this message number, to go back in pages." },
+                    "search": text("Find messages containing these words, with their numbers."),
+                },
+                "required": ["chat"],
                 "additionalProperties": false,
             },
             "annotations": { "readOnlyHint": true },
@@ -399,6 +418,9 @@ pub fn call(team: &Team, tool: &str, arguments: &Value) -> Result<AppReply, Stri
     if tool == SIMULATOR_TYPE {
         check_typing(arguments)?;
     }
+    if tool == READ_CHAT {
+        check_read_chat(arguments)?;
+    }
     let (id, answer) = team.open_call()?;
     team.tell(Event::AppCall { id: id.clone(), tool: tool.to_owned(), arguments: arguments.clone() });
     let patience = if [SIMULATOR_OPEN, SIMULATOR_TYPE].contains(&tool) { SIMULATOR_PATIENCE } else { PATIENCE };
@@ -445,6 +467,27 @@ pub(super) fn check_command(command: &str) -> Result<(), String> {
     }
     if command.len() > LONGEST_COMMAND {
         return Err("The command is too long. Write a script and name that.".to_owned());
+    }
+    Ok(())
+}
+
+pub(super) fn check_read_chat(arguments: &Value) -> Result<(), String> {
+    let chat = arguments.get("chat").and_then(Value::as_str).map(str::trim).unwrap_or("");
+    if chat.is_empty() || chat.chars().any(char::is_control) {
+        return Err("Give the id of the tagged chat.".to_owned());
+    }
+    if let Some(before) = arguments.get("before").filter(|value| !value.is_null())
+        && !before.as_u64().is_some_and(|number| number >= 1)
+    {
+        return Err("before must be a positive message number.".to_owned());
+    }
+    if let Some(search) = arguments.get("search").filter(|value| !value.is_null()) {
+        let Some(words) = search.as_str() else {
+            return Err("search must be text.".to_owned());
+        };
+        if words.trim().is_empty() {
+            return Err("Give the words to search for.".to_owned());
+        }
     }
     Ok(())
 }
@@ -532,9 +575,47 @@ mod tests {
     fn a_note_is_not_an_argument_of_a_command() {
         let mut prompt = Prompt { text: "Look".to_owned(), ..Prompt::default() };
         assert!(add_note(&mut prompt, false));
-        assert!(prompt.text.contains(DRAW) && !prompt.text.contains("“browser”"));
+        assert!(prompt.text.contains(DRAW) && prompt.text.contains(READ_CHAT) && !prompt.text.contains("“browser”"));
         assert_eq!(super::super::past::spoken(&prompt.text), "Look");
         let mut command = Prompt { command: Some("compact".to_owned()), ..Prompt::default() };
         assert!(!add_note(&mut command, true) && command.text.is_empty());
+    }
+
+    #[test]
+    fn tool_list_matches_all_and_marks_read_chat_read_only() {
+        let listed = list();
+        let names: Vec<_> = listed.iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ALL);
+        let read_chat = listed.iter().find(|tool| tool["name"] == READ_CHAT).unwrap();
+        assert_eq!(read_chat["annotations"]["readOnlyHint"], true);
+        assert_eq!(read_chat["inputSchema"]["required"], json!(["chat"]));
+    }
+
+    #[test]
+    fn read_chat_checks_its_arguments() {
+        for valid in [
+            json!({ "chat": "chat-1" }),
+            json!({ "chat": "chat-1", "before": 5 }),
+            json!({ "chat": "chat-1", "search": "login" }),
+            json!({ "chat": "chat-1", "before": null, "search": null }),
+        ] {
+            assert_eq!(check_read_chat(&valid), Ok(()), "{valid}");
+        }
+        for invalid in [
+            json!({}),
+            json!({ "chat": "" }),
+            json!({ "chat": "  " }),
+            json!({ "chat": 123 }),
+            json!({ "chat": "bad\nid" }),
+            json!({ "chat": "chat-1", "before": 0 }),
+            json!({ "chat": "chat-1", "before": -2 }),
+            json!({ "chat": "chat-1", "before": 1.5 }),
+            json!({ "chat": "chat-1", "before": "3" }),
+            json!({ "chat": "chat-1", "search": "" }),
+            json!({ "chat": "chat-1", "search": "   " }),
+            json!({ "chat": "chat-1", "search": 42 }),
+        ] {
+            assert!(check_read_chat(&invalid).is_err(), "{invalid}");
+        }
     }
 }

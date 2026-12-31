@@ -14,6 +14,7 @@ import {
 import { useChangesStore } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { attachmentFromFile } from "../features/chat/attachments";
+import { OPEN_CHAT } from "../features/chat/chat-links";
 import { useChatsStore } from "../features/chat/chats-store";
 import WorktreesPage from "../features/chat/WorktreesPage.vue";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
@@ -193,15 +194,28 @@ watchEffect(() => {
   chats.seenIds = isInFront.value ? [inCenter, beside].filter((id) => id != null) : [];
 });
 
-/** Opens a chat, also one of another project. */
+/** Opens a chat, also one of another project or one that was archived. */
 async function openSession(id: string | null) {
-  const clicked = chats.allChats().find((chat) => chat.id === id);
-  if (!clicked) return;
+  if (!id) return;
+  const clicked = chats.chatOf(id);
+  if (!clicked || clicked.side) {
+    chats.error = "This chat is no longer there.";
+    return;
+  }
+  const place = projects.places.find(({ path }) => path === clicked.project);
+  if (!place || place.isMissing) {
+    chats.error = "This chat is no longer there.";
+    return;
+  }
   await projects.open(clicked.project);
-  if (openPath.value !== clicked.project) return; // The project says why.
+  if (openPath.value !== clicked.project) {
+    chats.error = projects.error ?? "This chat could not be opened.";
+    return;
+  }
   chats.open(clicked.id);
   showChat();
 }
+provide(OPEN_CHAT, openSession);
 void onNotificationOpened(openSession);
 
 /** Some views belong to no project. The other views show the one that is open. */
