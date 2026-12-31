@@ -440,7 +440,10 @@ export const useChatsStore = defineStore("chats", () => {
     } finally {
       const others = (held.get(id) ?? 1) - 1;
       if (others > 0) held.set(id, others);
-      else held.delete(id);
+      else {
+        held.delete(id);
+        letGoSoon();
+      }
     }
   }
 

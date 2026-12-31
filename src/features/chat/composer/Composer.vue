@@ -7,7 +7,7 @@ import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Fragment, Slice, type ResolvedPos } from "@tiptap/pm/model";
-import { EditorContent, useEditor } from "@tiptap/vue-3";
+import { EditorContent, useEditor, VueNodeViewRenderer } from "@tiptap/vue-3";
 import { Add, ArrowUp, FileText, Folder, UserAdd, X } from "reicon-vue";
 import { chooseFolder, droppedFolders } from "../../../lib/file-drop";
 import { hasMainModifier } from "../../../lib/platform";
@@ -40,6 +40,7 @@ import ContextRing from "./ContextRing.vue";
 import ComposerDrawer from "./ComposerDrawer.vue";
 import { useDraftStore } from "./draft-store";
 import EffortPicker from "./EffortPicker.vue";
+import MentionChip from "./MentionChip.vue";
 import ModelPicker from "./ModelPicker.vue";
 import ModePicker from "./ModePicker.vue";
 import { PICKER_COMMANDS } from "./commands";
@@ -110,6 +111,9 @@ watch([() => setup.agent, () => project], () => agents.findSkills(agents.agentOf
 const Chip = MentionNode.extend({
   addAttributes() {
     return { ...this.parent?.(), kind: { default: "file" } };
+  },
+  addNodeView() {
+    return VueNodeViewRenderer(MentionChip);
   },
 });
 
@@ -618,7 +622,8 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
   font-weight: 500;
 }
 
-.editor :deep(.chip.ProseMirror-selectednode) {
+/* The chip is drawn by a component, inside the node that the editor selects. */
+.editor :deep(.ProseMirror-selectednode .chip) {
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 

@@ -1,6 +1,8 @@
 import { watch, type Ref } from "vue";
 import { useSettingsStore } from "../lib/settings";
 import type { AppReply } from "../features/chat/agents/agent";
+import { useAgentsStore } from "../features/chat/agents/agents-store";
+import { formatChatTranscript, searchChatTranscript, taggedChatIds } from "../features/chat/chat-transcript";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import type { DrawingWish } from "../features/diagrams/agent-drawing";
 import { useDrawingsStore } from "../features/diagrams/drawings-store";
@@ -163,6 +165,42 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     if (!terminals.tabOf(id)) throw new Error("The user closed this terminal.");
     const lines = (await terminalApi.text(id)).trimEnd().split("\n");
     return `${lines.slice(-MOST_LINES).join("\n") || "It is empty."}\n\n${(await terminalApi.isBusy(id)) ? "A command runs in it." : "No command runs in it."}`;
+  }
+
+  async function readChat(chat: Chat, input: Input): Promise<string> {
+    const id = wordOf(input, "chat");
+    if (!id) throw new Error("Give the id of the tagged chat.");
+    let before: number | undefined;
+    if (input.before !== undefined && input.before !== null) {
+      const value = Number(input.before);
+      if (!Number.isInteger(value) || value < 1) throw new Error("before must be a positive message number.");
+      before = value;
+    }
+    if (input.search !== undefined && input.search !== null && typeof input.search !== "string") {
+      throw new Error("search must be text.");
+    }
+    const search = wordOf(input, "search");
+    if (typeof input.search === "string" && !search) throw new Error("Give the words to search for.");
+
+    // Derive allowed chat ids from this chat's messages so the check survives restarts.
+    await chats.loadMessages(chat);
+    // A message that the agent got in the middle of its reply stays in the queue until it tells that it read it.
+    const sent = chat.queue.filter((message) => chat.steering.includes(message.id));
+    if (!taggedChatIds([...chat.messages, ...sent]).has(id)) {
+      throw new Error(
+        "You can read only chats that the user tagged in this chat. Ask the user to mention that chat with @ in this chat first.",
+      );
+    }
+    const target = chats.chatOf(id);
+    if (!target) throw new Error("This chat is no longer there.");
+    const agents = useAgentsStore();
+    return chats.hold(target.id, async () => {
+      await chats.loadMessages(target);
+      const agentName = agents.agentOf(target.setup).name;
+      return search
+        ? searchChatTranscript(target, { currentProject: chat.project, agentName, query: search, before })
+        : formatChatTranscript(target, { currentProject: chat.project, agentName, before });
+    });
   }
 
   /** What is missing before any simulator can run, in words for the agent. */
@@ -353,6 +391,7 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
       return draw(chat, input, name);
     }
     if (tool === "app_read_drawing") return read(chat, name);
+    if (tool === "app_read_chat") return readChat(chat, input);
     if (tool === "app_read_notes") {
       const { readNotes } = await import("../features/scratchpad/notes");
       return (await readNotes(chat.project)) || "The scratchpad is empty.";

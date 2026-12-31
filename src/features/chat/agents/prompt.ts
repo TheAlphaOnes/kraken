@@ -1,4 +1,5 @@
 import { readAttachment } from "../attachments";
+import { safeTitle } from "../chat-transcript";
 import { replyText, type Message, type UserMessage } from "../conversation";
 import type { Prompt } from "./api";
 
@@ -44,11 +45,26 @@ export async function toPrompt(
   );
 
   const apps = mentions.flatMap(({ kind, text }) => (kind === "app" && text ? [text] : []));
+  const chats = [
+    ...new Map(
+      mentions.flatMap(({ kind, id, text }) => (kind === "chat" && text ? [[id, text] as const] : [])),
+    ).values(),
+  ];
 
   // A command such as `/compact` would take the earlier messages as its words.
   const history = withHistory && !last.command ? historyText(messages.slice(0, -1), home) : "";
   return {
-    text: [history, wordsOf(last, home), ...projectSkills, ...servers, ...apps, ...outputs, ...paths, ...texts]
+    text: [
+      history,
+      wordsOf(last, home),
+      ...projectSkills,
+      ...servers,
+      ...apps,
+      ...chats,
+      ...outputs,
+      ...paths,
+      ...texts,
+    ]
       .filter(Boolean)
       .join("\n\n"),
     command: last.command ?? null,
@@ -73,6 +89,8 @@ function askedText({ content }: UserMessage, home: string): string {
       if (piece.kind === "skill") return `$${piece.id}`;
       if (piece.kind === "drawing") return `@${home}${piece.id}`;
       if (piece.kind === "issue") return `${piece.label} (${piece.id})`;
+      // A later session gets these words and not the transcript, and needs the id to read it.
+      if (piece.kind === "chat") return `@${safeTitle(piece.label)} (chat ${safeTitle(piece.id)})`;
       return piece.kind === "file" ? `@${piece.id}` : piece.label;
     })
     .join("");
