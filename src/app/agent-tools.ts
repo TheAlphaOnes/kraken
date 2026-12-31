@@ -4,10 +4,10 @@ import type { AppReply } from "../features/chat/agents/agent";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import type { DrawingWish } from "../features/diagrams/agent-drawing";
 import { useDrawingsStore } from "../features/diagrams/drawings-store";
-import type { Device, Found, Orientation, Say } from "../features/devices/api";
+import type { Device, Found, Orientation } from "../features/devices/api";
 import { useDevicesStore } from "../features/devices/devices-store";
 import { hubPointOfPixels, ORIENTATIONS, type Geometry } from "../features/devices/geometry";
-import { charKey } from "../features/devices/keys";
+import { NAMED_KEYS } from "../features/devices/keys";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { useProjectStore } from "../features/project/project-store";
 import { terminalApi } from "../features/terminal/api";
@@ -32,6 +32,9 @@ const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve
 /** Longer than the first look of a simulator that just started. */
 const OPEN_TIME = 100_000;
 const READY_TIME = 20_000;
+/** After a tap, a field takes a moment to take keys, and nothing tells when it does. */
+const FIELD_TIME = 600;
+const CHECK = "Check with app_simulator_screenshot";
 
 /**
  * The tools of the app for the agents. Keep in step with `src-tauri/src/agents/app_tools.rs`, which describes them.
@@ -200,7 +203,7 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     return lines.join("\n");
   }
 
-  async function openSimulator(input: Input): Promise<string> {
+  async function openSimulator(chat: Chat, input: Input): Promise<string> {
     const wanted = wordOf(input, "device");
     await devices.look();
     const missing = missingOf(devices.found);
@@ -214,7 +217,7 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     const device = found.isOn ? found : await devices.boot(found.id);
     await spaces.showApp("simulator");
     devices.show(device);
-    devices.touch();
+    devices.usedByAgent(chat.id, () => chat.isWorking);
     await devices.waitReady(OPEN_TIME);
     devices.touch();
     const geo = devices.geometry;
@@ -227,10 +230,11 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     );
   }
 
-  async function readySimulator(): Promise<{ device: Device; geometry: Geometry }> {
+  async function readySimulator(chat: Chat): Promise<{ device: Device; geometry: Geometry }> {
     const device = devices.shown;
     if (!device) throw new Error("No simulator is open. Call app_simulator_open first.");
     devices.touch();
+    devices.usedByAgent(chat.id, () => chat.isWorking);
     await devices.waitReady(READY_TIME);
     devices.touch();
     const geometry = devices.geometry;
@@ -245,8 +249,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     return { x, y, point: hubPointOfPixels(x, y, geometry) };
   }
 
-  async function tapSimulator(input: Input): Promise<string> {
-    const { geometry } = await readySimulator();
+  async function tapSimulator(chat: Chat, input: Input): Promise<string> {
+    const { geometry } = await readySimulator(chat);
     const { x, y, point } = pointOf(input, ["x", "y"], geometry);
     await devices.send({ kind: "touch", phase: "begin", ...point });
     await sleep(60);
@@ -254,8 +258,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     return `Tapped at (${Math.round(x)}, ${Math.round(y)}).`;
   }
 
-  async function swipeSimulator(input: Input): Promise<string> {
-    const { geometry } = await readySimulator();
+  async function swipeSimulator(chat: Chat, input: Input): Promise<string> {
+    const { geometry } = await readySimulator(chat);
     const from = pointOf(input, ["fromX", "fromY"], geometry);
     const to = pointOf(input, ["toX", "toY"], geometry);
     const asked = Number(input.ms);
@@ -272,30 +276,31 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     return `Swiped from (${Math.round(from.x)}, ${Math.round(from.y)}) to (${Math.round(to.x)}, ${Math.round(to.y)}).`;
   }
 
-  async function typeSimulator(input: Input): Promise<string> {
-    await readySimulator();
+  async function typeSimulator(chat: Chat, input: Input): Promise<string> {
+    await readySimulator(chat);
+    const key = wordOf(input, "key");
     const text = typeof input.text === "string" ? input.text : "";
-    if (!text) throw new Error("Give the text to type.");
-    if (text.length > 2_000) throw new Error("The text is too long. Type it in parts.");
-    const chars = [...text].filter((char) => char !== "\r");
-    for (const char of chars) {
-      if (!charKey(char))
-        throw new Error(`The simulator cannot type “${char}”. Use ASCII letters, digits, punctuation, spaces and new lines.`);
+    if (!key && !text) throw new Error("Give the text to type, or a key.");
+    await devices.waitSettled(FIELD_TIME);
+    if (key) {
+      const times = Number(input.times ?? 1);
+      await devices.typeKey(NAMED_KEYS[key], times);
+      return `Sent ${key}${times === 1 ? "" : ` ${times} times`}. ${CHECK} what it did.`;
     }
-    for (const char of chars) {
-      const key = charKey(char)!;
-      if (key.shift) await devices.send({ kind: "key", down: true, usage: 225 });
-      const down: Say = { kind: "key", down: true, usage: key.usage, ...(key.shift ? { key: char, shifted: true } : {}) };
-      await devices.send(down);
-      await devices.send({ kind: "key", down: false, usage: key.usage });
-      if (key.shift) await devices.send({ kind: "key", down: false, usage: 225 });
-      await sleep(10);
-    }
-    return `Typed ${chars.length} characters into the field that has the focus.`;
+    const count = await devices.typeText(text);
+    return `Sent the keys of ${count} characters to the field that has the focus. ${CHECK} that they arrived.`;
   }
 
-  async function buttonSimulator(input: Input): Promise<string> {
-    await readySimulator();
+  async function launchSimulator(chat: Chat, input: Input): Promise<string> {
+    await readySimulator(chat);
+    const url = wordOf(input, "url");
+    const bundleId = wordOf(input, "bundleId");
+    await devices.launch(url, bundleId);
+    return `${url ? `Opened ${url}` : `Started ${bundleId}`}. ${CHECK} what it shows.`;
+  }
+
+  async function buttonSimulator(chat: Chat, input: Input): Promise<string> {
+    await readySimulator(chat);
     const button = wordOf(input, "button");
     if (button !== "home" && button !== "lock" && button !== "app_switcher")
       throw new Error("Give button: home, lock or app_switcher.");
@@ -303,8 +308,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     return `Pressed ${button}.`;
   }
 
-  async function rotateSimulator(input: Input): Promise<string> {
-    await readySimulator();
+  async function rotateSimulator(chat: Chat, input: Input): Promise<string> {
+    await readySimulator(chat);
     const wanted = wordOf(input, "orientation");
     let orientation: Orientation;
     if (!wanted) {
@@ -316,17 +321,18 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
         "Give orientation: portrait, landscape_left, landscape_right or portrait_upside_down, or leave it out to turn between portrait and landscape.",
       );
     }
-    await devices.send({ kind: "turn", orientation });
-    await devices.waitOrientation(orientation, 3_000);
+    const isWrong = await devices.turn(orientation);
     devices.touch();
     const geo = devices.geometry;
-    return geo
-      ? `Turned the screen to ${orientation}. It is now ${geo.width}×${geo.height} pixels.`
-      : `Turned the screen to ${orientation}.`;
+    const size = geo ? ` It is now ${geo.width}×${geo.height} pixels.` : "";
+    const note = isWrong
+      ? " The app on the screen does not seem to turn, so it stands sideways or upside down in the screenshot."
+      : "";
+    return `Turned the screen to ${orientation}.${size}${note}`;
   }
 
-  async function screenshotSimulator(): Promise<AppReply> {
-    const { device } = await readySimulator();
+  async function screenshotSimulator(chat: Chat): Promise<AppReply> {
+    const { device } = await readySimulator(chat);
     const shot = await devices.shot();
     const turn = shot.orientation === "portrait" ? "" : `, ${shot.orientation.replace("_", " ")}`;
     return {
@@ -368,13 +374,14 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     if (tool === "app_open_terminal") return openTerminal(chat, wordOf(input, "command") ?? "");
     if (tool === "app_read_terminal") return readTerminal(chat, Number(input.terminal));
     if (tool === "app_simulator_list") return listSimulators();
-    if (tool === "app_simulator_open") return openSimulator(input);
-    if (tool === "app_simulator_screenshot") return screenshotSimulator();
-    if (tool === "app_simulator_tap") return tapSimulator(input);
-    if (tool === "app_simulator_swipe") return swipeSimulator(input);
-    if (tool === "app_simulator_type") return typeSimulator(input);
-    if (tool === "app_simulator_button") return buttonSimulator(input);
-    if (tool === "app_simulator_rotate") return rotateSimulator(input);
+    if (tool === "app_simulator_open") return openSimulator(chat, input);
+    if (tool === "app_simulator_screenshot") return screenshotSimulator(chat);
+    if (tool === "app_simulator_tap") return tapSimulator(chat, input);
+    if (tool === "app_simulator_swipe") return swipeSimulator(chat, input);
+    if (tool === "app_simulator_type") return typeSimulator(chat, input);
+    if (tool === "app_simulator_button") return buttonSimulator(chat, input);
+    if (tool === "app_simulator_rotate") return rotateSimulator(chat, input);
+    if (tool === "app_simulator_launch") return launchSimulator(chat, input);
     if (tool === "app_simulator_close") return closeSimulator();
     throw new Error(`There is no tool “${tool}”.`);
   };

@@ -59,12 +59,12 @@ export function hubPoint(x: number, y: number, orientation: Orientation | undefi
 }
 
 /** Pixels of the upright picture, as the hub holds them. */
-export function hubPointOfPixels(
-  x: number,
-  y: number,
-  geometry: Geometry,
-): { x: number; y: number } {
-  return hubPoint(clamp01(x / geometry.width), clamp01(y / geometry.height), geometry.inputOrientation);
+export function hubPointOfPixels(x: number, y: number, geometry: Geometry): { x: number; y: number } {
+  const { width, height, inputOrientation } = geometry;
+  if (x < 0 || y < 0 || x > width || y > height) {
+    throw new Error(`(${x}, ${y}) is outside the picture, which is ${width}×${height} pixels.`);
+  }
+  return hubPoint(x / width, y / height, inputOrientation);
 }
 
 /** The size of a JPEG, from its start. Null when it is not one. */
@@ -122,6 +122,29 @@ export async function uprightJpeg(bytes: ArrayBuffer, geometry: Geometry): Promi
     ),
   );
   return blob.arrayBuffer();
+}
+
+/** The mean difference of the colors, of 255, below which two pictures count as the same one. */
+const SAME = 2;
+
+/** Whether two pictures show the same, apart from small things such as a clock. */
+export async function looksAlike(first: ArrayBuffer, second: ArrayBuffer): Promise<boolean> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 32;
+  canvas.height = 64;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return false; // Then nothing is claimed about them.
+  const pixels = async (bytes: ArrayBuffer) => {
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return context.getImageData(0, 0, canvas.width, canvas.height).data;
+  };
+  const before = await pixels(first);
+  const after = await pixels(second);
+  let sum = 0;
+  for (let i = 0; i < before.length; i++) sum += Math.abs(before[i] - after[i]);
+  return sum / before.length < SAME;
 }
 
 /** Base64 of a picture, for MCP. */

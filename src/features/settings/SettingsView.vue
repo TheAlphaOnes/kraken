@@ -68,7 +68,7 @@ const ROWS = {
   simulator: {
     title: "Agents can use the simulator",
     description:
-      "They can open an iOS simulator beside the chat, look at its screen, tap, swipe, type, press its buttons and rotate it. You watch them do it.",
+      "They can open an iOS simulator beside the chat, look at its screen, tap, swipe, type, press its buttons, open links and apps, and rotate it. You watch them do it.",
   },
   sidebar: {
     title: "Own sidebar size for each chat",

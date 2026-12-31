@@ -28,6 +28,7 @@ const emit = defineEmits<{
   message: [content: UserMessage["content"]];
   chat: [];
   task: [key: string, chat: string];
+  attach: [file: File];
 }>();
 
 const Scratchpad = defineAsyncComponent(() => import("../../features/scratchpad/Scratchpad.vue"));
@@ -184,6 +185,7 @@ defineExpose({
           @message="emit('message', $event)"
           @chat="emit('chat')"
           @task="(key, chat) => emit('task', key, chat)"
+          @attach="emit('attach', $event)"
         />
       </template>
       <template #start>

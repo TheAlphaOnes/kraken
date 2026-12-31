@@ -11,7 +11,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, async_runtime::spawn_blocking};
+use serde_json::Value;
+use tauri::{AppHandle, Manager, Url, async_runtime::spawn_blocking};
 
 use crate::{agents::environment, terminal::FrameChannel};
 use screen::Say;
@@ -116,6 +117,62 @@ fn check(id: &str) -> Result<(), String> {
     if is_known { Ok(()) } else { Err("This is not a simulator.".to_owned()) }
 }
 
+/// Where Xcode describes the type of this simulator, from `simctl list -j`.
+fn type_folder(list: &str, id: &str) -> Option<String> {
+    let list: Value = serde_json::from_str(list).ok()?;
+    let mut devices = list["devices"].as_object()?.values().filter_map(Value::as_array).flatten();
+    let kind = &devices.find(|device| device["udid"] == id)?["deviceTypeIdentifier"];
+    let mut types = list["devicetypes"].as_array()?.iter();
+    types.find(|one| one["identifier"] == *kind)?["bundlePath"].as_str().map(str::to_owned)
+}
+
+fn has_home_button(id: &str) -> Result<bool, String> {
+    let folder = type_folder(&simctl(&["list", "-j"])?, id).ok_or("Xcode does not describe this simulator.")?;
+    let output = Command::new("/usr/bin/plutil")
+        .args(["-extract", "capabilities.HomeButtonType", "raw", "-o", "-"])
+        .arg(Path::new(&folder).join("Contents/Resources/capabilities.plist"))
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    }
+    // 2 is none. 0 and 1 are kinds of buttons.
+    Ok(String::from_utf8_lossy(&output.stdout).trim() != "2")
+}
+
+const LONGEST_URL: usize = 2_000;
+/// Kinds of addresses that are no page and no app.
+const REFUSED_SCHEMES: [&str; 5] = ["file", "javascript", "data", "blob", "about"];
+
+/// The arguments of `simctl` that open a URL, or start an app. Both come from an agent.
+fn opening<'a>(id: &'a str, url: Option<&'a str>, bundle_id: Option<&'a str>) -> Result<[&'a str; 3], String> {
+    match (url, bundle_id) {
+        (Some(url), None) => {
+            if url.len() > LONGEST_URL || url.chars().any(|char| char.is_control() || char.is_whitespace()) {
+                return Err("The URL must be up to 2,000 characters, without spaces and line breaks.".to_owned());
+            }
+            let parsed = Url::parse(url).map_err(|error| format!("“{url}” is not a URL. {error}"))?;
+            if REFUSED_SCHEMES.contains(&parsed.scheme()) {
+                return Err("Only http, https and the schemes of apps can be opened.".to_owned());
+            }
+            Ok(["openurl", id, url])
+        }
+        (None, Some(bundle_id)) => {
+            // It must not start with a dash, or `simctl` would read an option.
+            let is_known = bundle_id.len() <= 155
+                && bundle_id.starts_with(|char: char| char.is_ascii_alphanumeric())
+                && bundle_id.contains('.')
+                && bundle_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-');
+            if !is_known {
+                return Err(format!("“{bundle_id}” is not a bundle id, such as com.apple.Preferences."));
+            }
+            Ok(["launch", id, bundle_id])
+        }
+        _ => Err("Give either url or bundleId.".to_owned()),
+    }
+}
+
 fn hub_folder(app: &AppHandle) -> Result<PathBuf, String> {
     let data = app.path().app_data_dir().map_err(|error| error.to_string())?;
     Ok(data.join("device-hub"))
@@ -164,6 +221,19 @@ pub async fn device_stop(id: String) -> Result<(), String> {
     .await
 }
 
+/// Opens a URL, or starts an app, in a simulator that runs.
+#[tauri::command]
+pub async fn device_launch(id: String, url: Option<String>, bundle_id: Option<String>) -> Result<(), String> {
+    check(&id)?;
+    blocking(move || {
+        let arguments = opening(&id, url.as_deref(), bundle_id.as_deref())?;
+        simctl(&arguments).map(|_| ()).map_err(|reason| {
+            format!("The simulator did not open it. Check that an app for it is installed. {reason}")
+        })
+    })
+    .await
+}
+
 /// Sends the live picture until `device_close`. Returns the number of the screen.
 #[tauri::command]
 pub async fn device_open(app: AppHandle, id: String, events: FrameChannel) -> Result<u32, String> {
@@ -171,7 +241,12 @@ pub async fn device_open(app: AppHandle, id: String, events: FrameChannel) -> Re
     let folder = hub_folder(&app)?;
     blocking(move || {
         let developer = developer().ok_or("Xcode was not found.")?;
-        screen::open(hub::enter(&folder, &developer)?, &id, events)
+        // Without the answer, Home is only the button, which still leaves apps.
+        let has_home_button = has_home_button(&id).unwrap_or_else(|error| {
+            eprintln!("could not tell whether a simulator has a Home button: {error}");
+            true
+        });
+        screen::open(hub::enter(&folder, &developer)?, &id, has_home_button, events)
     })
     .await
 }
@@ -210,6 +285,34 @@ mod tests {
         assert_eq!(found.iter().map(|device| device.name.as_str()).collect::<Vec<_>>(), ["iPhone 17", "iPad"]);
         assert_eq!((found[0].system.as_str(), found[0].is_on, found[1].is_on), ("iOS 26.5", true, false));
         assert!(read_list("no json").is_err());
+    }
+
+    #[test]
+    fn finds_the_type_of_a_simulator() {
+        let list = r#"{"devicetypes":[{"identifier":"t.iPad","bundlePath":"/x/iPad"},{"identifier":"t.SE","bundlePath":"/x/SE"}],
+            "devices":{"iOS-26-5":[{"udid":"a","deviceTypeIdentifier":"t.SE"}]}}"#;
+        assert_eq!(type_folder(list, "a").as_deref(), Some("/x/SE"));
+        assert_eq!(type_folder(list, "b"), None);
+        assert_eq!(type_folder("no json", "a"), None);
+    }
+
+    #[test]
+    fn opens_only_pages_and_apps() {
+        for url in ["http://localhost:3000/a?b=c", "https://example.com", "myapp://open/1", "prefs:root=General"] {
+            assert_eq!(opening("a", Some(url), None).unwrap(), ["openurl", "a", url]);
+        }
+        let long = format!("https://example.com/{}", "a".repeat(LONGEST_URL));
+        for url in ["file:///etc/passwd", "FILE:///x", "javascript:alert(1)", "data:text/html,x", "about:blank", "no url",
+            "-h", "https://a.com/ b", "https://a.com/\n", "", &long]
+        {
+            assert!(opening("a", Some(url), None).is_err(), "{url}");
+        }
+        assert_eq!(opening("a", None, Some("com.apple.Preferences")).unwrap(), ["launch", "a", "com.apple.Preferences"]);
+        for bundle_id in ["-w.a", "--console", ".a.b", "Preferences", "com.a b", "com.a;rm", "com/a.b", ""] {
+            assert!(opening("a", None, Some(bundle_id)).is_err(), "{bundle_id}");
+        }
+        assert!(opening("a", None, None).is_err());
+        assert!(opening("a", Some("https://a.com"), Some("a.b")).is_err());
     }
 
     #[test]

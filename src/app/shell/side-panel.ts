@@ -56,6 +56,17 @@ export function useSidePanel(side: PanelSide, chat: () => string | undefined = (
     own.value = new Map([...others, [id, next] as const].slice(-MOST_WIDTHS));
   }
 
+  /** Those that got more room for something once. */
+  const widened = new Set<string>();
+
+  /** Once for each chat, and never one whose width the user chose. It never gets narrower. */
+  function widen(to: number) {
+    const id = chat() ?? "";
+    if (own.value.has(id) || widened.has(id) || width.value >= to) return;
+    widened.add(id);
+    setWidth(clampPanelWidth(side, to));
+  }
+
   // A close that just happened should not be undone by a pointer that is still at the edge.
   let closedAt = 0;
   /** Above the center, because it opened only for a pointer at its edge. Stays so until it has left. */
@@ -136,6 +147,7 @@ export function useSidePanel(side: PanelSide, chat: () => string | undefined = (
       open.value = true;
     },
     resize: (next: number) => setWidth(clampPanelWidth(side, next)),
+    widen,
     resetWidth: () => setWidth(DEFAULT_WIDTH[side]),
   };
 }

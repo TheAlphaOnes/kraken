@@ -241,6 +241,7 @@ pub fn run() {
             devices::device_look,
             devices::device_start,
             devices::device_stop,
+            devices::device_launch,
             devices::device_open,
             devices::device_say,
             devices::device_drawn,
