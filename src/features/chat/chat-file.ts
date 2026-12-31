@@ -159,7 +159,8 @@ export async function writeChat(header: Omit<ChatHeader, "subagents">, messages:
 /** Rewrites only the first line, so a chat changes its header without reading its messages. */
 export function replaceHeader(text: string, header: ChatHeader): string {
   const lines = text.split("\n");
-  lines[0] = JSON.stringify({ version: 1, ...header });
+  // What a newer version keeps there stays.
+  lines[0] = JSON.stringify({ version: 1, ...(JSON.parse(lines[0] ?? "") as object), ...header });
   return lines.join("\n");
 }
 

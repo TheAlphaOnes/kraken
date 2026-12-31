@@ -125,12 +125,13 @@ fn scan(path: &Path, name: &str) -> Result<Option<Chat>, String> {
         })
         .map_err(|error| describe("open", name, &error))?;
     let header = header.unwrap_or_default();
+    // What a newer version writes cannot be judged here, so it is left alone and not called damaged.
+    if header.get("version").is_some_and(|version| version.as_u64() != Some(1)) {
+        return Ok(None);
+    }
     let is_header = header["title"].is_string() && header["createdAt"].is_number() && header["updatedAt"].is_number();
     if is_damaged || !is_header {
         return Err(damaged(name));
-    }
-    if header.get("version").is_some_and(|version| version.as_u64() != Some(1)) {
-        return Ok(None);
     }
     let time = |field: &str| header[field].as_f64().unwrap_or_default() as u64;
     let is_planned = !header["goesOnAt"].is_null() || !header["idleRule"].is_null();
@@ -381,15 +382,15 @@ mod tests {
             {"type": "thinking", "text": "deep thought", "startedAt": 1},
         ]});
         json!({"id": "a", "role": "agent", "agent": "Claude", "status": status, "approvals": [], "future": [1],
-            "parts": [
-                {"type": "thinking", "text": "hmm", "startedAt": 1},
-                {"type": "text", "text": "Done."},
-                step("run", json!({"target": "é".repeat(3000)})),
-                step("search", json!({})),
-                step("edit", json!({"language": "diff"})),
-                step("ask", json!({})),
-                {"type": "subagents", "agents": [child]},
-            ]})
+        "parts": [
+            {"type": "thinking", "text": "hmm", "startedAt": 1},
+            {"type": "text", "text": "Done."},
+            step("run", json!({"target": "é".repeat(3000)})),
+            step("search", json!({})),
+            step("edit", json!({"language": "diff"})),
+            step("ask", json!({})),
+            {"type": "subagents", "agents": [child]},
+        ]})
     }
 
     #[test]
@@ -478,7 +479,7 @@ mod tests {
         }
         let mut newer = header();
         newer["version"] = json!(2);
-        let text = folder.write(&[newer, agent("done")]);
+        let text = folder.write(&[newer, agent("done"), json!({"role": "other"})]);
         assert_eq!(tidy(&folder.0, "one", LATER, false).unwrap(), 0);
         assert_eq!(folder.text(), text);
     }

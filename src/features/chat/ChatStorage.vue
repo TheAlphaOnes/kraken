@@ -69,8 +69,8 @@ function confirm() {
       @cancel="asking = false"
     >
       In the chats of <strong>{{ project }}</strong> without activity for {{ days }} days, this removes what commands,
-      reads and searches printed, and what the agents thought. Every message and step stays, with its command or file,
-      and so do edits, plans, questions and attached files. It cannot be undone.
+      reads and searches printed, and what the agents thought. Every message and step stays, with its command or file (a
+      very long command is cut), and so do edits, plans, questions and attached files. It cannot be undone.
     </ConfirmDialog>
   </div>
 </template>
