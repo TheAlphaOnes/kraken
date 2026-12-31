@@ -24,7 +24,6 @@ import CloneRepository from "../features/project/CloneRepository.vue";
 import NewProject from "../features/project/NewProject.vue";
 import PetCat from "../features/pet/PetCat.vue";
 import type { Match } from "../features/project/api";
-import { useMachinesStore } from "../features/machines/machines-store";
 import { useProjectStore } from "../features/project/project-store";
 import { useTaskTerminalsStore } from "../features/terminal/task-terminals-store";
 import { useTerminalsStore } from "../features/terminal/terminals-store";
@@ -208,8 +207,6 @@ const taskTerminals = useTaskTerminalsStore();
 const { requested, shows } = storeToRefs(terminals);
 provide(RUN_COMMAND, terminals.request);
 watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
-const { page: machinePage } = storeToRefs(useMachinesStore());
-watch(machinePage, (page) => page && (activeView.value = "settings"));
 watch(shows, () => (activeView.value = "terminal"));
 watch(requested, (command) => command !== null && (activeView.value = "terminal"));
 

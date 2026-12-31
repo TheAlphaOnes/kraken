@@ -3,7 +3,6 @@ mod downloads;
 mod dropped_files;
 mod key_repeat;
 mod leaving;
-mod machines;
 mod notify;
 mod project;
 mod saving;
@@ -237,20 +236,6 @@ pub fn run() {
             servers::server_sign_in,
             servers::server_cancel_sign_in,
             servers::server_sign_out,
-            machines::machine_list,
-            machines::machine_states,
-            machines::machine_look,
-            machines::machine_add,
-            machines::machine_rename,
-            machines::machine_remove,
-            machines::machine_jobs,
-            machines::machine_stop_job,
-            machines::machine_places,
-            machines::machine_place,
-            machines::machine_leave,
-            machines::machine_send,
-            machines::machine_bring,
-            machines::machine_give,
             web_pages::web_open,
             web_pages::web_show,
             web_pages::web_focus,
@@ -265,9 +250,6 @@ pub fn run() {
         .setup(|app| {
             if let Err(error) = app.state::<project::Projects>().restore(app.handle()) {
                 eprintln!("could not open the projects from last time: {error}");
-            }
-            if let Err(error) = machines::restore(app.handle()) {
-                eprintln!("{error}");
             }
             // The window is built here, not from the config alone, because a
             // download handler can only be attached to a builder.

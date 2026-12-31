@@ -1,5 +1,4 @@
 import { useSettingsStore } from "../../../lib/settings";
-import { useMachinesStore } from "../../machines/machines-store";
 import { terminalApi } from "../../terminal/api";
 import { isOfSubagent, type AgentEvent } from "../conversation";
 import type { Agent, BackgroundTask, Connection, Listener } from "./agent";
@@ -63,8 +62,6 @@ function connect(
   let isClosed = false;
   let isReading = false;
   const home = worktree ? `${project}/` : "";
-  /** An agent on a machine cannot read what is only here. */
-  const give = (path: string) => (worktree ? useMachinesStore().give(worktree, path) : Promise.resolve(path));
 
   /** A reply and a subagent can both need it at the same moment. */
   function open(others: string[], earlier: string | null): Promise<Session> {
@@ -177,7 +174,7 @@ function connect(
   ): AsyncGenerator<AgentEvent> {
     // A new session knows nothing, also after a switch from another agent.
     const isNew = (session === null || isBlank) && resumed === null;
-    const written = await toPrompt(messages, isNew, home, give);
+    const written = await toPrompt(messages, isNew, home);
     const moved = isNew && !written.command ? movedText(messages, worktree ?? project) : "";
     const prompt = {
       ...written,
@@ -201,7 +198,7 @@ function connect(
   async function steer(messages: Parameters<Connection["steer"]>[0]): Promise<boolean> {
     if (!session || !isReading) return false;
     const { id } = session;
-    const prompt = await toPrompt(messages, false, home, give);
+    const prompt = await toPrompt(messages, false, home);
     // The model and the mode of the reply stay.
     return agentApi.steer(id, { ...prompt, model: null, effort: null, mode: null, isRisky: false });
   }
@@ -213,7 +210,7 @@ function connect(
   async function assign(...[messages, assignment]: Parameters<Connection["assign"]>): Promise<void> {
     const { agent, title, earlier: known, others, ...setup } = assignment;
     // One that goes on knows its task. A new one gets what was said in the chat.
-    const prompt = { ...(await toPrompt(messages, known === undefined, home, give)), ...setup };
+    const prompt = { ...(await toPrompt(messages, known === undefined, home)), ...setup };
     if (!session && !opening) isBlank = true;
     const { id } = session ?? (await open(others, earlier));
     await agentApi.assign(id, agent, title, known, prompt);
@@ -222,7 +219,7 @@ function connect(
   async function writeToSubagent(...[messages, subagent, shown]: Parameters<Connection["writeToSubagent"]>) {
     if (!session) return false;
     const { id } = session;
-    const prompt = await toPrompt(messages, false, home, give);
+    const prompt = await toPrompt(messages, false, home);
     // It keeps its own setup.
     return agentApi.writeToSubagent(id, subagent, shown, {
       ...prompt,

@@ -24,9 +24,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// Writing all files of a large repository takes longer.
 pub(super) const LONG_PATIENCE: Duration = Duration::from_secs(120);
 /// Larger files are never copied into the repository.
-pub(super) const LARGEST_FILE: u64 = 10 * 1024 * 1024;
+const LARGEST_FILE: u64 = 10 * 1024 * 1024;
 /// More than this is a folder that `.gitignore` forgot.
-pub(super) const MOST_FILES: usize = 5000;
+const MOST_FILES: usize = 5000;
 const LARGEST_PATCH: usize = 2 * 1024 * 1024;
 const DIFF: [&str; 8] = [
     "--no-renames",
@@ -458,7 +458,7 @@ pub(super) fn last_commit(root: &Path) -> Result<String, String> {
 }
 
 /// The paths that differ between two snapshots.
-pub(super) fn compare(root: &Path, before: &str, after: &str) -> Result<HashMap<String, Kind>, String> {
+fn compare(root: &Path, before: &str, after: &str) -> Result<HashMap<String, Kind>, String> {
     check_tree(before)?;
     check_tree(after)?;
     let args = ["diff-tree", "-r", "-z", "--name-status", "--no-renames", "--relative", "--ignore-submodules", before, after];
