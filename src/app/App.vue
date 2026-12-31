@@ -13,11 +13,13 @@ import {
 } from "vue";
 import { useChangesStore } from "../features/changes/changes-store";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
+import { attachmentFromFile } from "../features/chat/attachments";
 import { useChatsStore } from "../features/chat/chats-store";
 import WorktreesPage from "../features/chat/WorktreesPage.vue";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { useDraftStore } from "../features/chat/composer/draft-store";
 import type { UserMessage } from "../features/chat/conversation";
+import { useDevicesStore } from "../features/devices/devices-store";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { usePublishStore } from "../features/git/publish-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
@@ -126,6 +128,25 @@ function addToMessage(content: UserMessage["content"]) {
   chats.open(chat.value.id);
   activeView.value = "agent";
 }
+
+/** The same for a file, which also needs a chat when the project has none open. */
+function attachToMessage(file: File) {
+  if (!chat.value && openPath.value) chats.create(openPath.value);
+  const id = chat.value?.id;
+  if (!id) return; // The project says why.
+  const { attachments } = drafts.draftOf(id);
+  attachments.value = [...attachments.value, attachmentFromFile(file)];
+  chats.open(id);
+  activeView.value = "agent";
+}
+
+/** The phone of a simulator needs more room than the sidebar has by itself. */
+const SIMULATOR_WIDTH = 420;
+const devices = useDevicesStore();
+watch(
+  () => devices.shown?.id,
+  (id) => id && shell.value?.widenRight(SIMULATOR_WIDTH),
+);
 
 function showChat() {
   activeView.value = "agent";
@@ -349,6 +370,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         @message="addToMessage"
         @chat="showChat"
         @task="openTask"
+        @attach="attachToMessage"
       />
     </template>
   </AppShell>

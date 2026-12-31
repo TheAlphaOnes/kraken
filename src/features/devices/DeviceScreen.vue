@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
-import { ArrowLeft, ArrowsRotate, Grid, Home, Lock } from "reicon-vue";
+import { ArrowLeft, Camera, Grid, Home, Lock, PhoneRotate } from "reicon-vue";
+import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import type { Button as DeviceButton, Device, Say } from "./api";
@@ -10,7 +11,11 @@ import { usageOf } from "./keys";
 
 /** The live picture of one simulator, with the touches and keys that go back to it. */
 const { device, isVisible = true } = defineProps<{ device: Device; isVisible?: boolean }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+  close: [];
+  /** A picture of the screen, for the message box. */
+  picture: [file: File];
+}>();
 
 const store = useDevicesStore();
 const screen = useTemplateRef<HTMLElement>("screen");
@@ -19,7 +24,10 @@ const isInside = shallowRef(false);
 const geometry = computed(() => store.geometry);
 const picture = computed(() => store.picture);
 const problem = computed(() => store.screenProblem);
-const inputProblem = computed(() => store.inputProblem);
+/** Why the last paste or picture did not work. */
+const actionProblem = shallowRef<string | null>(null);
+const inputProblem = computed(() => store.inputProblem ?? actionProblem.value);
+const isTablet = computed(() => device.name.includes("iPad"));
 const isReady = computed(() => store.isReady);
 
 const pictureStyle = computed(() => {
@@ -41,6 +49,25 @@ const isLandscape = computed(() => {
 let activePointer: number | null = null;
 let lastPoint: { x: number; y: number } | null = null;
 const heldKeys = new Set<number>();
+
+/** Less than this, in pixels of the window, would be a tap to iOS and not a drag. */
+const WHEEL_SLOP = 8;
+/** Without a wheel event for this long, the finger lifts. */
+const WHEEL_END = 120;
+/** How far from the edges a drag of the wheel begins, so that it has room to go on. */
+const WHEEL_MARGIN = 0.15;
+/** Places are shares of the upright screen. */
+interface Place {
+  x: number;
+  y: number;
+}
+/** Where the finger of the wheel is, while it is down, and where the pointer is. */
+let finger: Place | null = null;
+let pointer: Place = { x: 0.5, y: 0.5 };
+/** What the wheel moved since the last frame, in pixels of the window. */
+let scrolled = { x: 0, y: 0 };
+let frame = 0;
+let wheelTimer: number | undefined;
 
 let isWatching = false;
 watch(
@@ -65,14 +92,89 @@ function pictureLoaded() {
   store.pictureLoaded();
 }
 
+function placeOf(event: MouseEvent): Place | null {
+  const box = screen.value?.getBoundingClientRect();
+  if (!box || box.width === 0 || box.height === 0) return null;
+  return { x: clamp01((event.clientX - box.left) / box.width), y: clamp01((event.clientY - box.top) / box.height) };
+}
+
 /** A place in the picture, as the frame of the hub holds it. */
 function pointOf(event: PointerEvent) {
-  const box = screen.value?.getBoundingClientRect();
+  const place = placeOf(event);
   const shown = geometry.value;
-  if (!box || !shown || box.width === 0 || box.height === 0) return null;
-  const x = clamp01((event.clientX - box.left) / box.width);
-  const y = clamp01((event.clientY - box.top) / box.height);
-  return hubPoint(x, y, shown.inputOrientation);
+  return place && shown ? hubPoint(place.x, place.y, shown.inputOrientation) : null;
+}
+
+function touch(phase: "begin" | "move" | "end", { x, y }: Place) {
+  const shown = geometry.value;
+  if (shown) send({ kind: "touch", phase, ...hubPoint(x, y, shown.inputOrientation) });
+}
+
+/** One move of the finger for each frame of the window. */
+function follow() {
+  frame = 0;
+  const box = screen.value?.getBoundingClientRect();
+  if (!box || (!finger && Math.hypot(scrolled.x, scrolled.y) < WHEEL_SLOP)) return;
+  const inside = (value: number) => Math.min(1 - WHEEL_MARGIN, Math.max(WHEEL_MARGIN, value));
+  const start = () => ({ x: inside(pointer.x), y: inside(pointer.y) });
+  // The content follows the deltas, so the finger goes the other way.
+  const moved = (from: Place) => ({ x: from.x - scrolled.x / box.width, y: from.y - scrolled.y / box.height });
+  if (!finger) touch("begin", (finger = start()));
+  let next = moved(finger);
+  if (next.x < 0 || next.x > 1 || next.y < 0 || next.y > 1) {
+    touch("end", finger);
+    touch("begin", (finger = start()));
+    next = moved(finger);
+  }
+  scrolled = { x: 0, y: 0 };
+  finger = { x: clamp01(next.x), y: clamp01(next.y) };
+  touch("move", finger);
+}
+
+function endWheel() {
+  window.clearTimeout(wheelTimer);
+  if (frame) {
+    cancelAnimationFrame(frame);
+    follow();
+  }
+  if (finger) touch("end", finger);
+  finger = null;
+  scrolled = { x: 0, y: 0 };
+}
+
+function wheel(event: WheelEvent) {
+  const place = placeOf(event);
+  if (!place || !isReady.value || activePointer !== null) return;
+  // Also tells the spaces of the sidebar that this swipe is not theirs.
+  event.preventDefault();
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+  pointer = place;
+  scrolled = { x: scrolled.x + event.deltaX * unit, y: scrolled.y + event.deltaY * unit };
+  frame ||= requestAnimationFrame(follow);
+  window.clearTimeout(wheelTimer);
+  wheelTimer = window.setTimeout(endWheel, WHEEL_END);
+}
+
+/** The text of the Mac's clipboard, typed into the simulator. */
+async function paste(event: ClipboardEvent) {
+  const text = event.clipboardData?.getData("text/plain");
+  if (!isReady.value) return;
+  actionProblem.value = text ? null : "The clipboard has no text to type.";
+  if (!text) return;
+  try {
+    await store.typeText(text);
+  } catch (reason) {
+    actionProblem.value = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+async function takePicture() {
+  actionProblem.value = null;
+  try {
+    emit("picture", await store.photo());
+  } catch (reason) {
+    actionProblem.value = reason instanceof Error ? reason.message : String(reason);
+  }
 }
 
 function pointerDown(event: PointerEvent) {
@@ -81,6 +183,8 @@ function pointerDown(event: PointerEvent) {
   const point = pointOf(event);
   if (!point) return;
   event.preventDefault();
+  endWheel();
+  actionProblem.value = null;
   activePointer = event.pointerId;
   lastPoint = point;
   screen.value?.focus({ preventScroll: true });
@@ -131,6 +235,11 @@ function keyEvent(event: KeyboardEvent) {
     screen.value?.blur();
     return;
   }
+  // Stays for the app, which makes a paste event of it. The simulator must not hold Command meanwhile.
+  if (event.type === "keydown" && hasMainModifier(event) && event.code === "KeyV") {
+    releaseHeldKeys();
+    return;
+  }
   const usage = usageOf(event.code);
   if (usage === undefined) return;
   event.preventDefault();
@@ -138,8 +247,7 @@ function keyEvent(event: KeyboardEvent) {
   if (event.type === "keydown") {
     heldKeys.add(usage);
     send({ kind: "key", down: true, usage });
-  } else {
-    heldKeys.delete(usage);
+  } else if (heldKeys.delete(usage)) {
     send({ kind: "key", down: false, usage });
   }
 }
@@ -153,6 +261,7 @@ function rotate() {
 }
 
 onBeforeUnmount(() => {
+  endWheel();
   releaseHeldKeys();
   if (isWatching) {
     isWatching = false;
@@ -178,6 +287,7 @@ onBeforeUnmount(() => {
         <div
           v-if="picture && geometry"
           class="stage"
+          :class="{ tablet: isTablet }"
           :style="{ '--width': geometry.width, '--height': geometry.height }"
         >
           <div class="phone" :class="{ sideways: isLandscape }">
@@ -194,6 +304,8 @@ onBeforeUnmount(() => {
               @pointerup="pointerEnd"
               @pointercancel="pointerCancel"
               @lostpointercapture="pointerCancel"
+              @wheel="wheel"
+              @paste.prevent="paste"
               @contextmenu.prevent
               @keydown="keyEvent"
               @keyup="keyEvent"
@@ -212,11 +324,18 @@ onBeforeUnmount(() => {
               @click="press('app_switcher')"
             />
             <IconButton
-              :icon="ArrowsRotate"
+              :icon="PhoneRotate"
               :label="isLandscape ? 'Rotate upright' : 'Rotate to landscape'"
               :disabled="!isReady"
               @mousedown.prevent
               @click="rotate"
+            />
+            <IconButton
+              :icon="Camera"
+              label="Add a picture to the message"
+              :disabled="!isReady"
+              @mousedown.prevent
+              @click="takePicture"
             />
           </div>
         </div>
@@ -275,21 +394,34 @@ onBeforeUnmount(() => {
 
 .stage {
   --screen-w: min(
-    calc(100cqw - 2 * (var(--rail) + var(--gap)) - 2 * var(--bezel)),
+    calc(100cqw - var(--rail) - 2 * var(--gap) - 2 * var(--bezel)),
     calc((100cqh - 2 * var(--bezel)) * var(--width) / var(--height))
   );
   --screen-h: calc(var(--screen-w) * var(--height) / var(--width));
   --corner: calc(min(var(--screen-w), var(--screen-h)) * 0.14);
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--gap);
+  width: 100%;
 }
 
-/* As wide as the rail, so that the phone stands in the middle of the room. */
+/* As wide as the rail when there is room, so that the phone stands in the middle of it. A narrow
+   sidebar takes it away, and the phone gets the room beside the controls. */
 .stage::before {
   content: "";
-  flex: none;
-  width: var(--rail);
+  flex: 0 1 var(--rail);
+}
+
+/* An iPad has a thin even frame, round its corners less, and has its buttons elsewhere. */
+.stage.tablet {
+  --bezel: 7px;
+  --corner: calc(min(var(--screen-w), var(--screen-h)) * 0.04);
+}
+
+.tablet .phone::before,
+.tablet .phone::after {
+  display: none;
 }
 
 /* The body of the phone around the screen: bezel, rounded corners and its buttons. */

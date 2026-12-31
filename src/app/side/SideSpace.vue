@@ -29,6 +29,8 @@ const emit = defineEmits<{
   message: [content: UserMessage["content"]];
   chat: [];
   task: [key: string, chat: string];
+  /** A file for the message box of the open chat. */
+  attach: [file: File];
 }>();
 
 const ChatView = defineAsyncComponent(() => import("../../features/chat/ChatView.vue"));
@@ -183,7 +185,11 @@ async function enlarge() {
     :is-visible="isVisible"
     @chat="emit('chat')"
   />
-  <SimulatorView v-else-if="space.app === 'simulator'" :is-visible="isVisible && shownApp === 'simulator'" />
+  <SimulatorView
+    v-else-if="space.app === 'simulator'"
+    :is-visible="isVisible && shownApp === 'simulator'"
+    @picture="emit('attach', $event)"
+  />
 </template>
 
 <style scoped>

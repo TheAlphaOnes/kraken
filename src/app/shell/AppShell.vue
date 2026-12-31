@@ -66,6 +66,7 @@ defineExpose({
   showRight: () => {
     if (!rightDocked.value) right.toggle();
   },
+  widenRight: right.widen,
 });
 </script>
 
