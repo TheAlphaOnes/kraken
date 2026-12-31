@@ -9,10 +9,7 @@ use std::{
 
 use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::{
-    agents::environment,
-    machines::{self, start},
-};
+use crate::agents::environment;
 
 pub struct Shell {
     program: Option<Program>,
@@ -23,8 +20,6 @@ struct Program {
     killer: Box<dyn ChildKiller + Send + Sync>,
     writer: Sender<Vec<u8>>,
     pid: Option<u32>,
-    /// The machine that it runs on, and its mark there.
-    far: Option<(String, String)>,
 }
 
 /// What the caller reads from a new shell.
@@ -43,21 +38,13 @@ impl Shell {
         self.program.is_none()
     }
 
-    /// In a folder that is on a machine, it is the shell there.
     pub fn spawn(size: PtySize, folder: Option<PathBuf>, places: Vec<(&'static str, PathBuf)>) -> Result<(Self, ShellOutput), String> {
-        let there = folder.as_deref().and_then(|folder| Some((machines::places::of(folder)?, folder)));
         let pair = native_pty_system()
             .openpty(size)
             .map_err(|error| format!("Could not create a terminal: {error}"))?;
 
         // The default program is the user's login shell.
         let mut command = CommandBuilder::new_default_prog();
-        let mut far = None;
-        if let Some((place, folder)) = there {
-            let mark = start::mark()?;
-            command = start::builder(&start::terminal(&place, folder, &mark, None)?);
-            far = Some((place.machine, mark));
-        }
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "KrakenCode");
@@ -90,7 +77,6 @@ impl Shell {
             pid: child.process_id(),
             writer: start_writer(writer),
             master: pair.master,
-            far,
         };
         Ok((Self { program: Some(program) }, ShellOutput { reader, child }))
     }
@@ -125,10 +111,6 @@ impl Drop for Shell {
     fn drop(&mut self) {
         // Fails when the shell has already ended.
         let _ = self.program.as_mut().map(|program| program.killer.kill());
-        // It would go on without this terminal.
-        if let Some((machine, mark)) = self.program.as_ref().and_then(|program| program.far.as_ref()) {
-            start::end(machine, mark);
-        }
     }
 }
 

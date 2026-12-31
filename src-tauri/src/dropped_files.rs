@@ -1,7 +1,7 @@
 //! What the user attaches to a message from outside the project: pictures dropped on the window, and folders. The page gets their paths, but it
 //! may not read files outside the project, so only these can be read here.
 
-use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Mutex};
+use std::{collections::HashSet, fs, path::PathBuf, sync::Mutex};
 
 use tauri::{
     AppHandle, DragDropEvent, Manager, State, Window, WindowEvent, async_runtime::spawn_blocking, ipc::Response,
@@ -18,13 +18,6 @@ pub fn remember(window: &Window, event: &WindowEvent) {
         && let Ok(mut known) = window.state::<DroppedFiles>().0.lock()
     {
         known.extend(paths.iter().cloned());
-    }
-}
-
-impl DroppedFiles {
-    /// Whether the user gave this path to the app.
-    pub fn has(&self, path: &Path) -> bool {
-        self.0.lock().is_ok_and(|known| known.contains(path))
     }
 }
 
@@ -56,10 +49,8 @@ pub async fn dropped_folders(dropped: State<'_, DroppedFiles>, paths: Vec<PathBu
 
 /// Asks for a folder that a message names. The page only gets its path. Nothing after a cancel.
 #[tauri::command]
-pub async fn folder_choose(app: AppHandle, dropped: State<'_, DroppedFiles>) -> Result<Option<PathBuf>, String> {
+pub async fn folder_choose(app: AppHandle) -> Result<Option<PathBuf>, String> {
     let dialog = app.dialog().file().set_title("Attach a folder");
     let choice = spawn_blocking(move || dialog.blocking_pick_folder()).await.map_err(|error| error.to_string())?;
-    let choice = choice.map(|choice| choice.into_path().map_err(|error| error.to_string())).transpose()?;
-    dropped.0.lock().map_err(|error| error.to_string())?.extend(choice.clone());
-    Ok(choice)
+    choice.map(|choice| choice.into_path().map_err(|error| error.to_string())).transpose()
 }

@@ -7,7 +7,7 @@ pub mod added;
 mod antigravity;
 mod app_tasks;
 mod app_tools;
-pub mod bridge;
+mod bridge;
 mod child_files;
 mod claude;
 mod codex;

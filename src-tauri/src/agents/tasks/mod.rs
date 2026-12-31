@@ -347,7 +347,7 @@ impl Tasks {
                 return Leftover::default();
             }
             let open = state.shown.iter().filter(|shown| shown.is_open());
-            let leaders: Vec<_> = open.filter_map(|shown| shown.app.as_ref()).inspect(|app| app.end_there()).map(|app| app.leader).collect();
+            let leaders: Vec<_> = open.filter_map(|shown| Some(shown.app.as_ref()?.leader)).collect();
             (state.has_run_app.then(|| app::session_mark(&state.mark)), leaders)
         };
         // Also what left the group of its task, such as a server that put itself in the background.
