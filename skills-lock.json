@@ -8,6 +8,22 @@
       "source": "TheAlphaOnes/skills",
       "sourceType": "github"
     },
+    "better-auth-best-practices": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "2773c3687f2cf96d659049ebf2d8c86058a33541b09360712df0dc6b1404c403",
+      "installMode": "copy",
+      "skillPath": "better-auth/best-practices/SKILL.md",
+      "source": "better-auth/skills",
+      "sourceType": "github"
+    },
+    "better-auth-security-best-practices": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "36e9710eaa13c61c00bec00a4902fdc6ed829e6de13127238ae57494e93c1d9d",
+      "installMode": "copy",
+      "skillPath": "security/SKILL.md",
+      "source": "better-auth/skills",
+      "sourceType": "github"
+    },
     "coding-guidelines": {
       "commit": "630d598d879d0400c3f960c16eef36457ae44bfd",
       "computedHash": "7d653005c5354d06bc41d8f408e895a2bec7987976e70f487c846d9261e954c1",
@@ -16,12 +32,28 @@
       "source": "TheAlphaOnes/skills",
       "sourceType": "github"
     },
+    "create-auth": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "6f68253a5ab812aa8c9b70c57609aca763093a594e3b07163142e0fa7d64904a",
+      "installMode": "copy",
+      "skillPath": "better-auth/create-auth/SKILL.md",
+      "source": "better-auth/skills",
+      "sourceType": "github"
+    },
     "design-taste-frontend": {
       "commit": "630d598d879d0400c3f960c16eef36457ae44bfd",
       "computedHash": "19b3fe475201c4f769bb9ed29bb45a3d7f58ffeabfaf4eb55ce05834ca72195c",
       "installMode": "copy",
       "skillPath": "design-taste-frontend/SKILL.md",
       "source": "TheAlphaOnes/skills",
+      "sourceType": "github"
+    },
+    "email-and-password-best-practices": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "407c1244202876daa748818ed41dc55afde1b3f7aec48ae3a1f1c8a7ee40465e",
+      "installMode": "copy",
+      "skillPath": "better-auth/emailAndPassword/SKILL.md",
+      "source": "better-auth/skills",
       "sourceType": "github"
     },
     "frontend-design": {
@@ -56,12 +88,28 @@
       "source": "TheAlphaOnes/skills",
       "sourceType": "github"
     },
+    "organization-best-practices": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "e5b1238c3b62c789918fe397ed52787742e50944343de33f459629f29b0fe922",
+      "installMode": "copy",
+      "skillPath": "better-auth/organization/SKILL.md",
+      "source": "better-auth/skills",
+      "sourceType": "github"
+    },
     "speech-to-text": {
       "commit": "bb6d01a079192b619e598414b716d62cc1dd7f14",
       "computedHash": "083c14701ac265f300a9cb078e74e757ad157d151d05de7e0e6d08a9b79ef2ce",
       "installMode": "copy",
       "skillPath": "speech-to-text/SKILL.md",
       "source": "sarvamai/skills",
+      "sourceType": "github"
+    },
+    "two-factor-authentication-best-practices": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "89ca7fde92a69aec2cf7407d29058c5428e17d228e2578c79e0129d128524f38",
+      "installMode": "copy",
+      "skillPath": "better-auth/twoFactor/SKILL.md",
+      "source": "better-auth/skills",
       "sourceType": "github"
     },
     "userinterface-wiki": {
