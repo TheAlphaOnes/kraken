@@ -392,6 +392,8 @@ struct Claude {
     /// The message that arrives piece by piece. It also arrives once more, whole.
     streamed: String,
     has_text: bool,
+    /// It makes room in its memory now.
+    is_summarizing: bool,
     tools: HashMap<String, Tool>,
     todos: TodoList,
     /// The tools of subagents, with the subagent and what an edit changes.
@@ -429,6 +431,7 @@ impl Claude {
             sizes: HashMap::new(),
             streamed: String::new(),
             has_text: false,
+            is_summarizing: false,
             tools: HashMap::new(),
             todos: TodoList::default(),
             inner_tools: HashMap::new(),
@@ -647,6 +650,7 @@ impl Claude {
         if !self.is_running {
             self.is_running = true;
             self.is_stopping = false;
+            self.is_summarizing = false;
             self.has_woken = true;
             self.has_text = false;
             out.emit(Event::Woke);
@@ -973,6 +977,7 @@ impl Protocol for Claude {
     fn prompt(&mut self, prompt: Prompt, out: &mut Output) {
         self.is_running = true;
         self.is_stopping = false;
+        self.is_summarizing = false;
         self.has_text = false;
         self.todos.begin();
         let message = user_message(&prompt, new_id());
@@ -1090,8 +1095,21 @@ impl Protocol for Claude {
             }
             // These also come between two replies.
             "system" if text(message, "/subtype").starts_with("task_") => self.task_message(message, out),
+            "system" if !is_inner && text(message, "/subtype") == "status" => {
+                let on = text(message, "/status") == "compacting";
+                if on == self.is_summarizing {
+                    return;
+                }
+                self.is_summarizing = on;
+                out.emit(Event::Summarizing { on });
+                if !on && text(message, "/compact_result") == "failed" {
+                    let reason = text(message, "/compact_error");
+                    let reason = if reason.is_empty() { "It did not say why." } else { reason };
+                    out.emit(Event::Summarized { problem: Some(reason.to_owned()) });
+                }
+            }
             "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
-                out.emit(Event::Summarized);
+                out.emit(Event::Summarized { problem: None });
                 self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);
             }
             "result" if self.is_running => {
@@ -1453,6 +1471,24 @@ mod tests {
         assert!(receive(&mut claude, ok(&out.messages[0])).messages.is_empty());
         let sent = receive(&mut claude, ok(&out.messages[1])).messages;
         assert_eq!(sent[0]["message"]["content"][0]["text"], "/docs Hi");
+    }
+
+    #[test]
+    fn tells_while_it_summarizes() {
+        let mut claude = Claude::new(Path::new("/app"));
+        claude.prompt(Prompt::default(), &mut Output::default());
+        let status = |status: Value, more: Value| {
+            let mut message = json!({ "type": "system", "subtype": "status", "status": status });
+            message.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            message
+        };
+        assert_eq!(receive(&mut claude, status(json!("requesting"), json!({}))).events, []);
+        assert_eq!(receive(&mut claude, status(json!("compacting"), json!({}))).events, [Event::Summarizing { on: true }]);
+        assert_eq!(receive(&mut claude, status(json!("compacting"), json!({}))).events, []);
+        assert_eq!(receive(&mut claude, status(Value::Null, json!({ "compact_result": "success" }))).events, [Event::Summarizing { on: false }]);
+        receive(&mut claude, status(json!("compacting"), json!({})));
+        let failed = receive(&mut claude, status(Value::Null, json!({ "compact_result": "failed", "compact_error": "Too long" })));
+        assert_eq!(failed.events, [Event::Summarizing { on: false }, Event::Summarized { problem: Some("Too long".to_owned()) }]);
     }
 
     #[test]

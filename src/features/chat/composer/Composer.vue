@@ -110,6 +110,22 @@ watch([() => setup.agent, () => project], () => agents.findSkills(agents.agentOf
   immediate: true,
 });
 
+/** What the agents call it. */
+const SUMMARIZE = "compact";
+const canSummarize = shallowRef(false);
+watch(
+  [() => setup.agent, () => project],
+  async (_now, _before, onCleanup) => {
+    let isOld = false;
+    onCleanup(() => (isOld = true));
+    canSummarize.value = false;
+    // The menu of the commands tells of a problem itself.
+    const commands = await agents.findCommands(agents.agentOf(setup), project).catch(() => []);
+    if (!isOld) canSummarize.value = commands.some(({ id }) => id === SUMMARIZE);
+  },
+  { immediate: true },
+);
+
 const Chip = MentionNode.extend({
   addAttributes() {
     return {
@@ -431,7 +447,9 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
         class="context"
         :agent="agents.agentOf(setup)"
         :context="context"
+        :can-summarize="canSummarize"
         @close="focus"
+        @summarize="emit('send', { command: SUMMARIZE, content: [], attachments: [] })"
         @open-usage="emit('openUsage')"
       />
       <VoiceButton :id="chatId" @used="focus" />

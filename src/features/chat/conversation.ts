@@ -92,6 +92,8 @@ export interface AnswerPart {
 /** From here on, the agent knows only a summary of what was said before. */
 export interface SummarizedPart {
   type: "summarized";
+  /** Why it could not. It still knows all then. */
+  problem?: string;
 }
 
 /** Somebody wrote to a subagent while it worked, and it read that here. */
@@ -210,6 +212,8 @@ export interface AgentMessage {
   limitedUntil?: number;
   /** What the app does before the agent can begin. */
   preparing?: string;
+  /** The agent makes room in its memory, and says nothing meanwhile. */
+  isSummarizing?: boolean;
   /** In milliseconds. Missing in chats from before it was kept. */
   startedAt?: number;
   endedAt?: number;
@@ -251,7 +255,8 @@ export type AgentEvent =
   /** The user gave this work to an agent. */
   | { type: "subagentAssigned"; id: string; agent: string; task: string; provider: string }
   | { type: "subagentSession"; id: string; session: string }
-  /** The agent of the chat made room in its memory. */
+  /** The agent of the chat makes room in its memory, or is done with it. */
+  | { type: "summarizing"; on: boolean }
   | SummarizedPart
   /** Only what is new. */
   | { type: "subagentSetup"; id: string; model?: string; effort?: string }
@@ -347,8 +352,11 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       message.approvals.push(approval);
       return;
     }
+    case "summarizing":
+      message.isSummarizing = event.on || undefined;
+      return;
     case "summarized":
-      message.parts.push({ type: "summarized" });
+      message.parts.push({ type: "summarized", problem: event.problem });
       return;
     case "plan":
       message.plan = event.steps;
@@ -529,6 +537,7 @@ export function hasRunning(message: Message, id?: string): boolean {
 /** Ends what the agent itself did, for any reason. Its subagents go on, and what they ask stays open. */
 export function endReply(message: AgentMessage, now: number): void {
   missAnswers(message);
+  message.isSummarizing = undefined;
   closeParts(message.parts, now);
 }
 
@@ -673,6 +682,7 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** How the loader of a reply moves. Unlike `currentWork`, it does not read the words, which change all the time. */
 export function rhythmOf(message: AgentMessage): Rhythm {
   if (message.approvals.length > 0) return "wait";
+  if (message.isSummarizing) return "work";
   if (subagentsOf(message).some(({ status, isAssigned }) => status === "running" && !isAssigned)) return "work";
   const last = message.parts[message.parts.length - 1];
   if (last?.type === "tool" && last.status === "running") return "work";
@@ -687,6 +697,9 @@ export function currentWork(message: AgentMessage): {
 } {
   const rhythm = rhythmOf(message);
   if (rhythm === "wait") return { label: "Waiting for your answer", detail: "", rhythm };
+  if (message.isSummarizing) {
+    return { label: "Summarizing its memory", detail: "This can take a few minutes. The chat stays as it is.", rhythm };
+  }
   const running = subagentsOf(message).filter(({ status, isAssigned }) => status === "running" && !isAssigned);
   if (running.length > 0) {
     const count = `${running.length} subagent${running.length === 1 ? "" : "s"}`;

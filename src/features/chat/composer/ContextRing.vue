@@ -7,8 +7,13 @@ import type { Context } from "../chats-store";
 import LimitMeter from "../LimitMeter.vue";
 import { usePopup } from "../../../ui/use-popup";
 
-const { agent, context } = defineProps<{ agent: Agent; context?: Context }>();
-const emit = defineEmits<{ close: []; openUsage: [] }>();
+const { agent, context } = defineProps<{
+  agent: Agent;
+  context?: Context;
+  /** The agent has a command for it. */
+  canSummarize: boolean;
+}>();
+const emit = defineEmits<{ close: []; openUsage: []; summarize: [] }>();
 
 const RADIUS = 6.5;
 const LENGTH = 2 * Math.PI * RADIUS;
@@ -72,6 +77,18 @@ function show() {
             <span v-if="percent !== null" class="value">{{ percent }}% used</span>
           </p>
           <p class="note">{{ amount }}</p>
+          <button
+            v-if="own && canSummarize"
+            type="button"
+            class="more"
+            :title="`${agent.name} keeps a summary of what was said, and has room again. The chat stays as it is.`"
+            @click="
+              leave();
+              emit('summarize');
+            "
+          >
+            Summarize to make room
+          </button>
         </section>
         <section v-if="windows.length > 0" class="limits">
           <p class="note">Limits of {{ agent.name }}</p>

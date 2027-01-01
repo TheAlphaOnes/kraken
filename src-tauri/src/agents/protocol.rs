@@ -54,8 +54,13 @@ pub enum Event {
     Approval(Approval),
     /// The agent no longer needs the answer.
     ApprovalEnd { id: String },
-    /// The agent of the chat made room in its memory: of what was said before, it knows a summary.
-    Summarized,
+    /// The agent of the chat makes room in its memory, which can take minutes without a word, or is done with it.
+    Summarizing { on: bool },
+    /// Of what was said before, it knows a summary now. With a problem, it could not make one.
+    Summarized {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
     /// How full the memory of the model is, in tokens. The size can be unknown.
     Context { used: u64, size: Option<u64> },
     /// The limits that changed, not always all.

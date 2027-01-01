@@ -107,7 +107,11 @@ function reply() {
       />
       <AnswerNote v-else-if="block.type === 'answer'" :answer="block" />
       <StepRow v-else-if="block.type === 'summarized'" :icon="Layers" :has-details="false">
-        <template #label>{{ message.agent }} summarized its memory to make room</template>
+        <template #label>{{
+          block.problem
+            ? `${message.agent} could not summarize its memory: ${block.problem}`
+            : `${message.agent} summarized its memory to make room`
+        }}</template>
       </StepRow>
     </template>
 

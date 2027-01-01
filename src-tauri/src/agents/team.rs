@@ -1033,7 +1033,8 @@ impl Team {
             Event::Woke
             | Event::Plan { .. }
             | Event::Resting
-            | Event::Summarized
+            | Event::Summarizing { .. }
+            | Event::Summarized { .. }
             | Event::TakenBack
             | Event::Message { .. }
             | Event::Browser { .. }

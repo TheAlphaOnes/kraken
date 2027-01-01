@@ -586,10 +586,12 @@ impl Codex {
             "item/completed" if text(item, "/type") == "exitedReviewMode" => {
                 self.add_text(text(item, "/id"), text(item, "/review"), out);
             }
+            "item/started" if text(item, "/type") == "contextCompaction" => out.emit(Event::Summarizing { on: true }),
             "item/completed" if text(item, "/type") == "contextCompaction" => {
                 // What comes next is a text of its own.
                 self.text_item = None;
-                out.emit(Event::Summarized);
+                out.emit(Event::Summarizing { on: false });
+                out.emit(Event::Summarized { problem: None });
             }
             "item/started" if text(item, "/clientId") == STEER => {
                 self.text_item = None;
