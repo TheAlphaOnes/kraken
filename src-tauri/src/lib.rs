@@ -8,6 +8,7 @@ mod leaving;
 mod notify;
 mod performance;
 mod project;
+mod reports;
 mod saving;
 mod sealed_page;
 mod servers;
@@ -68,6 +69,9 @@ pub fn run() {
             hello::hello_sign_in,
             hello::hello_cancel,
             hello::hello_sign_out,
+            reports::reports_set,
+            reports::reports_event,
+            reports::reports_crash,
             performance::performance_now,
             performance::performance_history,
             performance::performance_freeze,
@@ -292,6 +296,7 @@ pub fn run() {
             let window = WebviewWindowBuilder::from_config(app, &config)?.on_download(downloads::handler()).build()?;
             window_controls::show_at_last(window);
             performance::watch(app.handle());
+            reports::install(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

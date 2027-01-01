@@ -21,12 +21,8 @@ logs
 # Who said hello, kept by the server
 data/
 
-# Prisma Client, made by `prisma generate`
-generated/
-
 # Local env files
 .env
 .env.*
 !.env.example
 
-/generated/prisma

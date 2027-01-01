@@ -34,7 +34,7 @@ const SITE: Option<&str> = option_env!("KRAKEN_SITE_URL");
 const CLIENT_ID: &str = "krakencode-desktop";
 const GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 /// In the keychain of the system, next to the values of the tool servers.
-const PLACE: &str = "krakencode account";
+pub(crate) const ACCOUNT_PLACE: &str = "krakencode account";
 /// How long the user may take in the browser, when the website does not say.
 const SIGN_IN_TIME: Duration = Duration::from_secs(30 * 60);
 /// The page shows the code while the browser asks the user to approve it.
@@ -222,7 +222,7 @@ pub fn hello_read(app: AppHandle) -> Result<Hello, String> {
     };
     // Without a session in the keychain, an old name and email mean nothing.
     let person = match person {
-        Some(_) if !vault::read(PLACE)?.get("token").is_some_and(|token| !token.is_empty()) => None,
+        Some(_) if !vault::read(ACCOUNT_PLACE)?.get("token").is_some_and(|token| !token.is_empty()) => None,
         other => other,
     };
     Ok(Hello { can_sign_in: SITE.is_some(), person })
@@ -246,7 +246,7 @@ pub async fn hello_sign_in(app: AppHandle, turns: State<'_, SignIns>) -> Result<
             show,
             is_wanted,
         )?;
-        vault::write(PLACE, &Values::from([("token".to_owned(), token)]))?;
+        vault::write(ACCOUNT_PLACE, &Values::from([("token".to_owned(), token)]))?;
         let text = serde_json::to_string(&person).map_err(|error| error.to_string())?;
         let path = file(&app)?;
         fs::create_dir_all(path.parent().unwrap_or(&path)).and_then(|()| saving::write(&path, &text)).map_err(|error| format!("Could not keep who you are: {error}"))?;
@@ -263,7 +263,7 @@ pub fn hello_cancel(turns: State<'_, SignIns>) {
 /// Ends the session on the website and forgets it on this computer.
 #[tauri::command]
 pub fn hello_sign_out(app: AppHandle) -> Result<(), String> {
-    let token = vault::read(PLACE)?.get("token").cloned().unwrap_or_default();
+    let token = vault::read(ACCOUNT_PLACE)?.get("token").cloned().unwrap_or_default();
     if !token.is_empty() {
         if let Some(site) = SITE {
             let headers = vec![
@@ -277,7 +277,7 @@ pub fn hello_sign_out(app: AppHandle) -> Result<(), String> {
             }
         }
     }
-    vault::remove(PLACE)?;
+    vault::remove(ACCOUNT_PLACE)?;
     match fs::remove_file(file(&app)?) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(format!("Could not sign out: {error}")),
         _ => Ok(()),

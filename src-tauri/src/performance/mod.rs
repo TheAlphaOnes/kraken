@@ -16,6 +16,7 @@ use tauri::{AppHandle, Manager, async_runtime::spawn_blocking};
 
 use crate::agents::Agents;
 use history::{History, Minute, Minutes};
+pub use history::Summary;
 pub use processes::Program;
 use processes::{Look, Looker};
 
@@ -146,4 +147,11 @@ pub async fn performance_forget(app: AppHandle) -> Result<(), String> {
         history::forget(&folder(&app)?)
     })
     .await
+}
+
+/// A short look at the minute that is going on, for the reports that the user allows.
+pub fn summary(app: &AppHandle) -> Option<Summary> {
+    let performance = app.state::<Performance>();
+    let state = performance.state();
+    state.minutes.current().map(|minute| minute.summary())
 }

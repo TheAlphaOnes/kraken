@@ -41,6 +41,7 @@ import { useVoiceStore } from "../features/voice/voice-store";
 import { useWebStore } from "../features/web/web-store";
 import { onNotificationOpened } from "../lib/notify";
 import { hasMainModifier, isMac } from "../lib/platform";
+import { reportEvent, setReports, watchReports } from "../lib/reports";
 import { useSettingsStore } from "../lib/settings";
 import { isBeside } from "../ui/beside";
 import WelcomeBanner from "../ui/WelcomeBanner.vue";
@@ -108,6 +109,16 @@ const hello = useHelloStore();
 const isSplashGone = shallowRef(false);
 void hello.load();
 const { cat, sizesSidebarPerChat } = storeToRefs(useSettingsStore());
+// Reports for improvements: only what the user leaves on goes out. Never code, chats or projects.
+const settings = useSettingsStore();
+watchReports();
+watch(
+  () => [settings.sendUsage, settings.sendCrashReports, settings.sendPerformanceReports] as const,
+  ([usage, crash, performance]) => setReports(usage, crash, performance),
+  { immediate: true },
+);
+reportEvent("app_open", { view: activeView.value });
+watch(activeView, (view) => reportEvent("view_open", { view }));
 const catMood = computed(() => {
   if (!chat.value) return "rests";
   return chats.isWaiting(chat.value) ? "asks" : chat.value.isWorking ? "works" : "rests";

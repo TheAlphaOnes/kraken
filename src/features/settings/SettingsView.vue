@@ -114,6 +114,18 @@ const ROWS = {
   },
   hello: { title: "Google account", description: "So that we know who uses KrakenCode. We get your name and email." },
   splash: { title: "Splash screen", description: "Shows the animated kraken while the app opens." },
+  sendUsage: {
+    title: "Send usage data",
+    description: "That the app opens and which views you open. Never your code, chats or projects.",
+  },
+  sendCrashReports: {
+    title: "Send crash reports",
+    description: "What broke the app, with the message and where it happened, so I can fix it.",
+  },
+  sendPerformanceReports: {
+    title: "Send performance reports",
+    description: "Memory, processor and freezes every ten minutes. Numbers only, never what you do.",
+  },
 };
 
 const SEND_KEYS = [
@@ -179,6 +191,9 @@ const shown = computed(() => ({
   splash: showsRow("splash", "App"),
   hello: (hello.canSignIn || hello.person !== null) && showsRow("hello", "App Sign in Sign out"),
   updates: matches("App", "Updates", "Newer version", "What is new", "Download", "Release"),
+  sendUsage: showsRow("sendUsage", "Improve KrakenCode Reports Telemetry Privacy"),
+  sendCrashReports: showsRow("sendCrashReports", "Improve KrakenCode Reports Crash Breaking"),
+  sendPerformanceReports: showsRow("sendPerformanceReports", "Improve KrakenCode Reports Performance"),
 }));
 const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)));
 const shortcutGroups = computed(() =>
@@ -197,7 +212,15 @@ const on = (id: PageId) => isSearching.value || page.value === id;
 const has = computed<Record<PageId, boolean>>(() => {
   const { value: is } = shown;
   return {
-    general: is.updates || is.hello || is.splash || is.restart || is.credits,
+    general:
+      is.updates ||
+      is.hello ||
+      is.splash ||
+      is.restart ||
+      is.credits ||
+      is.sendUsage ||
+      is.sendCrashReports ||
+      is.sendPerformanceReports,
     look: is.theme || is.scale || is.motion || is.cat,
     agents: is.agents || is.architecture || is.simulator || is.goesOn,
     chats: is.send || is.place || is.sidebar || is.archive || is.merged || is.storage,
@@ -345,6 +368,24 @@ function restart() {
                 description="Closes the app and opens it again."
               >
                 <Button @click="restart">Restart</Button>
+              </SettingRow>
+            </div>
+          </section>
+
+          <section
+            v-if="on('general') && (shown.sendUsage || shown.sendCrashReports || shown.sendPerformanceReports)"
+            class="section"
+          >
+            <h2 class="section-title">Improve KrakenCode</h2>
+            <div class="card">
+              <SettingRow v-if="shown.sendUsage" v-bind="ROWS.sendUsage">
+                <Switch v-model="settings.sendUsage" :aria-label="ROWS.sendUsage.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.sendCrashReports" v-bind="ROWS.sendCrashReports">
+                <Switch v-model="settings.sendCrashReports" :aria-label="ROWS.sendCrashReports.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.sendPerformanceReports" v-bind="ROWS.sendPerformanceReports">
+                <Switch v-model="settings.sendPerformanceReports" :aria-label="ROWS.sendPerformanceReports.title" />
               </SettingRow>
             </div>
           </section>

@@ -106,6 +106,12 @@ export interface Settings {
   animations: boolean;
   /** Asks GitHub now and then for a newer version of the app. */
   looksForUpdates: boolean;
+  /** Sends breaking reports to the website, so the app can get better. Never code, chats or projects. */
+  sendCrashReports: boolean;
+  /** Sends memory, processor and freeze measurements every ten minutes. */
+  sendPerformanceReports: boolean;
+  /** Sends basic usage: that the app opened and which views opened. */
+  sendUsage: boolean;
   /** The version that the user does not want to hear about. */
   skippedUpdate: string;
   /** Shows the animated kraken while the app opens. */
@@ -154,6 +160,9 @@ const DEFAULTS: Settings = {
   theme: "Kraken",
   animations: true,
   looksForUpdates: true,
+  sendCrashReports: true,
+  sendPerformanceReports: true,
+  sendUsage: true,
   skippedUpdate: "",
   splash: true,
   cat: true,
@@ -209,6 +218,9 @@ function load(): Settings {
     theme: typeof saved.theme === "string" ? saved.theme : DEFAULTS.theme,
     animations: asBoolean(saved.animations, DEFAULTS.animations),
     looksForUpdates: asBoolean(saved.looksForUpdates, DEFAULTS.looksForUpdates),
+    sendCrashReports: asBoolean(saved.sendCrashReports, DEFAULTS.sendCrashReports),
+    sendPerformanceReports: asBoolean(saved.sendPerformanceReports, DEFAULTS.sendPerformanceReports),
+    sendUsage: asBoolean(saved.sendUsage, DEFAULTS.sendUsage),
     skippedUpdate: typeof saved.skippedUpdate === "string" ? saved.skippedUpdate : DEFAULTS.skippedUpdate,
     splash: asBoolean(saved.splash, DEFAULTS.splash),
     cat: asBoolean(saved.cat, DEFAULTS.cat),

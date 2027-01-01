@@ -31,16 +31,22 @@ const shownCode = computed(() => {
     <div class="drag" data-tauri-drag-region />
     <div class="words">
       <span class="gem" :style="{ maskImage: `url(&quot;${gem}&quot;)` }" aria-hidden="true" />
-      <h1 id="hello-title" class="title">Nice to meet you</h1>
-      <p class="text">We just want to know who uses KrakenCode, not collect your precious data.</p>
+      <h1 id="hello-title" class="title">Hi, I'm Vishnu.</h1>
+      <p class="text">
+        You know me from KrakenCode, and I'd really like to know you too. If you're up for it, sign in below.
+      </p>
       <dl class="facts">
         <div>
-          <dt>We get</dt>
-          <dd>Your name and email address, once, from Google</dd>
+          <dt>From Google</dt>
+          <dd>Your name and email address, once, when you sign in</dd>
         </div>
         <div>
-          <dt>We never get</dt>
-          <dd>Your code, your chats, your projects or what you do here</dd>
+          <dt>For improvements</dt>
+          <dd>Crash, performance and basic usage reports, if you leave them on in the settings</dd>
+        </div>
+        <div>
+          <dt>Never</dt>
+          <dd>Your code, your chats, your projects, or what you do in them</dd>
         </div>
       </dl>
       <div v-if="hello.isSigningIn" class="device" aria-live="polite">
@@ -63,7 +69,9 @@ const shownCode = computed(() => {
         </template>
       </div>
       <p v-if="hello.problem" class="problem" role="alert">{{ hello.problem }}</p>
-      <p v-else class="note">KrakenCode works the same without it. You can change this in the settings.</p>
+      <p v-else class="note">
+        KrakenCode works just the same without signing in, and you can change this in the settings anytime.
+      </p>
     </div>
   </dialog>
 </template>

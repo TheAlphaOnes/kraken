@@ -1,8 +1,9 @@
 import { betterAuth } from 'better-auth'
-import { prismaAdapter } from '@better-auth/prisma-adapter'
+import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { bearer } from 'better-auth/plugins/bearer'
 import { deviceAuthorization } from 'better-auth/plugins/device-authorization'
-import { prisma } from './prisma'
+import { db } from '../server/database/client'
+import * as authSchema from '../server/database/auth-schema'
 
 /** The id that KrakenCode app sends as its client id when it asks to sign in. */
 export const APP_CLIENT_ID = 'krakencode-desktop'
@@ -17,7 +18,7 @@ if (!googleClientId || !googleClientSecret) {
 /** Google is the only way in. There is no email and password. */
 export const auth = betterAuth({
   appName: 'KrakenCode',
-  database: prismaAdapter(prisma, { provider: 'postgresql' }),
+  database: drizzleAdapter(db, { provider: 'pg', schema: authSchema }),
   socialProviders: {
     google: {
       clientId: googleClientId,

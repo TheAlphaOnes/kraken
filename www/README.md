@@ -1,34 +1,35 @@
 # Website and team server
 
-Nuxt 4 app. The public website will be built here. It serves the accounts of the website and of the KrakenCode app with Better Auth (Google sign-in only).
+Nuxt 4 app. The public website will be built here. It serves the accounts of the website and of the KrakenCode app with Better Auth (Google sign-in only), and keeps the reports that the app sends for improvements.
 
 ## Run
 
 ```sh
 pnpm install
 cp .env.example .env            # fill it in
-pnpm prisma migrate deploy      # use `pnpm prisma migrate dev` in development
+pnpm exec drizzle-kit migrate   # applies ./drizzle to DATABASE_URL
 pnpm dev                        # http://localhost:3000
 pnpm build
 pnpm start                      # node --env-file-if-exists=.env .output/server/index.mjs
 ```
 
-`www/.env` is not committed. A temporary Prisma Postgres database comes from `npx create-db@latest --env .env`; claim it for free before its deletion time if it should stay.
+`www/.env` is not committed. `DATABASE_URL` is the direct connection, used by migrations; `DATABASE_URL_POOLED` is used at runtime when set, else `DATABASE_URL`.
 
 ## Accounts (Better Auth)
 
-- `lib/auth.ts` is the Better Auth config: Prisma adapter on Postgres and Google, the only way to sign in (no email and password). `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` come from the environment; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are required.
+- `lib/auth.ts` is the Better Auth config: Drizzle ORM on Postgres and Google, the only way to sign in (no email and password). `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` come from the environment; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are required.
 - `server/api/auth/[...all].ts` mounts every Better Auth route under `/api/auth`.
 - `lib/auth-client.ts` is the Vue client for pages (`signIn`, `signOut`, `useSession`, and `device` for the device authorization plugin).
 - `app/pages/index.vue` is the home page: one button, Continue with Google, then who is signed in with Sign out. A failed or cancelled sign-in comes back to `/?error=...` and says so there.
 - `app/pages/device.vue` is `/device`, where the KrakenCode app is approved: the user signs in with Google, checks the code shown in the app, and chooses Approve or Deny.
-- `lib/prisma.ts` holds the one Prisma client. At runtime it uses `DATABASE_URL_POOLED` when set, else `DATABASE_URL`. Migrations use `DATABASE_URL` (`prisma7.config.ts`). This is Prisma 7 because Better Auth's Prisma adapter does not support Prisma 8 yet.
+- `server/database/client.ts` holds the one `pg` pool and the Drizzle client. Auth tables live in `server/database/auth-schema.ts`, app tables in `server/database/schema.ts`, and the SQL migrations in `drizzle/`.
 
-After changing the features or plugins of Better Auth, make the schema again and migrate:
+After changing the features or plugins of Better Auth, make the auth tables again:
 
 ```sh
-pnpm dlx auth@latest generate --config lib/auth.ts --output prisma/schema.prisma
-pnpm prisma migrate dev --name <change>
+pnpm dlx auth@latest generate --config lib/auth.ts --adapter drizzle --dialect postgresql --output server/database/auth-schema.ts
+pnpm exec drizzle-kit generate
+pnpm exec drizzle-kit migrate
 ```
 
 ## Signing in from the KrakenCode app
@@ -42,3 +43,13 @@ The app uses the OAuth 2.0 Device Authorization Grant of Better Auth, so it neve
 Only `krakencode-desktop` may ask for a device code (`APP_CLIENT_ID` and `validateClient` in `lib/auth.ts`). The app is built with `KRAKEN_SITE_URL` set to this server's address, such as `http://localhost:3000` for local development.
 
 Google sign-in needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of a "Web application" OAuth client whose authorized redirect URIs include `http://localhost:3000/api/auth/callback/google` (and the production address when deployed).
+
+## Reports for improvements
+
+The app sends only what the user leaves on (Settings -> Improve KrakenCode), never code, chats or projects. A report may carry `Authorization: Bearer <session token>` so it can name the account; without a good token it is kept without a user.
+
+- `POST /api/app/usage` with `{ deviceId, appVersion, platform, events: [{ name, props? }] }` (1 to 50 events) keeps `usage_event` rows.
+- `POST /api/app/crash` with `{ deviceId, appVersion, platform, source: "frontend" | "rust", message, stack? }` keeps a `crash_report` row.
+- `POST /api/app/performance` with `{ deviceId, appVersion, platform, memoryMb?, peakMemoryMb?, cpuPercent?, freezes?, longestFreezeMs?, agents?, startMs? }` keeps a `performance_report` row.
+
+Their shapes and lengths are checked in `server/utils/report-fields.ts`; a bad body gets 400. The user of the session comes from `userIdOf` in `server/utils/session-user.ts`.

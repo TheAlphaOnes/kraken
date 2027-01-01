@@ -84,6 +84,34 @@ impl Minutes {
     }
 }
 
+/// A short look at the minute that is going on, for the reports that the user allows.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub memory_mb: f64,
+    pub peak_memory_mb: f64,
+    pub cpu_percent: f64,
+    pub freezes: u32,
+    pub longest_freeze_ms: u32,
+    pub agents: u32,
+    pub start_ms: Option<u32>,
+}
+
+impl Minute {
+    pub fn summary(&self) -> Summary {
+        const MB: f64 = 1024.0 * 1024.0;
+        Summary {
+            memory_mb: (self.memory.iter().sum::<u64>() as f64 / MB * 100.0).round() / 100.0,
+            peak_memory_mb: (self.peak as f64 / MB * 100.0).round() / 100.0,
+            cpu_percent: (self.cpu.iter().sum::<f64>() * 100.0).round() / 100.0,
+            freezes: self.freezes,
+            longest_freeze_ms: self.longest,
+            agents: self.agents,
+            start_ms: self.started,
+        }
+    }
+}
+
 /// A part of the range. Without `minutes`, the app was closed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Point {
