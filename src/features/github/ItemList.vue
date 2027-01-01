@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Magnifier } from "reicon-vue";
+import { CheckCircle, Magnifier } from "reicon-vue";
 import { shortAge } from "../../lib/age";
 import { hasMainModifier, shortcutLabel } from "../../lib/platform";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
+import { inGroups } from "../../ui/list-groups";
+import RowSkeleton from "../../ui/RowSkeleton.vue";
 import type { ItemKind, Which } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
 import { baseName, useProjectStore } from "../project/project-store";
+import { WORK_LABELS, workOf } from "./begin-chat";
 import ItemMark from "./ItemMark.vue";
 import { WHICH, useItemsStore, type ProjectItem } from "./items-store";
 
@@ -28,7 +31,7 @@ const list = useTemplateRef<HTMLElement>("list");
 
 const which = shallowRef<Which>("mine");
 const WHYS = {
-  review: { text: "Asks for your review", tone: "" },
+  review: { text: "Asks for your review", tone: "good" },
   failed: { text: "Checks failed", tone: "bad" },
   conflicts: { text: "Has conflicts", tone: "warn" },
   changes: { text: "Changes requested", tone: "warn" },
@@ -37,13 +40,23 @@ const WHYS = {
 const nameOf = (path: string) => projects.projects.find((project) => project.path === path)?.name ?? baseName(path);
 const found = computed(() => store.listOf(kind, which.value));
 const query = shallowRef("");
+/** Pull requests that have to do with the user stand in the order of what they need, all others by project. */
+const isSorted = computed(() => kind === "pullRequest" && which.value === "mine");
+const NEEDS = ["Needs you", "Going on", "Drafts"] as const;
+function groupOf({ why, state, project }: ProjectItem): string {
+  if (!isSorted.value) return nameOf(project);
+  return NEEDS[why ? 0 : state === "draft" ? 2 : 1];
+}
 const rows = computed(() => {
   const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
-  return found.value.items.filter(({ title, number, author, labels, project }) => {
+  const matching = found.value.items.filter(({ title, number, author, labels, project }) => {
     const text = `${title} #${number} ${author} ${labels.join(" ")} ${nameOf(project)}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
+  const all = matching.map((item) => ({ ...item, group: groupOf(item) }));
+  return isSorted.value ? NEEDS.flatMap((need) => all.filter(({ group }) => group === need)) : all;
 });
+const groups = computed(() => inGroups(rows.value));
 
 /** An address and not a position, because answers that come later add rows above it. */
 const activeUrl = shallowRef("");
@@ -57,7 +70,7 @@ watch([query, which], () => (activeUrl.value = ""));
 watch(
   activeIndex,
   (index) => {
-    // The first one also shows the name of its project.
+    // The first one also shows the name of its group.
     if (index === 0) list.value?.scrollTo({ top: 0 });
     else list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   },
@@ -127,29 +140,46 @@ onActivated(() => {
 
     <!-- Pressing the mouse here must not take the focus out of the search. -->
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Found" @mousedown.prevent>
-      <template v-for="(row, i) in rows" :key="row.url">
-        <p v-if="row.project !== rows[i - 1]?.project" class="project" role="presentation">{{ nameOf(row.project) }}</p>
+      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
+        <p class="group-name" role="presentation">
+          {{ group.title }} <span class="count">{{ group.rows.length }}</span>
+        </p>
         <div
-          :id="`${id}-${i}`"
-          class="entry"
-          :class="{ active: i === activeIndex }"
+          v-for="{ row, index } in group.rows"
+          :id="`${id}-${index}`"
+          :key="row.url"
+          class="entry rich"
+          :class="{ active: index === activeIndex }"
           role="option"
-          :aria-selected="i === activeIndex"
+          :aria-selected="index === activeIndex"
           :title="row.title"
           @mousemove="activeUrl = row.url"
           @click="emit('show', row)"
         >
           <ItemMark :item="row" />
-          <span class="title">{{ row.title }}</span>
-          <span v-if="row.why" class="about" :class="WHYS[row.why].tone">{{ WHYS[row.why].text }}</span>
-          <span v-else-if="row.state === 'draft'" class="about">Draft</span>
-          <span v-else-if="row.labels.length > 0" class="about">{{ row.labels.slice(0, 2).join(", ") }}</span>
-          <span class="number">#{{ row.number }}</span>
-          <span class="age">{{ isOpening(row) ? "Opening…" : shortAge(Date.parse(row.updatedAt), Date.now()) }}</span>
+          <span class="lines">
+            <span class="title">{{ row.title }}</span>
+            <span class="second">
+              <span v-if="row.why" :class="WHYS[row.why].tone">{{ WHYS[row.why].text }}</span>
+              <span v-if="isSorted" class="long">{{ nameOf(row.project) }}</span>
+              <span class="number">#{{ row.number }}</span>
+              <span v-if="row.author" class="long">{{ row.author }}</span>
+              <span v-for="label in row.labels.slice(0, 3)" :key="label" class="tag">{{ label }}</span>
+            </span>
+          </span>
+          <span class="end">
+            <button type="button" class="go" tabindex="-1" :disabled="isOpening(row)" @click.stop="emit('begin', row)">
+              {{ isOpening(row) ? "Opening…" : WORK_LABELS[workOf(row)] }}
+            </button>
+            <span class="age">{{ shortAge(Date.parse(row.updatedAt), Date.now()) }}</span>
+          </span>
         </div>
-      </template>
-      <p v-if="found.isLooking && rows.length === 0" class="note" role="status">Asking GitHub…</p>
-      <p v-else-if="rows.length === 0" class="note">{{ emptyText }}</p>
+      </div>
+      <RowSkeleton v-if="found.isLooking && rows.length === 0" label="Asking GitHub" />
+      <div v-else-if="rows.length === 0 && found.problems.length === 0" class="nothing">
+        <CheckCircle :size="24" aria-hidden="true" />
+        <p>{{ emptyText }}</p>
+      </div>
       <p v-for="text in found.problems" :key="text" class="note problem">{{ text }}</p>
     </div>
 
@@ -168,6 +198,7 @@ onActivated(() => {
 </template>
 
 <style scoped src="../../ui/list-page.css"></style>
+<style scoped src="../../ui/rich-rows.css"></style>
 <style scoped>
 .page {
   width: 100%;
@@ -187,47 +218,7 @@ onActivated(() => {
   min-width: 0;
 }
 
-.project {
-  margin: 0;
-  padding: var(--space-4) var(--space-3) var(--space-1);
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.project:first-child {
-  padding-top: var(--space-2);
-}
-
-.about,
 .number {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.about {
-  max-width: 30%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.about.bad {
-  color: var(--text-danger);
-}
-
-.about.warn {
-  color: var(--text-warning);
-}
-
-.number {
-  min-width: 40px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.age {
-  min-width: 28px;
-  text-align: right;
 }
 </style>

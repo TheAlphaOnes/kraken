@@ -1,12 +1,23 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Magnifier } from "reicon-vue";
-import { shortAge } from "../../lib/age";
+import { CheckCircle, Magnifier } from "reicon-vue";
+import { dayGroup, formatDuration, shortAge } from "../../lib/age";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
+import { inGroups } from "../../ui/list-groups";
+import RowSkeleton from "../../ui/RowSkeleton.vue";
 import { useGithubStore } from "../git/github-store";
 import { baseName, useProjectStore } from "../project/project-store";
 import RunMark from "./RunMark.vue";
-import { WHICH_RUNS, isActive, isOf, noRunsText, useRunsStore, type ProjectRun, type WhichRuns } from "./runs-store";
+import {
+  RUN_STATES,
+  WHICH_RUNS,
+  isActive,
+  isOf,
+  noRunsText,
+  useRunsStore,
+  type ProjectRun,
+  type WhichRuns,
+} from "./runs-store";
 import { useLive } from "./use-live";
 
 /** The last runs of GitHub Actions in all projects. */
@@ -34,13 +45,28 @@ const problems = computed(
         .filter(Boolean),
     ),
 );
+/** What changes by itself stands first, the rest by day. */
+const RUNNING = "Running now";
+const tookOf = ({ startedAt, updatedAt }: ProjectRun) =>
+  formatDuration(Math.max(0, Math.round((Date.parse(updatedAt) - Date.parse(startedAt)) / 1000)));
 const rows = computed(() => {
   const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
-  return all.value.filter((run) => {
+  const matching = all.value.filter((run) => {
     const text = `${run.title} #${run.number} ${run.workflow} ${run.branch} ${nameOf(run.project)}`.toLowerCase();
     return isOf(which.value, run) && words.every((word) => text.includes(word));
   });
+  const now = Date.now();
+  return matching
+    .map((run) => ({
+      ...run,
+      group: isActive(run) || run.state === "waiting" ? RUNNING : dayGroup(Date.parse(run.startedAt), now),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.group === RUNNING) - Number(a.group === RUNNING) || Date.parse(b.startedAt) - Date.parse(a.startedAt),
+    );
 });
+const groups = computed(() => inGroups(rows.value));
 
 /** An address and not a position, because answers that come later add rows above it. */
 const activeUrl = shallowRef("");
@@ -54,7 +80,7 @@ watch([query, which], () => (activeUrl.value = ""));
 watch(
   activeIndex,
   (index) => {
-    // The first one also shows the name of its project.
+    // The first one also shows the name of its group.
     if (index === 0) list.value?.scrollTo({ top: 0 });
     else list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
   },
@@ -118,29 +144,42 @@ onActivated(() => {
 
     <!-- Pressing the mouse here must not take the focus out of the search. -->
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Runs" @mousedown.prevent>
-      <template v-for="(row, i) in rows" :key="row.url">
-        <p v-if="row.project !== rows[i - 1]?.project" class="project" role="presentation">{{ nameOf(row.project) }}</p>
+      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
+        <p class="group-name" role="presentation">
+          {{ group.title }} <span class="count">{{ group.rows.length }}</span>
+        </p>
         <div
-          :id="`${id}-${i}`"
-          class="entry"
-          :class="{ active: i === activeIndex }"
+          v-for="{ row, index } in group.rows"
+          :id="`${id}-${index}`"
+          :key="row.url"
+          class="entry rich"
+          :class="{ active: index === activeIndex }"
           role="option"
-          :aria-selected="i === activeIndex"
+          :aria-selected="index === activeIndex"
           :title="row.title"
           @mousemove="activeUrl = row.url"
           @click="emit('show', row)"
         >
           <RunMark :state="row.state" />
-          <span class="title">{{ row.title }}</span>
-          <span class="about">{{ row.workflow }} on {{ row.branch }}</span>
-          <span class="number">#{{ row.number }}</span>
+          <span class="lines">
+            <span class="title">{{ row.title }}</span>
+            <span class="second">
+              <span v-if="row.state === 'failed'" class="bad">Failed</span>
+              <span v-else-if="row.state === 'waiting'" class="warn">{{ RUN_STATES.waiting }}</span>
+              <span class="long">{{ nameOf(row.project) }}</span>
+              <span class="long">{{ row.workflow }} #{{ row.number }}</span>
+              <span class="tag long">{{ row.branch }}</span>
+            </span>
+          </span>
+          <span v-if="!isActive(row) && row.state !== 'waiting'" class="took">{{ tookOf(row) }}</span>
           <span class="age">{{ shortAge(Date.parse(row.startedAt), Date.now()) }}</span>
         </div>
-      </template>
-      <p v-if="isLooking && rows.length === 0" class="note" role="status">Asking GitHub…</p>
-      <p v-else-if="rows.length === 0" class="note">
-        {{ query.trim() ? `Nothing matches “${query.trim()}”.` : noRunsText(which) }}
-      </p>
+      </div>
+      <RowSkeleton v-if="isLooking && rows.length === 0" label="Asking GitHub" />
+      <div v-else-if="rows.length === 0 && problems.size === 0" class="nothing">
+        <CheckCircle :size="24" aria-hidden="true" />
+        <p>{{ query.trim() ? `Nothing matches “${query.trim()}”.` : noRunsText(which) }}</p>
+      </div>
       <p v-for="text in problems" :key="text" class="note problem">{{ text }}</p>
     </div>
 
@@ -156,6 +195,7 @@ onActivated(() => {
 </template>
 
 <style scoped src="../../ui/list-page.css"></style>
+<style scoped src="../../ui/rich-rows.css"></style>
 <style scoped>
 .page {
   width: 100%;
@@ -175,35 +215,11 @@ onActivated(() => {
   min-width: 0;
 }
 
-.project {
-  margin: 0;
-  padding: var(--space-4) var(--space-3) var(--space-1);
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.project:first-child {
-  padding-top: var(--space-2);
-}
-
-.about,
-.number {
+.took {
   flex: none;
   color: var(--text-tertiary);
   font-size: 12px;
-}
-
-.about {
-  max-width: 35%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.number {
-  min-width: 40px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
 }
 
 .age {

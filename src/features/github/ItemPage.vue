@@ -1,15 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, useTemplateRef } from "vue";
-import { ArrowLeft, Check, Github, MinusCircle, X } from "reicon-vue";
+import {
+  ArrowLeft,
+  Check,
+  CheckCircle,
+  ChevronRight,
+  Clock,
+  Github,
+  Hierarchy,
+  MinusCircle,
+  TriangleWarning,
+  X,
+} from "reicon-vue";
 import { shortAge } from "../../lib/age";
 import { hasMainModifier } from "../../lib/platform";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
+import RowSkeleton from "../../ui/RowSkeleton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import type { PageActions } from "../../ui/markdown/render";
 import { githubOf, type ItemDetails } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
-import { problemText, type Work } from "./begin-chat";
+import { WORK_LABELS, problemText, type Work } from "./begin-chat";
 import ItemMark from "./ItemMark.vue";
 import { useItemsStore, type ProjectItem } from "./items-store";
 
@@ -46,28 +58,53 @@ const checks = computed(() => [...(pull.value?.checks ?? [])].sort((a, b) => ORD
 const STATES = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
 const REVIEWS = { approved: "Approved", changesRequested: "Changes requested", needed: "Needs a review" };
 const facts = computed(() => {
-  const { state, author, labels } = shown.value;
-  const review = state === "open" && pull.value?.review;
-  return [
-    STATES[state],
-    author && `by ${author}`,
-    pull.value && `${details.value?.branch} into ${pull.value.base}`,
-    review && REVIEWS[review],
-    state === "open" && pull.value?.hasConflicts && "Has conflicts",
-    ...labels,
-  ].filter((fact): fact is string => Boolean(fact));
+  const { state, author } = shown.value;
+  return [STATES[state], author && `by ${author}`].filter((fact): fact is string => Boolean(fact));
+});
+
+const countOf = (state: keyof typeof ORDER) => checks.value.filter((check) => check.state === state).length;
+/** What is good already is folded, so that a long list of checks does not hide the one that failed. */
+const showsPassed = shallowRef(false);
+const open = computed(() => checks.value.filter(({ state }) => state === "failed" || state === "running"));
+const settled = computed(() => checks.value.filter(({ state }) => state === "passed" || state === "skipped"));
+
+const settledText = computed(() => {
+  const [passed, skipped] = [countOf("passed"), countOf("skipped")];
+  return [passed && (passed === 1 ? "1 check passed" : `${passed} checks passed`), skipped && `${skipped} skipped`]
+    .filter(Boolean)
+    .join(", ");
+});
+
+/** Whether it can be merged, and what stands in the way, in one line. */
+const standing = computed(() => {
+  if (!pull.value || shown.value.state === "merged" || shown.value.state === "closed") return null;
+  const failed = countOf("failed");
+  const reasons = [
+    failed > 0 && (failed === 1 ? "1 check failed" : `${failed} checks failed`),
+    pull.value.hasConflicts && "it has conflicts",
+    pull.value.review === "changesRequested" && "changes were requested",
+  ].filter(Boolean);
+  if (reasons.length > 0) return { tone: "failed", icon: TriangleWarning, title: "Not ready to merge", text: reasons };
+  const waits = [
+    countOf("running") > 0 && "checks are running",
+    pull.value.review === "needed" && "it needs a review",
+    shown.value.state === "draft" && "it is a draft",
+    pull.value.isBlocked && "the rules of the repository do not allow it yet",
+  ].filter(Boolean);
+  if (waits.length > 0) return { tone: "waits", icon: Clock, title: "Not ready yet", text: waits };
+  return { tone: "passed", icon: CheckCircle, title: "Ready to merge", text: [] };
 });
 
 /** The next thing that an agent can do with it. */
-const next = computed((): { work: Work; label: string } | null => {
-  if (item.kind === "issue") return { work: "issue", label: "Work on it" };
+const next = computed((): Work | null => {
+  if (item.kind === "issue") return "issue";
   const { state } = shown.value;
   if (!pull.value || state === "merged" || state === "closed") return null;
-  if (item.why === "review") return { work: "review", label: "Review it" };
-  if (checks.value[0]?.state === "failed") return { work: "failed", label: "Fix the checks" };
-  if (pull.value.hasConflicts) return { work: "conflicts", label: "Resolve the conflicts" };
-  if (pull.value.review === "changesRequested") return { work: "changes", label: "Answer the review" };
-  return { work: "review", label: "Review it" };
+  if (item.why === "review") return "review";
+  if (checks.value[0]?.state === "failed") return "failed";
+  if (pull.value.hasConflicts) return "conflicts";
+  if (pull.value.review === "changesRequested") return "changes";
+  return "review";
 });
 
 const actions: PageActions = {
@@ -109,10 +146,10 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
         <span class="number">#{{ item.number }}</span>
         <IconButton class="web" small :icon="Github" label="Open on GitHub" @click="github.openPage(item.url)" />
         <Button v-if="item.kind === 'pullRequest'" :disabled="isOpening" @click="emit('begin', 'open')">
-          Open in a chat
+          {{ WORK_LABELS.open }}
         </Button>
-        <Button v-if="next" variant="primary" :disabled="isOpening" @click="emit('begin', next.work)">
-          {{ isOpening ? "Opening…" : next.label }}
+        <Button v-if="next" variant="primary" :disabled="isOpening" @click="emit('begin', next)">
+          {{ isOpening ? "Opening…" : WORK_LABELS[next] }}
         </Button>
       </header>
       <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
@@ -122,23 +159,33 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
         <p class="facts">
           <ItemMark :item="shown" />
           <span v-for="fact in facts" :key="fact">{{ fact }}</span>
-          <span v-if="pull && details" class="size">
-            <span class="added">+{{ details.additions }}</span> <span class="removed">−{{ details.deletions }}</span> in
-            {{ details.files === 1 ? "1 file" : `${details.files} files` }}
-          </span>
+          <template v-if="pull && details">
+            <span class="branch"
+              ><Hierarchy :size="12" aria-hidden="true" />{{ details.branch }} → {{ pull.base }}</span
+            >
+            <span v-if="pull && details" class="size">
+              <span class="added">+{{ details.additions }}</span>
+              <span class="removed">−{{ details.deletions }}</span> in
+              {{ details.files === 1 ? "1 file" : `${details.files} files` }}
+            </span>
+          </template>
+          <span v-for="label in shown.labels" :key="label" class="tag">{{ label }}</span>
         </p>
       </div>
 
       <p v-if="loadProblem" class="problem" role="alert">{{ loadProblem }} <Button @click="load">Try again</Button></p>
-      <p v-else-if="!details" class="quiet" role="status">Asking GitHub…</p>
+      <RowSkeleton v-else-if="!details" class="waiting" label="Asking GitHub" :rows="3" />
       <template v-else>
-        <MarkdownText v-if="details.body" class="text" :source="details.body" :page="actions" />
-        <p v-else class="quiet">No description.</p>
-
-        <section v-if="checks.length > 0">
-          <h3 class="part">Checks</h3>
-          <ul class="checks">
-            <li v-for="(check, i) in checks" :key="i">
+        <section v-if="standing || checks.length > 0" class="standing" aria-label="How it stands">
+          <p v-if="standing" class="verdict">
+            <component :is="standing.icon" :class="standing.tone" :size="18" aria-hidden="true" />
+            <span
+              ><strong>{{ standing.title }}</strong>
+              <span v-if="standing.text.length > 0" class="because">because {{ standing.text.join(", ") }}</span></span
+            >
+          </p>
+          <ul v-if="checks.length > 0" class="checks">
+            <li v-for="(check, i) in showsPassed ? checks : open" :key="i">
               <button type="button" class="check" :disabled="!check.url" @click="github.openPage(check.url)">
                 <component :is="MARKS[check.state]" v-if="MARKS[check.state]" :class="check.state" :size="14" />
                 <span v-else class="dot" data-progress />
@@ -146,18 +193,30 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
                 <span class="quiet">{{ check.state }}</span>
               </button>
             </li>
+            <li v-if="settled.length > 0">
+              <button type="button" class="check fold" :aria-expanded="showsPassed" @click="showsPassed = !showsPassed">
+                <ChevronRight class="arrow" :class="{ turned: showsPassed }" :size="14" aria-hidden="true" />
+                <span class="name">{{ showsPassed ? "Show less" : settledText }}</span>
+              </button>
+            </li>
           </ul>
         </section>
+
+        <MarkdownText v-if="details.body" class="text" :source="details.body" :page="actions" />
+        <p v-else class="quiet">No description.</p>
 
         <section>
           <h3 class="part">{{ details.remarks.length > 0 ? "Comments" : "No comments yet" }}</h3>
           <div v-for="(remark, i) in details.remarks" :key="i" class="remark">
-            <p class="who">
-              <strong>{{ remark.author || "Somebody" }}</strong>
-              <span v-if="remark.verdict" :class="remark.verdict">{{ REVIEWS[remark.verdict] }}</span>
-              <span class="quiet">{{ ageOf(remark.writtenAt) }}</span>
-            </p>
-            <MarkdownText v-if="remark.body" class="text" :source="remark.body" :page="actions" />
+            <span class="initial" aria-hidden="true">{{ (remark.author || "?").charAt(0).toUpperCase() }}</span>
+            <div class="said">
+              <p class="who">
+                <strong>{{ remark.author || "Somebody" }}</strong>
+                <span v-if="remark.verdict" :class="remark.verdict">{{ REVIEWS[remark.verdict] }}</span>
+                <span class="quiet">{{ ageOf(remark.writtenAt) }}</span>
+              </p>
+              <MarkdownText v-if="remark.body" class="text" :source="remark.body" :page="actions" />
+            </div>
           </div>
           <div class="write">
             <textarea
@@ -244,6 +303,10 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
   color: var(--text-secondary);
 }
 
+.removed {
+  margin-left: var(--space-1);
+}
+
 .size {
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
@@ -280,6 +343,63 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
   font-size: 15px;
 }
 
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: 12px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  padding: 0 6px;
+  border-radius: var(--radius-small);
+  background: var(--bg-selected);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.waiting {
+  margin-inline: calc(-1 * var(--space-3));
+}
+
+.standing {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  line-height: 1.5;
+}
+
+.verdict > svg {
+  flex: none;
+  margin-left: -2px;
+}
+
+.verdict strong {
+  font-weight: 600;
+}
+
+.because {
+  margin-left: var(--space-1);
+  color: var(--text-secondary);
+}
+
+.waits {
+  color: var(--text-warning);
+}
+
 .part {
   margin: var(--space-3) 0 var(--space-2);
   color: var(--text-tertiary);
@@ -297,9 +417,8 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: calc(100% + 2 * var(--space-2));
+  width: 100%;
   height: 30px;
-  margin-inline: calc(-1 * var(--space-2));
   padding-inline: var(--space-2);
   border: 0;
   border-radius: var(--radius-medium);
@@ -329,10 +448,56 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
   animation: breathe 1.6s ease-in-out infinite;
 }
 
+.fold {
+  color: var(--text-tertiary);
+}
+
+.arrow {
+  flex: none;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.arrow.turned {
+  transform: rotate(90deg);
+}
+
+/* A line runs from one to the next, down to the box for the answer. */
 .remark {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+}
+
+.remark::before {
+  content: "";
+  position: absolute;
+  top: 32px;
+  bottom: 4px;
+  left: 13px;
+  width: 1px;
+  background: var(--border-default);
+}
+
+.initial {
   display: grid;
-  gap: var(--space-2);
-  padding-block: var(--space-3);
+  flex: none;
+  place-items: center;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--bg-selected);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.said {
+  display: grid;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-top: 4px;
 }
 
 .who {

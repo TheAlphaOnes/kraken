@@ -13,6 +13,16 @@ export type Work = NonNullable<Item["why"]> | "open" | "issue";
 
 export const workOf = ({ kind, why }: Item): Work => (kind === "issue" ? "issue" : (why ?? "open"));
 
+/** What the button for it says. */
+export const WORK_LABELS: Record<Work, string> = {
+  issue: "Work on it",
+  review: "Review it",
+  failed: "Fix the checks",
+  conflicts: "Resolve the conflicts",
+  changes: "Answer the review",
+  open: "Open in a chat",
+};
+
 /**
  * Makes a chat with the first message in its box. The user reads it, and sends it.
  * A pull request gets a worktree with its branch.

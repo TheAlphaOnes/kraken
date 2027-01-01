@@ -27,3 +27,14 @@ export function formatDuration(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
+
+/** The heading that something of that time stands under in a list with the newest first. */
+export function dayGroup(time: number, now: number): string {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const day = 24 * 60 * MINUTE;
+  if (time >= midnight) return "Today";
+  if (time >= midnight - day) return "Yesterday";
+  if (time >= midnight - 6 * day) return "This week";
+  if (time >= midnight - 29 * day) return "This month";
+  return "Older";
+}

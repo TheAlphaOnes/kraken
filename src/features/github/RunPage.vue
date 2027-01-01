@@ -4,6 +4,7 @@ import { ArrowLeft, ChevronRight, Github } from "reicon-vue";
 import { formatDuration, shortAge } from "../../lib/age";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
+import RowSkeleton from "../../ui/RowSkeleton.vue";
 import { githubOf, type Job, type RunDetails, type RunPart, type RunStep } from "../git/github-api";
 import { useGithubStore } from "../git/github-store";
 import { beginFix, problemText } from "./begin-chat";
@@ -30,11 +31,21 @@ const isOpen = (job: Job) => chosen.get(job.id) ?? job.state === "failed";
 /** GitHub needs a moment until it tells about a change that was asked for. */
 const expected = shallowRef<{ step: RunStep; attempt: number; until: number } | null>(null);
 
+/** What failed is why the user came, so its log is there without a click. Once, because they can close it. */
+let hasShownFailure = false;
+function showFailure({ jobs }: RunDetails) {
+  const failed = jobs.find(({ state }) => state === "failed");
+  if (!failed || hasShownFailure) return;
+  hasShownFailure = true;
+  if (!logs.has(failed.id)) void toggleLog(failed);
+}
+
 async function load() {
   try {
     const found = await githubOf(run.project).run(run.id);
     details.value = found;
     problem.value = "";
+    showFailure(found);
     const { jobs: _, ...known } = found;
     store.update({ ...known, project: run.project });
     const { value } = expected;
@@ -45,10 +56,12 @@ async function load() {
     problem.value = problemText(reason);
   }
 }
-void load();
 useLive(5000, () => isVisible && (isActive(shown.value) || expected.value !== null), load);
 // The arrows scroll it.
-onMounted(() => page.value?.focus({ preventScroll: true }));
+onMounted(() => {
+  void load();
+  page.value?.focus({ preventScroll: true });
+});
 
 const isAsking = shallowRef(false);
 async function change(step: RunStep) {
@@ -107,12 +120,22 @@ const vShowEnd = { mounted: (element: HTMLElement) => element.scrollTo({ top: el
 
 const isDone = ({ state }: RunPart) => state !== "queued" && state !== "waiting" && state !== "running";
 
-function timeOf({ startedAt, endedAt, state }: RunPart): string {
-  if (!startedAt || state === "skipped") return "";
+/** Null for one that took no time yet. */
+function secondsOf({ startedAt, endedAt, state }: RunPart): number | null {
+  if (!startedAt || state === "skipped") return null;
   const end = endedAt ? Date.parse(endedAt) : state === "running" ? Date.now() : Number.NaN;
   const seconds = Math.round((end - Date.parse(startedAt)) / 1000);
-  return seconds >= 0 ? formatDuration(seconds) : "";
+  return seconds >= 0 ? seconds : null;
 }
+
+function timeOf(part: RunPart): string {
+  const seconds = secondsOf(part);
+  return seconds === null ? "" : formatDuration(seconds);
+}
+
+/** How much of the job the step took, so that the slow one stands out. */
+const shareOf = (step: RunPart, job: Job) =>
+  `${Math.min(100, (100 * (secondsOf(step) ?? 0)) / (secondsOf(job) || 1))}%`;
 
 const EVENTS: Record<string, string> = {
   push: "a push",
@@ -162,7 +185,7 @@ const facts = computed(() => {
         </p>
       </div>
 
-      <p v-if="!details && !problem" class="quiet" role="status">Asking GitHub…</p>
+      <RowSkeleton v-if="!details && !problem" class="asking" label="Asking GitHub" :rows="3" />
       <p v-else-if="details?.jobs.length === 0" class="quiet">
         {{
           isActive(shown) ? "No job has started yet." : "This run has no jobs. Its workflow file can have a mistake."
@@ -180,6 +203,7 @@ const facts = computed(() => {
             <p v-for="(step, i) in job.steps" :key="i" class="step">
               <RunMark :state="step.state" />
               <span class="name">{{ step.name }}</span>
+              <span class="share" aria-hidden="true"><span :style="{ width: shareOf(step, job) }" /></span>
               <span class="time">{{ timeOf(step) }}</span>
             </p>
             <Button v-if="isDone(job) && job.state !== 'skipped'" class="more" @click="toggleLog(job)">
@@ -258,10 +282,22 @@ const facts = computed(() => {
   color: var(--text-secondary);
 }
 
+.asking {
+  margin-inline: calc(-1 * var(--space-3));
+}
+
 .jobs {
+  display: grid;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.jobs > li {
+  min-width: 0;
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
 }
 
 .row,
@@ -272,12 +308,11 @@ const facts = computed(() => {
 }
 
 .row {
-  width: calc(100% + 2 * var(--space-2));
-  height: 36px;
-  margin-inline: calc(-1 * var(--space-2));
-  padding-inline: var(--space-2);
+  width: 100%;
+  height: 42px;
+  padding-inline: var(--space-3);
   border: 0;
-  border-radius: var(--radius-medium);
+  border-radius: var(--radius-large);
   background: none;
   color: var(--text-primary);
   font: inherit;
@@ -299,7 +334,7 @@ const facts = computed(() => {
 }
 
 .inside {
-  padding: 0 0 var(--space-3) var(--space-6);
+  padding: 0 var(--space-3) var(--space-3) 36px;
 }
 
 .step {
@@ -322,6 +357,26 @@ const facts = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.share {
+  flex: none;
+  width: 72px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+}
+
+.share > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--border-strong);
+}
+
+.step .time {
+  min-width: 48px;
+  text-align: right;
+}
+
 .more {
   margin-top: var(--space-2);
 }
@@ -331,7 +386,7 @@ const facts = computed(() => {
   margin: var(--space-3) 0 0;
   padding: var(--space-3);
   border-radius: var(--radius-medium);
-  background: var(--bg-hover);
+  background: var(--bg-root);
   color: var(--text-secondary);
   font: 12px/1.6 var(--font-mono);
   overflow: auto;
@@ -369,7 +424,11 @@ const facts = computed(() => {
   }
 
   .inside {
-    padding-left: var(--space-2);
+    padding-left: var(--space-3);
+  }
+
+  .share {
+    display: none;
   }
 }
 </style>

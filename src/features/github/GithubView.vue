@@ -58,7 +58,7 @@ function show(item: ProjectItem | null) {
     <ItemPage
       v-if="shown"
       :key="shown.url"
-      class="tab"
+      class="tab one"
       :item="shown"
       :is-opening="isOpening(shown)"
       :problem="problem"
@@ -68,7 +68,7 @@ function show(item: ProjectItem | null) {
     <RunPage
       v-else-if="shownRun"
       :key="shownRun.url"
-      class="tab"
+      class="tab one"
       :run="shownRun"
       @close="shownRun = null"
       @chat="emit('chat')"
@@ -119,5 +119,17 @@ function show(item: ProjectItem | null) {
 .tab {
   flex: 1;
   min-height: 0;
+}
+
+/* It lies behind its row, so it comes from the side that the back arrow points away from. */
+.one {
+  animation: come 220ms var(--ease-out);
+}
+
+@keyframes come {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
 }
 </style>
