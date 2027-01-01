@@ -25,6 +25,7 @@ import CatHome from "./CatHome.vue";
 import CommitCredit from "./CommitCredit.vue";
 import { PAGES, useSettingsPageStore, type PageId } from "./settings-page-store";
 import { useHelloStore } from "../hello/hello-store";
+import SentReports from "./SentReports.vue";
 import { SHORTCUTS, SHORTCUT_GROUPS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
 
@@ -387,6 +388,7 @@ function restart() {
               <SettingRow v-if="shown.sendPerformanceReports" v-bind="ROWS.sendPerformanceReports">
                 <Switch v-model="settings.sendPerformanceReports" :aria-label="ROWS.sendPerformanceReports.title" />
               </SettingRow>
+              <SentReports />
             </div>
           </section>
 

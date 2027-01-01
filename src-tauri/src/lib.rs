@@ -70,6 +70,7 @@ pub fn run() {
             hello::hello_cancel,
             hello::hello_sign_out,
             reports::reports_set,
+            reports::reports_read,
             reports::reports_event,
             reports::reports_crash,
             performance::performance_now,

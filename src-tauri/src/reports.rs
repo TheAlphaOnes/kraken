@@ -12,7 +12,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,8 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MOST_ITEMS: usize = 200;
 /// Reports sent in one go, so that one flush does not last forever.
 const MOST_PER_FLUSH: usize = 40;
+/// Sent ones that the user can still read.
+const MOST_SENT: usize = 500;
 const EVERY: Duration = Duration::from_secs(60);
 const PERFORMANCE_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -200,25 +202,32 @@ fn is_allowed(config: &Config, item: &Item) -> bool {
     }
 }
 
-/// Sends a batch, and gives back what the website is done with.
-fn send(items: &[Item], config: &Config, site: &str, token: Option<&str>) -> Vec<Item> {
-    let common = json!({
-        "deviceId": config.device_id,
-        "appVersion": APP_VERSION,
-        "platform": platform(),
-    });
-    // What the user turned off is dropped.
-    let (allowed, mut done): (Vec<Item>, Vec<Item>) = items.iter().cloned().partition(|item| is_allowed(config, item));
-    let (usage, others): (Vec<Item>, Vec<Item>) = allowed.into_iter().partition(|item| item.kind == "usage");
+/// What goes out, to the letter. The user can read it in the settings.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    /// When it went out, in milliseconds since 1970. Missing while it waits.
+    at: Option<u64>,
+    kind: String,
+    body: Value,
+    /// It went out with the session of the account, so the website knows whose it is.
+    with_account: bool,
+}
+
+fn common(config: &Config) -> Value {
+    json!({ "deviceId": config.device_id, "appVersion": APP_VERSION, "platform": platform() })
+}
+
+/// The requests for what the user allows, each with the items that it brings.
+fn requests(items: &[Item], config: &Config, with_account: bool) -> Vec<(Report, Vec<Item>)> {
+    let common = common(config);
+    let report = |kind: &str, body: Value| Report { at: None, kind: kind.to_owned(), body, with_account };
+    let (usage, others): (Vec<Item>, Vec<Item>) = items.iter().filter(|item| is_allowed(config, item)).cloned().partition(|item| item.kind == "usage");
+    let mut requests = Vec::new();
     if !usage.is_empty() {
         let mut body = common.clone();
         body["events"] = usage.iter().map(|item| item.body.clone()).collect();
-        match send_one(site, "usage", token, &body) {
-            Ok(true) => done.extend(usage),
-            Ok(false) => {}
-            // The others would wait for the same nothing.
-            Err(_) => return done,
-        }
+        requests.push((report("usage", body), usage));
     }
     for item in others {
         let mut body = merged(&common, &item.body);
@@ -229,13 +238,52 @@ fn send(items: &[Item], config: &Config, site: &str, token: Option<&str>) -> Vec
                 }
             }
         }
-        match send_one(site, &item.kind, token, &body) {
-            Ok(true) => done.push(item),
+        requests.push((report(&item.kind, body), vec![item]));
+    }
+    requests
+}
+
+/// Sends a batch, and gives back what the website is done with, and what went out.
+fn send(items: &[Item], config: &Config, site: &str, token: Option<&str>) -> (Vec<Item>, Vec<Report>) {
+    // What the user turned off is dropped.
+    let mut done: Vec<Item> = items.iter().filter(|item| !is_allowed(config, item)).cloned().collect();
+    let mut sent = Vec::new();
+    for (mut report, items) in requests(items, config, token.is_some()) {
+        match send_one(site, &report.kind, token, &report.body) {
+            Ok(true) => {
+                report.at = SystemTime::now().duration_since(UNIX_EPOCH).ok().and_then(|time| u64::try_from(time.as_millis()).ok());
+                done.extend(items);
+                sent.push(report);
+            }
             Ok(false) => {}
+            // The others would wait for the same nothing.
             Err(_) => break,
         }
     }
-    done
+    (done, sent)
+}
+
+fn sent_file(folder: &Path) -> PathBuf {
+    pending_file(folder).with_file_name("sent.jsonl")
+}
+
+fn read_sent(folder: &Path) -> Result<Vec<Report>, String> {
+    match fs::read_to_string(sent_file(folder)) {
+        Ok(text) => Ok(text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("Could not read the reports that were sent: {error}")),
+    }
+}
+
+/// Keeps what went out on this computer, for the user to read.
+fn keep_sent(folder: &Path, new: Vec<Report>) -> Result<(), String> {
+    if new.is_empty() {
+        return Ok(());
+    }
+    let mut all = read_sent(folder)?;
+    all.extend(new);
+    let text: String = all[all.len().saturating_sub(MOST_SENT)..].iter().filter_map(|report| serde_json::to_string(report).ok()).map(|line| format!("{line}\n")).collect();
+    saving::write(&sent_file(folder), &text).map_err(|error| format!("Could not note what was sent: {error}"))
 }
 
 /// The queue is free while the website answers, because that can take long and the app goes on
@@ -249,7 +297,7 @@ fn send_queued(folder: &Path, config: &Config, site: &str, token: impl FnOnce() 
         return Ok(());
     }
     items.truncate(MOST_PER_FLUSH);
-    let done = send(&items, config, site, token().as_deref());
+    let (done, sent) = send(&items, config, site, token().as_deref());
     let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
     let mut left = read_queue(folder);
     for item in &done {
@@ -257,7 +305,8 @@ fn send_queued(folder: &Path, config: &Config, site: &str, token: impl FnOnce() 
             left.remove(index);
         }
     }
-    write_queue(folder, &left)
+    write_queue(folder, &left)?;
+    keep_sent(folder, sent)
 }
 
 fn flush(folder: &Path, site: &str) {
@@ -358,6 +407,30 @@ pub fn reports_set(app: AppHandle, usage: bool, crash: bool, performance: bool) 
     let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
     let kept: Vec<Item> = read_queue(&folder).into_iter().filter(|item| is_allowed(&next, item)).collect();
     write_queue(&folder, &kept)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reports {
+    /// As they would go out now.
+    waiting: Vec<Report>,
+    /// The newest first.
+    sent: Vec<Report>,
+    /// False in a build that has no website to send to.
+    can_send: bool,
+}
+
+/// Everything that went out and that waits, for the user to read.
+#[tauri::command(async)]
+pub fn reports_read(app: AppHandle) -> Result<Reports, String> {
+    let folder = place(&app)?;
+    let config = current(&folder)?;
+    let has_account = vault::read(ACCOUNT_PLACE).is_ok_and(|values| values.get("token").is_some_and(|token| !token.is_empty()));
+    let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
+    let waiting = requests(&read_queue(&folder), &config, has_account).into_iter().map(|(report, _)| report).collect();
+    let mut sent = read_sent(&folder)?;
+    sent.reverse();
+    Ok(Reports { waiting, sent, can_send: SITE.is_some() })
 }
 
 #[tauri::command(async)]
@@ -528,6 +601,11 @@ mod tests {
         assert!(seen[0].0.contains("\"deviceId\":\"dev1\"") && seen[0].0.contains("\"view\":\"agent\""));
         assert_eq!(seen[1].1, "/api/app/crash");
         assert!(seen[1].0.contains("\"message\":\"Boom\"") && seen[1].0.contains(APP_VERSION));
+        // The user can read the same words.
+        let kept = read_sent(&folder).unwrap();
+        assert_eq!(kept.iter().map(|report| report.kind.as_str()).collect::<Vec<_>>(), ["usage", "crash"]);
+        assert!(kept.iter().zip(seen.iter()).all(|(report, (request, _))| request.ends_with(&report.body.to_string()) && report.with_account));
+        assert!(kept[0].at.is_some());
         let _ = fs::remove_dir_all(folder);
     }
 
