@@ -66,6 +66,8 @@ function looksOf({
       return { group: "Issues", icon: Github, description: "" };
     case "app":
       return { group: "KrakenCode", icon: APP_ICONS[id] ?? Puzzle, description: note };
+    case "passage":
+      return { group: "Chats", icon: ChatRoundLine, description: "" }; // The menu offers none.
     case "server":
       return { group: "MCP servers", icon: Puzzle, description: note };
     case "file":

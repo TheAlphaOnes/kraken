@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, inject, shallowRef } from "vue";
-import { ChatRoundLine, Edit } from "reicon-vue";
+import { ChatRoundLine, Edit, Reply } from "reicon-vue";
 import CopyButton from "../../ui/CopyButton.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { clockTime } from "../../lib/age";
 import AttachmentList from "./AttachmentList.vue";
 import { OPEN_CHAT } from "./chat-links";
 import { mentionText, messageText, type UserMessage } from "./conversation";
+import { GO_TO_PASSAGE } from "./passages";
 import QuotedReply from "./QuotedReply.vue";
 
 const { message } = defineProps<{ message: UserMessage; canEdit?: boolean }>();
 const emit = defineEmits<{ edit: [] }>();
 const openChat = inject(OPEN_CHAT, null);
+const goToPassage = inject(GO_TO_PASSAGE, null);
 
 /** Pasted logs and files would push the replies far apart. */
 const LONG_TEXT = 1400;
@@ -38,6 +40,14 @@ const isWhole = shallowRef(false);
           @click="openChat(piece.id)"
         >
           <ChatRoundLine class="chip-icon" :size="13" aria-hidden="true" />{{ mentionText(piece) }}</button
+        ><button
+          v-else-if="piece.kind === 'passage' && goToPassage"
+          type="button"
+          class="chip chat-chip"
+          :title="piece.text"
+          @click="goToPassage(piece)"
+        >
+          <Reply class="chip-icon" :size="13" aria-hidden="true" />{{ mentionText(piece) }}</button
         ><span v-else class="chip" :title="piece.kind === 'chat' ? piece.label : piece.id"
           ><ChatRoundLine v-if="piece.kind === 'chat'" class="chip-icon" :size="13" aria-hidden="true" />{{
             mentionText(piece)
@@ -78,6 +88,8 @@ const isWhole = shallowRef(false);
   align-items: center;
   gap: var(--space-1);
   min-height: 28px;
+  user-select: none;
+  -webkit-user-select: none;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }

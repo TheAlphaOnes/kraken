@@ -37,7 +37,7 @@ import type { Context, Draft } from "../chats-store";
 import type { Mention, Reply, UserMessage } from "../conversation";
 import QuotedReply from "../QuotedReply.vue";
 import type { ChatAction } from "./commands";
-import { readContent } from "./content";
+import { chipOf, readContent } from "./content";
 import ContextRing from "./ContextRing.vue";
 import ComposerDrawer from "./ComposerDrawer.vue";
 import { useDraftStore } from "./draft-store";
@@ -112,7 +112,16 @@ watch([() => setup.agent, () => project], () => agents.findSkills(agents.agentOf
 
 const Chip = MentionNode.extend({
   addAttributes() {
-    return { ...this.parent?.(), kind: { default: "file" } };
+    return {
+      ...this.parent?.(),
+      kind: { default: "file" },
+      // So that a chip can be cut and put somewhere else.
+      quote: {
+        default: null,
+        parseHTML: (element) => JSON.parse(element.getAttribute("data-quote") ?? "null"),
+        renderHTML: ({ quote }) => (quote ? { "data-quote": JSON.stringify(quote) } : {}),
+      },
+    };
   },
   addNodeView() {
     return VueNodeViewRenderer(MentionChip);
@@ -256,13 +265,13 @@ function append(content: UserMessage["content"]) {
 }
 
 /** At the cursor, as if the user had chosen it after `@`. */
-function mention({ kind, id, label }: Mention) {
+function mention(one: Mention) {
   if (!editor.value) return;
   const { from, to, $from } = editor.value.state.selection;
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
   if (before && !/\s$/.test(before)) editor.value.commands.insertContentAt(from, " ");
   const moved = editor.value.state.selection.from - from;
-  insertChip(editor.value, { from: from + moved, to: to + moved }, { id, label, kind, mentionSuggestionChar: "@" });
+  insertChip(editor.value, { from: from + moved, to: to + moved }, chipOf(one));
 }
 
 function attachFiles(files: FileList | null | undefined): boolean {

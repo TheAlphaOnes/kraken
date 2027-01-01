@@ -7,7 +7,17 @@ export interface ChipAttributes {
   label: string;
   kind: Mention["kind"] | "command";
   mentionSuggestionChar: "@" | "/" | "$";
+  /** Only of a passage, which cannot be read again later. */
+  quote?: Pick<Mention, "text" | "passage"> | null;
 }
+
+export const chipOf = ({ kind, id, label, text, passage }: Mention): ChipAttributes => ({
+  id,
+  label,
+  kind,
+  mentionSuggestionChar: kind === "skill" || kind === "projectSkill" ? "$" : "@",
+  quote: kind === "passage" ? { text, passage } : null,
+});
 
 /** Puts the content of a message back in the editor. */
 export function toDocument({ command, content }: Pick<UserMessage, "command" | "content">): JSONContent {
@@ -20,9 +30,7 @@ export function toDocument({ command, content }: Pick<UserMessage, "command" | "
   }
   for (const piece of content) {
     if (typeof piece !== "string") {
-      const { id, label, kind } = piece;
-      const sign = kind === "skill" || kind === "projectSkill" ? "$" : "@";
-      add(chip({ id, label, kind, mentionSuggestionChar: sign }));
+      add(chip(chipOf(piece)));
       continue;
     }
     piece.split("\n").forEach((text, i) => {
@@ -53,9 +61,9 @@ export function readContent(document: JSONContent): {
       if (node.type === "hardBreak") addText("\n");
       else if (node.type === "text") addText(node.text ?? "");
       else if (node.type === "mention") {
-        const { id, label, kind } = node.attrs as ChipAttributes;
+        const { id, label, kind, quote } = node.attrs as ChipAttributes;
         if (kind === "command") command = id;
-        else content.push({ kind, id, label });
+        else content.push({ kind, id, label, ...quote });
       }
     }
   });

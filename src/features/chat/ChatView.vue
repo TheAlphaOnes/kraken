@@ -41,6 +41,7 @@ import {
   WHEN_IDLE_COMMAND,
   type ChatAction,
 } from "./composer/commands";
+import { OPEN_CHAT } from "./chat-links";
 import { useChatDropStore } from "./chat-drop-store";
 import Composer from "./composer/Composer.vue";
 import { useDraftStore } from "./composer/draft-store";
@@ -58,6 +59,8 @@ import SubagentView from "./SubagentView.vue";
 import TrustQuestion from "./TrustQuestion.vue";
 import { NOTHING, type Undo } from "./undo";
 import UserMessage from "./UserMessage.vue";
+import PassageBar from "./PassageBar.vue";
+import { findPassage, GO_TO_PASSAGE, markPassage } from "./passages";
 import IdleRuleNote from "./IdleRuleNote.vue";
 import WaitingMessages from "./WaitingMessages.vue";
 import WorkspaceRow from "./WorkspaceRow.vue";
@@ -158,6 +161,27 @@ async function goTo(index: number) {
   leave(() => message?.scrollIntoView({ block: "start" }));
 }
 
+const openChat = inject(OPEN_CHAT, null);
+
+/** Goes to the words that were tagged, and marks them for a moment. */
+async function goToPassage(passage: Mention) {
+  const index = chat.messages.findIndex(({ id }) => id === passage.id);
+  // A side chat shows only what was asked in it. The rest stands in the chat that it belongs to.
+  if (chat.side && index < chat.side.from) {
+    openChat?.(chat.side.of);
+    chats.wanted = { chat: chat.side.of, passage };
+    return;
+  }
+  if (index < 0) return void (chats.error = "These words are from a message that is no longer in this chat.");
+  await goTo(index);
+  const message = content.value?.children[index - start.value];
+  const range = message && findPassage(message, passage);
+  if (!range) return; // Folded or written anew, so the message is as near as it gets.
+  markPassage(range);
+  leave(() => range.startContainer.parentElement?.scrollIntoView({ block: "center" }));
+}
+provide(GO_TO_PASSAGE, goToPassage);
+
 /** Goes to the message of the user before or after the place that is read. */
 function goToOwn(by: 1 | -1) {
   const [room, list] = [scroller.value, content.value];
@@ -237,7 +261,8 @@ onMounted(() => {
       // The new message box takes the focus one frame after it is there.
       await nextTick();
       await new Promise(requestAnimationFrame);
-      void openFind(wanted.text);
+      if (wanted.passage) void goToPassage(wanted.passage);
+      else void openFind(wanted.text);
     },
     { immediate: true, flush: "post" },
   );
@@ -535,6 +560,15 @@ function startNew() {
         </template>
       </div>
     </div>
+
+    <PassageBar
+      :list="content"
+      :scroller="scroller"
+      :message-at="(index) => shown[index]"
+      :can-ask-aside="!chat.side"
+      @ask="composer?.mention($event)"
+      @ask-aside="chats.askAside(chat.id, undefined, [$event, ' '])"
+    />
 
     <div class="footer" data-glide="center">
       <div class="above">

@@ -50,6 +50,7 @@ import {
   turnsOf,
   type Subagent,
   type UserMessage,
+  type Mention,
 } from "./conversation";
 
 export type Draft = Omit<UserMessage, "id" | "role">;
@@ -261,11 +262,11 @@ export const useChatsStore = defineStore("chats", () => {
   });
 
   /** Words that a chat shows as soon as it is open. */
-  const wanted = shallowRef<{ chat: string; text: string } | null>(null);
+  const wanted = shallowRef<{ chat: string; text?: string; passage?: Mention } | null>(null);
 
   /** What the agents can do in the app. The app sets it, because it knows the other features. */
-  const appTools = shallowRef<(chat: Chat, tool: string, input: Record<string, unknown>) => Promise<string | AppReply>>(() =>
-    Promise.reject(new Error("The app is not ready.")),
+  const appTools = shallowRef<(chat: Chat, tool: string, input: Record<string, unknown>) => Promise<string | AppReply>>(
+    () => Promise.reject(new Error("The app is not ready.")),
   );
 
   /** Its browser was closed. */
@@ -600,9 +601,9 @@ export const useChatsStore = defineStore("chats", () => {
 
   /**
    * Opens a side chat in the right sidebar. Its agent knows all that was said here, and this chat goes on as if nothing
-   * was asked. `draft` is the first question.
+   * was asked. `draft` is the first question, and `begin` what waits in its message box for one.
    */
-  function askAside(id: string, draft?: Draft): Promise<void> {
+  function askAside(id: string, draft?: Draft, begin?: UserMessage["content"]): Promise<void> {
     return hold(id, async () => {
       const chat = all.get(id);
       if (!chat) return;
@@ -626,6 +627,7 @@ export const useChatsStore = defineStore("chats", () => {
           // In the middle of a reply a session is not whole. The messages also have what was written so far.
           side: { of: id, from: messages.length, session: isWorking ? undefined : session },
         });
+        if (begin) drafts.append(side.id, begin);
         aside.add(side.id);
         if (draft) post(side, draft);
       } catch (reason) {

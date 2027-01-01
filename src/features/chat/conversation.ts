@@ -1,8 +1,8 @@
 /** What a chat holds. Free of Vue and of any agent, so both can change. */
 
 export interface Mention {
-  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path, for a chat its id, for an issue its page, for a tool server its name, for an app of KrakenCode its own id. */
-  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill" | "issue" | "server" | "app" | "chat";
+  /** Says what `id` refers to. For a drawing, a file or a project skill it is a path, for a chat its id, for an issue its page, for a tool server its name, for an app of KrakenCode its own id, for a passage its message. */
+  kind: "terminal" | "drawing" | "file" | "skill" | "projectSkill" | "issue" | "server" | "app" | "chat" | "passage";
   id: string;
   label: string;
   /** What the menu says about it. Not kept in the message. */
@@ -11,8 +11,10 @@ export interface Mention {
   agent?: string;
   /** Offered in the menu only when letters match its title. Not kept in the message. */
   onlyWhenMatched?: boolean;
-  /** What a terminal showed when the message was sent, what an app can do, or a transcript of a tagged chat. */
+  /** What a terminal showed when the message was sent, what an app can do, a transcript of a tagged chat, or all of a passage. */
   text?: string;
+  /** Who wrote a passage of this chat, and the words around it. */
+  passage?: { from: "user" | "agent"; before: string; after: string };
 }
 
 export interface Attachment {
@@ -582,6 +584,7 @@ export function gistOf(messages: readonly Message[]): string {
 
 /** As the user typed it. */
 export function mentionText({ kind, label }: Mention): string {
+  if (kind === "passage") return `“${label}”`;
   return `${kind === "skill" || kind === "projectSkill" ? "$" : "@"}${label}`;
 }
 

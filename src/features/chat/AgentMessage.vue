@@ -184,6 +184,8 @@ function reply() {
   display: flex;
   align-items: center;
   margin: calc(-1 * var(--space-2)) 0 0 -5px;
+  user-select: none;
+  -webkit-user-select: none;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
