@@ -20,7 +20,8 @@ import {
 } from "./runs-store";
 import { useLive } from "./use-live";
 
-/** The last runs of GitHub Actions in all projects. */
+/** The last runs of GitHub Actions in one project, or in all. */
+const { only } = defineProps<{ only?: string }>();
 const emit = defineEmits<{ show: [run: ProjectRun]; leave: [] }>();
 
 const store = useRunsStore();
@@ -33,18 +34,11 @@ const which = shallowRef<WhichRuns>("all");
 const query = shallowRef("");
 
 const nameOf = (path: string) => projects.projects.find((project) => project.path === path)?.name ?? baseName(path);
-const all = computed(() => store.all());
-const isLooking = computed(() => store.places().some((project) => store.runsOf(project).isLooking));
+const places = computed(() => (only ? [only] : store.places()));
+const all = computed(() => (only ? store.runsOf(only).runs : store.all()));
+const isLooking = computed(() => places.value.some((project) => store.runsOf(project).isLooking));
 /** One text can be true for several projects, such as a login that is missing. */
-const problems = computed(
-  () =>
-    new Set(
-      store
-        .places()
-        .map((project) => store.runsOf(project).problem)
-        .filter(Boolean),
-    ),
-);
+const problems = computed(() => new Set(places.value.map((project) => store.runsOf(project).problem).filter(Boolean)));
 /** What changes by itself stands first, the rest by day. */
 const RUNNING = "Running now";
 const tookOf = ({ startedAt, updatedAt }: ProjectRun) =>
@@ -76,7 +70,7 @@ const activeIndex = computed(() =>
     rows.value.findIndex(({ url }) => url === activeUrl.value),
   ),
 );
-watch([query, which], () => (activeUrl.value = ""));
+watch([query, which, () => only], () => (activeUrl.value = ""));
 watch(
   activeIndex,
   (index) => {
@@ -101,8 +95,8 @@ function handleKey(event: KeyboardEvent) {
   event.preventDefault();
 }
 
-const lookAll = () => Promise.all(store.places().map(store.look));
-watch(() => store.places().join("\n"), lookAll);
+const lookAll = () => Promise.all(places.value.map(store.look));
+watch(() => places.value.join("\n"), lookAll);
 useLive(
   15_000,
   () => all.value.some(isActive),
@@ -166,7 +160,7 @@ onActivated(() => {
             <span class="second">
               <span v-if="row.state === 'failed'" class="bad">Failed</span>
               <span v-else-if="row.state === 'waiting'" class="warn">{{ RUN_STATES.waiting }}</span>
-              <span class="long">{{ nameOf(row.project) }}</span>
+              <span v-if="!only" class="long">{{ nameOf(row.project) }}</span>
               <span class="long">{{ row.workflow }} #{{ row.number }}</span>
               <span class="tag long">{{ row.branch }}</span>
             </span>

@@ -13,9 +13,11 @@ import { WORK_LABELS, workOf } from "./begin-chat";
 import ItemMark from "./ItemMark.vue";
 import { WHICH, useItemsStore, type ProjectItem } from "./items-store";
 
-/** The pull requests or the issues of all projects. */
-const { kind, isOpening, problem } = defineProps<{
+/** The pull requests or the issues of one project, or of all. */
+const { kind, only, isOpening, problem } = defineProps<{
   kind: ItemKind;
+  /** The path of a project. */
+  only?: string;
   /** A chat is made for it. */
   isOpening: (item: ProjectItem) => boolean;
   problem: string;
@@ -38,13 +40,14 @@ const WHYS = {
 };
 
 const nameOf = (path: string) => projects.projects.find((project) => project.path === path)?.name ?? baseName(path);
-const found = computed(() => store.listOf(kind, which.value));
+const found = computed(() => store.listOf(kind, which.value, only));
 const query = shallowRef("");
 /** Pull requests that have to do with the user stand in the order of what they need, all others by project. */
 const isSorted = computed(() => kind === "pullRequest" && which.value === "mine");
 const NEEDS = ["Needs you", "Going on", "Drafts"] as const;
 function groupOf({ why, state, project }: ProjectItem): string {
-  if (!isSorted.value) return nameOf(project);
+  // The name of the only project stands above the list.
+  if (!isSorted.value) return only ? "" : nameOf(project);
   return NEEDS[why ? 0 : state === "draft" ? 2 : 1];
 }
 const rows = computed(() => {
@@ -66,7 +69,7 @@ const activeIndex = computed(() =>
     rows.value.findIndex(({ url }) => url === activeUrl.value),
   ),
 );
-watch([query, which], () => (activeUrl.value = ""));
+watch([query, which, () => only], () => (activeUrl.value = ""));
 watch(
   activeIndex,
   (index) => {
@@ -80,7 +83,8 @@ watch(
 const emptyText = computed(() => {
   const name = kind === "issue" ? "issues" : "pull requests";
   if (query.value.trim()) return `Nothing matches “${query.value.trim()}”.`;
-  if (which.value !== "mine") return `Your projects have no ${which.value} ${name}.`;
+  if (which.value !== "mine")
+    return `${only ? `${nameOf(only)} has` : "Your projects have"} no ${which.value} ${name}.`;
   return kind === "issue"
     ? "No open issue has to do with you. Those that you wrote, that are yours or that name you show here."
     : "No pull request waits for you. Your own and those that ask for your review show here.";
@@ -101,12 +105,12 @@ function handleKey(event: KeyboardEvent) {
   event.preventDefault();
 }
 
-watch([() => kind, which], () => store.look(kind, which.value), { immediate: true });
+watch([() => kind, which, () => only], () => store.look(kind, which.value, only), { immediate: true });
 const focus = () => field.value?.focus({ preventScroll: true });
 onMounted(focus);
 // It comes back from the page of one.
 onActivated(() => {
-  void store.look(kind, which.value);
+  void store.look(kind, which.value, only);
   focus();
   list.value?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
 });
@@ -140,8 +144,8 @@ onActivated(() => {
 
     <!-- Pressing the mouse here must not take the focus out of the search. -->
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Found" @mousedown.prevent>
-      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
-        <p class="group-name" role="presentation">
+      <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title || undefined">
+        <p v-if="group.title" class="group-name" role="presentation">
           {{ group.title }} <span class="count">{{ group.rows.length }}</span>
         </p>
         <div
@@ -161,7 +165,7 @@ onActivated(() => {
             <span class="title">{{ row.title }}</span>
             <span class="second">
               <span v-if="row.why" :class="WHYS[row.why].tone">{{ WHYS[row.why].text }}</span>
-              <span v-if="isSorted" class="long">{{ nameOf(row.project) }}</span>
+              <span v-if="isSorted && !only" class="long">{{ nameOf(row.project) }}</span>
               <span class="number">#{{ row.number }}</span>
               <span v-if="row.author" class="long">{{ row.author }}</span>
               <span v-for="label in row.labels.slice(0, 3)" :key="label" class="tag">{{ label }}</span>

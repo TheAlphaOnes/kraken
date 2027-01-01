@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { storeToRefs } from "pinia";
 import { computed, shallowRef, watch } from "vue";
+import { Check, ChevronDown, Folder, Layers } from "reicon-vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
+import ContextMenu, { type MenuItem } from "../../ui/ContextMenu.vue";
 import type { ItemKind } from "../git/github-api";
 import { useOpeningStore } from "../git/opening-store";
+import { useProjectStore } from "../project/project-store";
 import { beginChat, workOf, type Work } from "./begin-chat";
+import { useFocusStore } from "./focus-store";
 import ItemList from "./ItemList.vue";
 import ItemPage from "./ItemPage.vue";
 import type { ProjectItem } from "./items-store";
@@ -11,7 +16,7 @@ import RunList from "./RunList.vue";
 import RunPage from "./RunPage.vue";
 import type { ProjectRun } from "./runs-store";
 
-/** The pull requests, the issues and the runs of GitHub Actions of all projects. Each one can become a chat. */
+/** The pull requests, the issues and the runs of GitHub Actions, of the open project or of all. Each one can become a chat. */
 const emit = defineEmits<{ chat: [] }>();
 
 const TABS = [
@@ -43,6 +48,37 @@ async function begin(item: ProjectItem, work: Work) {
   if (await opening.run(item, () => beginChat(item, work))) emit("chat");
 }
 
+const { projects } = storeToRefs(useProjectStore());
+const focus = useFocusStore();
+const only = computed(() => focus.project?.path);
+// What is open can belong to a project that is not listed any more.
+watch(only, (path) => {
+  if (path && shown.value && shown.value.project !== path) show(null);
+  if (path && shownRun.value?.project !== path) shownRun.value = null;
+});
+
+const menu = shallowRef<{ x: number; y: number; items: MenuItem[] } | null>(null);
+let opener: HTMLElement | null = null;
+function chooseProject(event: MouseEvent) {
+  opener = event.currentTarget as HTMLElement;
+  const { left, bottom } = opener.getBoundingClientRect();
+  const item = (label: string, path: string | null, icon: MenuItem["icon"]): MenuItem => ({
+    label,
+    icon: (only.value ?? null) === path ? Check : icon,
+    run: () => {
+      show(null);
+      shownRun.value = null;
+      focus.choose(path);
+    },
+  });
+  const items = projects.value.filter(({ isMissing }) => !isMissing).map(({ name, path }) => item(name, path, Folder));
+  menu.value = { x: left, y: bottom, items: [item("All projects", null, Layers), ...items] };
+}
+function closeMenu(cancelled: boolean) {
+  menu.value = null;
+  if (cancelled) opener?.focus();
+}
+
 function show(item: ProjectItem | null) {
   shown.value = item;
   opening.failed = null;
@@ -53,6 +89,18 @@ function show(item: ProjectItem | null) {
   <div class="github">
     <header class="header">
       <h1 class="heading">GitHub</h1>
+      <button
+        v-if="projects.length > 1"
+        type="button"
+        class="chooser"
+        aria-haspopup="menu"
+        :aria-expanded="!!menu"
+        title="Choose whose work shows here"
+        @click="chooseProject"
+      >
+        <span class="name">{{ focus.project?.name ?? "All projects" }}</span>
+        <ChevronDown :size="12" aria-hidden="true" />
+      </button>
       <ChoiceGroup v-model="kind" :options="TABS" label="What to show" />
     </header>
     <ItemPage
@@ -80,14 +128,22 @@ function show(item: ProjectItem | null) {
         :key="kind"
         class="tab"
         :kind="kind"
+        :only="only"
         :is-opening="isOpening"
         :problem="problem"
         @show="show"
         @begin="begin($event, workOf($event))"
         @leave="emit('chat')"
       />
-      <RunList v-else-if="!shown && !shownRun" class="tab" @show="shownRun = $event" @leave="emit('chat')" />
+      <RunList
+        v-else-if="!shown && !shownRun"
+        class="tab"
+        :only="only"
+        @show="shownRun = $event"
+        @leave="emit('chat')"
+      />
     </KeepAlive>
+    <ContextMenu v-if="menu" v-bind="menu" label="Show the work of" @close="closeMenu" />
   </div>
 </template>
 
@@ -102,7 +158,7 @@ function show(item: ProjectItem | null) {
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
+  gap: var(--space-2);
   width: 100%;
   max-width: calc(var(--composer-width) + 2 * var(--space-3));
   margin-inline: auto;
@@ -114,6 +170,37 @@ function show(item: ProjectItem | null) {
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.chooser {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  height: 28px;
+  margin-right: auto;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+}
+
+.chooser:is(:hover, [aria-expanded="true"]) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.chooser .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header > :last-child {
+  flex: none;
+  margin-left: auto;
 }
 
 .tab {
