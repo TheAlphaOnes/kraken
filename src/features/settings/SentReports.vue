@@ -37,8 +37,6 @@ const shown = computed(() => {
   return rows.value.filter(({ words, text }) => `${words}\n${text}`.toLowerCase().includes(wanted));
 });
 
-const day = (time: number) => new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-
 async function read() {
   isReading.value = true;
   problem.value = "";
@@ -91,7 +89,7 @@ function toggle() {
           <summary class="summary">
             <ChevronRight class="chevron" :size="12" aria-hidden="true" />
             <span class="words">{{ report.words }}</span>
-            <span class="time">{{ report.at ? `${day(report.at)}, ${clockTime(report.at)}` : "Waits" }}</span>
+            <span class="time">{{ report.at ? clockTime(report.at) : "Waits" }}</span>
           </summary>
           <p class="note">{{ report.withAccount ? "Sent with your account." : "Sent without an account." }}</p>
           <pre class="body">{{ report.text }}</pre>
