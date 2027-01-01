@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, shallowReactive, shallowRef, useId, useTemplateRef, watch } from "vue";
-import { Check, CheckCircle, Magnifier, Star, Trash2 } from "reicon-vue";
+import { Check, CheckCircle, Layers, Magnifier, Star, Trash2 } from "reicon-vue";
 import { hasMainModifier, isMac, shortcutLabel } from "../../../lib/platform";
 import { tokenCount } from "../../../lib/token-count";
 import IconButton from "../../../ui/IconButton.vue";
+import NameTile from "../../../ui/NameTile.vue";
+import RowSkeleton from "../../../ui/RowSkeleton.vue";
 import { inGroups } from "../../../ui/list-groups";
 import { useProjectStore } from "../../project/project-store";
 import { SHORTEST, useSkillSearch } from "./skill-search";
@@ -251,19 +253,27 @@ onMounted(focus);
             v-for="{ row, index } in group.rows"
             :id="`${id}-${index}`"
             :key="row.key"
-            class="entry"
+            class="entry rich"
             :class="{ active: index === activeIndex }"
             role="option"
             :aria-selected="index === activeIndex"
             @mousemove="activeKey = row.key"
             @click="show(row)"
           >
-            <CheckCircle v-if="row.own" class="there-mark" :size="14" aria-hidden="true" />
-            <span class="name">{{ row.name }}</span>
-            <span v-if="row.own?.isEdited" class="edited">Edited</span>
-            <span class="title line" :title="row.line">{{ row.line }}</span>
-            <span v-if="row.installs" class="age" :title="`${row.installs.toLocaleString('en')} installs`">
-              {{ tokenCount(row.installs) }}
+            <NameTile v-if="!row.profile" :name="row.name" />
+            <span v-else class="stack"><Layers :size="16" aria-hidden="true" /></span>
+            <span class="lines">
+              <span class="title">
+                {{ row.name }}
+                <CheckCircle v-if="row.own" class="there-mark" :size="13" aria-hidden="true" />
+              </span>
+              <span class="second">
+                <span v-if="row.own?.isEdited" class="warn">Edited</span>
+                <span class="long" :title="row.line">{{ row.line }}</span>
+                <span v-if="row.installs" :title="`${row.installs.toLocaleString('en')} installs`">
+                  {{ tokenCount(row.installs) }} installs
+                </span>
+              </span>
             </span>
             <button
               v-if="row.origin"
@@ -319,7 +329,7 @@ onMounted(focus);
         {{ searchProblem || `No skill matches “${query.trim()}”.` }}
       </p>
       <p v-else-if="!words && skills.offline" class="note">{{ skills.offline }}</p>
-      <p v-else-if="!words && !skills.popular" class="note" role="status">Loading what is popular…</p>
+      <RowSkeleton v-else-if="!words && !skills.popular" label="Loading what is popular" :rows="4" />
     </div>
 
     <footer class="footer">
@@ -346,6 +356,7 @@ onMounted(focus);
 
 <style scoped src="../../../ui/list-page.css"></style>
 <style scoped src="../../../ui/list-groups.css"></style>
+<style scoped src="../../../ui/rich-rows.css"></style>
 <style scoped>
 .page {
   padding-top: var(--space-3);
@@ -415,23 +426,21 @@ onMounted(focus);
   min-width: 68px;
 }
 
-.edited {
+/* A profile is several skills, so it has no letter. */
+.stack {
+  display: grid;
   flex: none;
-  color: var(--text-warning);
-  font-size: 12px;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-medium);
+  background: var(--bg-selected);
+  color: var(--text-secondary);
 }
 
-.name {
-  flex: none;
-  max-width: 50%;
-  overflow: hidden;
-  color: var(--text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.line {
-  color: var(--text-tertiary);
+.there-mark {
+  margin-left: 2px;
+  vertical-align: -2px;
 }
 
 .star {

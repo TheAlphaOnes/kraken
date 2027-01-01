@@ -7,6 +7,7 @@ import Button from "../../../ui/Button.vue";
 import IconButton from "../../../ui/IconButton.vue";
 import FileIcon from "../../../ui/file-icons/FileIcon.vue";
 import ExternalLink from "../../../ui/markdown/ExternalLink.vue";
+import NameTile from "../../../ui/NameTile.vue";
 import MarkdownText from "../../../ui/markdown/MarkdownText.vue";
 import { projectApi } from "../../project/api";
 import { baseName, useProjectStore } from "../../project/project-store";
@@ -115,6 +116,7 @@ onMounted(() => page.value?.focus({ preventScroll: true }));
     <div class="page">
       <header class="header">
         <IconButton small class="back" :icon="ArrowLeft" label="Back to the skills" @click="emit('close')" />
+        <NameTile :name="details?.name || skill.name" />
         <h2 class="heading">{{ details?.name || skill.name }}</h2>
         <button
           v-if="origin"
@@ -344,7 +346,9 @@ onMounted(() => page.value?.focus({ preventScroll: true }));
 
 .rows {
   margin: 0;
-  padding: 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
   list-style: none;
 }
 

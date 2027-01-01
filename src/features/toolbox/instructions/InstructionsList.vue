@@ -22,6 +22,8 @@ interface Row {
   name: string;
   line: string;
   shows: FileName | Template;
+  /** Its first lines, so that the card shows what is in it. */
+  preview: { text: string; isHeading: boolean }[];
   /** A file of the project. */
   isOwn?: boolean;
   /** The file is there. */
@@ -39,6 +41,15 @@ const lineOf = (text: string) => {
   return lines.find((line) => line && !line.startsWith("#")) ?? lines.find(Boolean) ?? "Empty";
 };
 
+/** What a card has room for. */
+const SHOWN_LINES = 7;
+const previewOf = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => line.trim())
+    .slice(0, SHOWN_LINES)
+    .map((line) => ({ text: line.replace(/^#+\s*/, ""), isHeading: /^#+\s/.test(line) }));
+
 const rows = computed<Row[]>(() => {
   const { files, isShared } = instructions;
   const agents = files[AGENTS];
@@ -51,6 +62,7 @@ const rows = computed<Row[]>(() => {
       group: `In ${projects.project?.name ?? "this project"}`,
       name,
       line,
+      preview: name === CLAUDE && isShared ? [] : previewOf(files[name]?.text ?? ""),
       shows: name,
       isOwn: true,
       isThere: !!files[name],
@@ -72,6 +84,7 @@ const rows = computed<Row[]>(() => {
       group: "Templates",
       name: template.name || "Untitled template",
       line: lineOf(template.text),
+      preview: previewOf(template.text),
       shows: template,
       isUsed,
       action:
@@ -152,37 +165,39 @@ onMounted(focus);
     <div :id="id" ref="list" class="list" role="listbox" aria-label="Instructions" @mousedown.prevent>
       <div v-for="group in groups" :key="group.title" role="group" :aria-label="group.title">
         <p class="heading-of" role="presentation">{{ group.title }}</p>
-        <div :class="{ there: group.rows[0].row.isOwn }" role="presentation">
+        <div class="cards" role="presentation">
           <div
             v-for="{ row, index } in group.rows"
             :id="`${id}-${index}`"
             :key="row.key"
-            class="entry"
-            :class="{ active: index === activeIndex }"
+            class="card"
+            :class="{ active: index === activeIndex, absent: row.isOwn && !row.isThere }"
             role="option"
             :aria-selected="index === activeIndex"
             @mousemove="activeKey = row.key"
             @click="emit('show', row.shows)"
           >
-            <template v-if="row.isOwn">
+            <div class="card-head">
               <CheckCircle v-if="row.isThere" class="there-mark" :size="14" aria-hidden="true" />
-              <span v-else class="missing" />
-            </template>
-            <span class="name">{{ row.name }}</span>
-            <span class="title line">{{ row.line }}</span>
-            <span v-if="row.isUnsaved" class="age">Not saved</span>
-            <span v-if="row.isUsed" class="is-there"><Check :size="12" aria-hidden="true" />In use</span>
-            <button
-              v-if="row.action"
-              type="button"
-              class="action"
-              tabindex="-1"
-              :disabled="instructions.isBusy"
-              :aria-label="`${row.action.label}: ${row.name}`"
-              @click.stop="row.action.run()"
-            >
-              {{ row.action.label }}
-            </button>
+              <span class="name">{{ row.name }}</span>
+              <span v-if="row.isUnsaved" class="age">Not saved</span>
+              <span v-if="row.isUsed" class="is-there"><Check :size="12" aria-hidden="true" />In use</span>
+              <button
+                v-if="row.action"
+                type="button"
+                class="action"
+                tabindex="-1"
+                :disabled="instructions.isBusy"
+                :aria-label="`${row.action.label}: ${row.name}`"
+                @click.stop="row.action.run()"
+              >
+                {{ row.action.label }}
+              </button>
+            </div>
+            <div v-if="row.preview.length > 0" class="preview">
+              <p v-for="(line, i) in row.preview" :key="i" :class="{ strong: line.isHeading }">{{ line.text }}</p>
+            </div>
+            <p v-else class="line">{{ row.line }}</p>
           </div>
         </div>
       </div>
@@ -247,26 +262,78 @@ onMounted(focus);
   pointer-events: none;
 }
 
-/* An empty ring where the check of a file is. */
-.missing {
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-3);
+  padding-inline: var(--space-3);
+}
+
+/* A page that one can read a little of. */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  height: 168px;
+  padding: var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.card.active {
+  background: var(--bg-selected);
+}
+
+.absent {
+  border: 1.5px dashed var(--border-default);
+  background: none;
+}
+
+.card-head {
+  display: flex;
   flex: none;
-  width: 12px;
-  height: 12px;
-  margin-inline: 1px;
-  border: 1.5px dashed var(--border-strong);
-  border-radius: 50%;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 26px;
 }
 
 .name {
-  flex: none;
-  max-width: 50%;
+  flex: 1;
   overflow: hidden;
   color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.line {
+.preview {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+  mask-image: linear-gradient(#000 55%, transparent);
+}
+
+.preview p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview .strong {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.line {
+  margin: 0;
+  color: var(--text-tertiary);
+  line-height: 1.5;
 }
 </style>

@@ -5,6 +5,7 @@ import { tokenCount } from "../../../lib/token-count";
 import Button from "../../../ui/Button.vue";
 import ConfirmDialog from "../../../ui/ConfirmDialog.vue";
 import IconButton from "../../../ui/IconButton.vue";
+import NameTile from "../../../ui/NameTile.vue";
 import Switch from "../../../ui/Switch.vue";
 import { useTerminalsStore } from "../../terminal/terminals-store";
 import BrowserSettings from "./BrowserSettings.vue";
@@ -113,6 +114,7 @@ onBeforeUnmount(() => {
   <section ref="page" class="page" :aria-label="server.name" @keydown.esc="handleEscape">
     <header class="header">
       <IconButton :icon="ArrowLeft" label="Back to the servers" @click="emit('close')" />
+      <NameTile :name="server.name" />
       <h2 class="heading">{{ server.id === BROWSER ? "Browser" : server.name }}</h2>
       <Switch
         :aria-label="`Use ${server.name}`"
@@ -176,9 +178,12 @@ onBeforeUnmount(() => {
 
       <template v-if="server.tools && server.tools.length > 0">
         <h3 class="label">Tools</h3>
-        <ul class="rows">
+        <ul class="rows tools">
           <li v-for="tool in server.tools" :key="tool.name" class="tool">
-            <span class="code">{{ tool.name }}</span>
+            <span class="tool-name">
+              <span class="code">{{ tool.name }}</span>
+              <span class="set" title="About how much of the context it takes">{{ tokenCount(tool.tokens) }}</span>
+            </span>
             <span v-if="tool.description" class="description" :title="tool.description">{{ tool.description }}</span>
           </li>
         </ul>
@@ -220,7 +225,10 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  margin-top: var(--space-6);
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
 }
 
 .status-text {
@@ -268,10 +276,33 @@ onBeforeUnmount(() => {
   height: var(--control-size);
 }
 
+.tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-2);
+}
+
 .tool {
   display: grid;
-  gap: 2px;
-  padding-block: 6px;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-medium);
+  background: var(--bg-hover);
+}
+
+.tool-name {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.tool-name > .code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .description {

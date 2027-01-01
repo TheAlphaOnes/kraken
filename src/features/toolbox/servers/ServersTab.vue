@@ -4,6 +4,7 @@ import { Magnifier } from "reicon-vue";
 import { storeToRefs } from "pinia";
 import { hasMainModifier, shortcutLabel } from "../../../lib/platform";
 import Button from "../../../ui/Button.vue";
+import NameTile from "../../../ui/NameTile.vue";
 import Switch from "../../../ui/Switch.vue";
 import { useChatsStore } from "../../chat/chats-store";
 import OpenProject from "../../project/OpenProject.vue";
@@ -52,13 +53,24 @@ const activeIndex = computed(() =>
   ),
 );
 
-function stateOf({ isOn, problem, needsSignIn, tools, installCommand }: Server): { text: string; isProblem?: boolean } {
+function stateOf(server: Server): { text: string; isProblem?: boolean } {
+  const { isOn, problem, needsSignIn, tools, installCommand } = server;
   if (installCommand) return { text: "Not installed" };
   if (!isOn) return { text: "Off" };
   if (needsSignIn) return { text: "Needs a sign-in", isProblem: true };
   if (problem) return { text: "Does not work", isProblem: true };
   return { text: tools ? `${tools.length} ${tools.length === 1 ? "tool" : "tools"}` : "" };
 }
+
+/** What it gives to the agents, or where it comes from while that is not known. */
+const aboutOf = ({ id, tools, line }: Server) =>
+  id === BROWSER
+    ? "Agents open pages, click and test what they build"
+    : tools?.length
+      ? tools.map(({ name }) => name.replace(/_/g, " ")).join(", ")
+      : line;
+
+const dotOf = (server: Server) => (!server.isOn ? "off" : stateOf(server).isProblem ? "fails" : "works");
 
 function handleKey(event: KeyboardEvent) {
   if (event.isComposing) return;
@@ -182,12 +194,12 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
       @keydown="hasOwn || handleKey($event)"
     >
       <template v-for="(server, i) in shown" :key="server.id">
-        <p v-if="i === 0 || groupOf(server) !== groupOf(shown[i - 1])" class="group" role="presentation">
+        <p v-if="i === 0 || groupOf(server) !== groupOf(shown[i - 1])" class="group-name" role="presentation">
           {{ groupOf(server) }}
         </p>
         <div
           :id="`${id}-${i}`"
-          class="entry server"
+          class="entry rich"
           :class="{ active: i === activeIndex && (hasOwn || activeId), off: !server.isOn }"
           role="option"
           :aria-selected="i === activeIndex"
@@ -195,16 +207,18 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
           @mouseleave="hasOwn || (activeId = '')"
           @click="step = { type: 'server', id: server.id }"
         >
-          <template v-if="server.id === BROWSER">
-            <span class="name">Browser</span>
-            <span class="line">Agents open pages, click and test what they build</span>
-          </template>
-          <template v-else>
-            <span class="name">{{ server.name }}</span>
-            <span class="line" :title="server.line">{{ server.line }}</span>
-          </template>
-          <span class="age" :class="{ problem: stateOf(server).isProblem }" :title="server.problem ?? undefined">
-            {{ stateOf(server).text }}
+          <NameTile :name="server.name" :state="dotOf(server)" />
+          <span class="lines">
+            <span class="title">{{ server.id === BROWSER ? "Browser" : server.name }}</span>
+            <span class="second">
+              <span
+                v-if="stateOf(server).text"
+                :class="{ warn: stateOf(server).isProblem }"
+                :title="server.problem ?? undefined"
+                >{{ stateOf(server).text }}</span
+              >
+              <span class="long" :title="server.line">{{ aboutOf(server) }}</span>
+            </span>
           </span>
           <Switch
             tabindex="-1"
@@ -233,6 +247,7 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
 </template>
 
 <style scoped src="../../../ui/list-page.css"></style>
+<style scoped src="../../../ui/rich-rows.css"></style>
 <style scoped>
 .page {
   padding-top: var(--space-3);
@@ -259,45 +274,11 @@ onBeforeUnmount(() => window.removeEventListener("focus", load));
   outline: none;
 }
 
-.server {
-  height: 44px;
-}
-
-.name {
-  flex: none;
-  max-width: 50%;
-  overflow: hidden;
-  color: var(--text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.off .name {
+.off .title {
   color: var(--text-tertiary);
 }
 
-.line {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.age.problem {
-  color: var(--text-warning);
-}
-
-.group {
-  margin: 0;
-  padding: var(--space-4) var(--space-3) var(--space-1);
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.group:first-child {
+.group-name:first-child {
   padding-top: var(--space-2);
 }
 
