@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import { computed, defineAsyncComponent, nextTick, shallowRef, useTemplateRef, watch } from "vue";
-import { Add, FolderOpen, RecordCircle3, SidebarRight, X } from "reicon-vue";
+import { Add, ArrowLeft, ArrowRight, FolderOpen, RecordCircle3, SidebarRight, X, type IconComponent } from "reicon-vue";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
 import { useChatsStore } from "../../features/chat/chats-store";
@@ -62,6 +62,7 @@ const pages = computed<SidePage[]>(() => [
     icon: sideApp(space.app).icon,
     mark: store.markOf(space),
     isLeaving: !kept.value.includes(space),
+    canMove: true,
   })),
 ]);
 const byId = computed(() => new Map(spaces.value.map((space) => [space.id, space])));
@@ -91,7 +92,13 @@ function spaceMenu(id: string, button: HTMLElement) {
   if (!space) return;
   const { left, top } = button.getBoundingClientRect();
   opener = button;
-  const items = [{ label: "Close", icon: X, run: () => store.close(space) }];
+  const move = (label: string, icon: IconComponent, by: -1 | 1): MenuItem[] =>
+    pager.value?.neighborOf(id, by) ? [{ label, icon, run: () => void pager.value?.moveBy(id, by) }] : [];
+  const items: MenuItem[] = [
+    ...move("Move left", ArrowLeft, -1),
+    ...move("Move right", ArrowRight, 1),
+    { label: "Close", icon: X, startsGroup: kept.value.length > 1, run: () => store.close(space) },
+  ];
   menu.value = { x: left, y: top - 4, label: store.titleOf(space), items };
 }
 
@@ -221,6 +228,7 @@ defineExpose({
       @alive="aliveIds = $event"
       @menu="spaceMenu"
       @close="closeSpace"
+      @place="store.place"
     >
       <template #default="{ id, isVisible, isAlive }">
         <template v-if="id === HOME">

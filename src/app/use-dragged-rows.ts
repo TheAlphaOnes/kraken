@@ -11,9 +11,9 @@ const SCROLL_STEP = 10;
 interface Row {
   id: string;
   element: HTMLElement;
-  /** Where it stands without the drag, from the top of the list. */
-  top: number;
-  height: number;
+  /** Where it stands without the drag, from the start of the list. */
+  start: number;
+  size: number;
   shift: number;
 }
 
@@ -21,10 +21,16 @@ interface Drag {
   rows: Row[];
   from: number;
   to: number;
-  startY: number;
-  /** The top of the list when the drag began, because scrolling moves it. */
-  listTop: number;
+  /** The start of the list when the drag began, because scrolling moves it. */
+  listStart: number;
   scroller: HTMLElement | null;
+  /** The pointer is beside the list and carries the row somewhere else. */
+  isOut: boolean;
+}
+
+interface Point {
+  x: number;
+  y: number;
 }
 
 interface Options {
@@ -32,6 +38,16 @@ interface Options {
   start: () => void;
   /** Called before the next render. `move` is missing when the user cancelled. */
   end: (move?: { id: string; side: "before" | "after"; other: string }) => void;
+  /** The way the rows stand. */
+  axis?: "x" | "y";
+  /** False while the order cannot change. A row can then only be carried out. */
+  canReorder?: () => boolean;
+  /** Takes a row to something beside the list. Without it, the rows stay in there. */
+  carry?: {
+    /** Null when the row is back in the list, or the drag is over. */
+    over: (id: string, at: Point | null) => void;
+    drop: (id: string) => void;
+  };
 }
 
 function scrollerOf(element: HTMLElement): HTMLElement | null {
@@ -46,13 +62,20 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
  * It uses the pointer and not the drag and drop of HTML, which the window keeps
  * for files.
  */
-export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start, end }: Options) {
+export function useDraggedRows(
+  list: Readonly<Ref<HTMLElement | null>>,
+  { start, end, axis = "y", canReorder = () => true, carry }: Options,
+) {
   const dragged = shallowRef<string | null>(null);
   const offsets = new WeakMap<HTMLElement, MotionValue<number>>();
-  let pressed: { id: string; y: number; pointer: number } | null = null;
+  let pressed: { id: string; at: Point; pointer: number } | null = null;
   let drag: Drag | null = null;
-  let pointerY = 0;
+  let pointer: Point = { x: 0, y: 0 };
   let frame = 0;
+
+  const startOf = (rect: DOMRect) => (axis === "x" ? rect.left : rect.top);
+  const sizeOf = (rect: DOMRect) => (axis === "x" ? rect.width : rect.height);
+  const listStart = () => (list.value ? startOf(list.value.getBoundingClientRect()) : 0);
 
   const elements = () => [...(list.value?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
 
@@ -60,7 +83,10 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
     let offset = offsets.get(element);
     if (!offset) {
       offset = motionValue(0);
-      offset.on("change", (y) => (element.style.transform = y === 0 ? "" : `translateY(${y}px)`));
+      offset.on(
+        "change",
+        (by) => (element.style.transform = by === 0 ? "" : `translate${axis.toUpperCase()}(${by}px)`),
+      );
       offsets.set(element, offset);
     }
     return offset;
@@ -68,15 +94,14 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
 
   /** Changes the order, and lets each row glide from where it was seen to its new place. */
   async function rearrange(change: () => void): Promise<void> {
-    const listTop = () => list.value?.getBoundingClientRect().top ?? 0;
-    const before = new Map(elements().map((row) => [row, row.getBoundingClientRect().top - listTop()]));
+    const before = new Map(elements().map((row) => [row, startOf(row.getBoundingClientRect()) - listStart()]));
     change();
     await nextTick();
     for (const row of elements()) {
       const seen = before.get(row);
       if (seen === undefined) continue;
       const offset = offsetOf(row);
-      const place = row.getBoundingClientRect().top - listTop() - offset.get();
+      const place = startOf(row.getBoundingClientRect()) - listStart() - offset.get();
       if (Math.abs(seen - place) < 0.5) {
         offset.jump(0);
         continue;
@@ -88,7 +113,7 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
 
   function press(event: PointerEvent, id: string): void {
     if (event.button !== 0 || event.ctrlKey || drag) return;
-    pressed = { id, y: event.clientY, pointer: event.pointerId };
+    pressed = { id, at: { x: event.clientX, y: event.clientY }, pointer: event.pointerId };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", cancel);
@@ -96,16 +121,23 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
 
   function begin(): void {
     if (!pressed || !list.value) return;
-    const listTop = list.value.getBoundingClientRect().top;
     const rows = elements().map((element) => {
-      const { top, height } = element.getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
       // A row can still glide from the drag before this one.
-      return { id: element.dataset.row!, element, top: top - listTop - offsetOf(element).get(), height, shift: 0 };
+      const start = startOf(rect) - listStart() - offsetOf(element).get();
+      return { id: element.dataset.row!, element, start, size: sizeOf(rect), shift: 0 };
     });
     const from = rows.findIndex(({ id }) => id === pressed?.id);
-    if (from < 0 || rows.length < 2) return forget();
+    if (from < 0 || (rows.length < 2 && !carry)) return forget();
     list.value.setPointerCapture(pressed.pointer);
-    drag = { rows, from, to: from, startY: pressed.y, listTop, scroller: scrollerOf(list.value) };
+    drag = {
+      rows,
+      from,
+      to: from,
+      listStart: listStart(),
+      scroller: axis === "y" ? scrollerOf(list.value) : null,
+      isOut: false,
+    };
     dragged.value = pressed.id;
     window.addEventListener("keydown", handleKey, true);
     start();
@@ -114,43 +146,59 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
 
   function move(event: PointerEvent): void {
     if (event.pointerId !== pressed?.pointer) return;
-    pointerY = event.clientY;
-    if (!drag && Math.abs(pointerY - pressed.y) >= START_DISTANCE) begin();
+    pointer = { x: event.clientX, y: event.clientY };
+    const [dx, dy] = [pointer.x - pressed.at.x, pointer.y - pressed.at.y];
+    const distance = carry ? Math.hypot(dx, dy) : Math.abs(axis === "x" ? dx : dy);
+    if (!drag && distance >= START_DISTANCE) begin();
     follow();
   }
 
   function follow(): void {
-    if (!drag || !list.value) return;
-    const { rows, from, startY, listTop } = drag;
+    if (!drag || !pressed || !list.value) return;
+    const { rows, from } = drag;
     const row = rows[from];
     const last = rows[rows.length - 1];
-    const scrolled = listTop - list.value.getBoundingClientRect().top;
-    const wanted = row.top + pointerY - startY + scrolled;
-    const top = Math.min(Math.max(wanted, rows[0].top), last.top + last.height - row.height);
-    offsetOf(row.element).jump(top - row.top);
+    const wasOut = drag.isOut;
+    drag.isOut = Boolean(carry) && isBeside(list.value.getBoundingClientRect());
+    if (drag.isOut) carry?.over(row.id, pointer);
+    else if (wasOut) carry?.over(row.id, null);
+
+    // The list stands as if nothing was dragged while the row is somewhere else.
+    const isStill = drag.isOut || !canReorder();
+    const scrolled = drag.listStart - listStart();
+    const wanted = row.start + pointer[axis] - pressed.at[axis] + scrolled;
+    const start = isStill ? row.start : Math.min(Math.max(wanted, rows[0].start), last.start + last.size - row.size);
+    if (!isStill) offsetOf(row.element).jump(start - row.start);
+    else if (!wasOut) glide(offsetOf(row.element), 0, GLIDE.fast);
 
     // A row makes room once the dragged one covers its middle.
-    const above = rows.slice(0, from).filter((other) => top < other.top + other.height / 2);
-    const below = rows.slice(from + 1).filter((other) => top + row.height > other.top + other.height / 2);
-    drag.to = from - above.length + below.length;
-    const step =
-      from + 1 < rows.length
-        ? rows[from + 1].top - row.top
-        : row.top + row.height - (rows[from - 1].top + rows[from - 1].height);
+    const before = isStill ? [] : rows.slice(0, from).filter((other) => start < other.start + other.size / 2);
+    const after = isStill
+      ? []
+      : rows.slice(from + 1).filter((other) => start + row.size > other.start + other.size / 2);
+    drag.to = from - before.length + after.length;
+    const next = rows[from + 1];
+    const previous = rows[from - 1];
+    const step = next ? next.start - row.start : previous ? row.start + row.size - (previous.start + previous.size) : 0;
     for (const other of rows) {
       if (other === row) continue;
-      const shift = above.includes(other) ? step : below.includes(other) ? -step : 0;
+      const shift = before.includes(other) ? step : after.includes(other) ? -step : 0;
       if (shift === other.shift) continue;
       other.shift = shift;
       glide(offsetOf(other.element), shift, GLIDE.fast);
     }
   }
 
+  /** Not above or below it, where a long list only scrolls. */
+  function isBeside({ left, right }: DOMRect): boolean {
+    return pointer.x < left || pointer.x > right;
+  }
+
   function scroll(): void {
     if (!drag) return;
-    if (drag.scroller) {
+    if (drag.scroller && !drag.isOut) {
       const { top, bottom } = drag.scroller.getBoundingClientRect();
-      const past = Math.max(pointerY - (bottom - SCROLL_EDGE), 0) || Math.min(pointerY - (top + SCROLL_EDGE), 0);
+      const past = Math.max(pointer.y - (bottom - SCROLL_EDGE), 0) || Math.min(pointer.y - (top + SCROLL_EDGE), 0);
       const before = drag.scroller.scrollTop;
       drag.scroller.scrollTop += Math.max(-1, Math.min(1, past / SCROLL_EDGE)) * SCROLL_STEP;
       if (drag.scroller.scrollTop !== before) follow();
@@ -161,9 +209,10 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
   function release(event: PointerEvent): void {
     if (event.pointerId !== pressed?.pointer) return;
     if (!drag) return forget();
-    const { rows, from, to } = drag;
+    const { rows, from, to, isOut } = drag;
     const other = rows[to];
     ignoreClick();
+    if (isOut) carry?.drop(rows[from].id);
     settle(to === from ? undefined : { id: rows[from].id, side: to < from ? "before" : "after", other: other.id });
   }
 
@@ -181,6 +230,7 @@ export function useDraggedRows(list: Readonly<Ref<HTMLElement | null>>, { start,
     if (drag && pressed && list.value?.hasPointerCapture(pressed.pointer)) {
       list.value.releasePointerCapture(pressed.pointer);
     }
+    if (drag?.isOut && pressed) carry?.over(pressed.id, null);
     cancelAnimationFrame(frame);
     pressed = null;
     drag = null;

@@ -316,6 +316,17 @@ export const useSpacesStore = defineStore("spaces", () => {
     return places.value.find(({ path }) => path === project)?.name ?? baseName(project);
   }
 
+  /** Puts a space before or after another one. Those of other projects stay where they are between them. */
+  function place(id: string, side: "before" | "after", other: string): void {
+    const moved = all.value.find((space) => space.id === id);
+    const rest = all.value.filter((space) => space !== moved);
+    const index = rest.findIndex((space) => space.id === other);
+    // One of them can close while the user drags.
+    if (!moved || index < 0) return;
+    rest.splice(index + (side === "after" ? 1 : 0), 0, moved);
+    all.value = rest;
+  }
+
   function step(by: number): void {
     const ids = [...fixed.value, ...kept.value.map(({ id }) => id)];
     const next = ids[ids.indexOf(front.value) + by];
@@ -385,6 +396,7 @@ export const useSpacesStore = defineStore("spaces", () => {
     titleOf,
     strangerOf,
     markOf,
+    place,
     step,
     settled,
     isMoving,

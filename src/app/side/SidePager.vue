@@ -3,6 +3,7 @@ import { motionValue } from "motion-v";
 import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { GLIDE, glide, isMotionOff } from "../../ui/motion";
 import type { IconComponent } from "reicon-vue";
+import { useDraggedRows } from "../use-dragged-rows";
 import { MARK_LABELS, type Mark } from "./side-apps";
 
 export interface SidePage {
@@ -14,6 +15,8 @@ export interface SidePage {
   mark?: Mark;
   /** It was closed, and goes as soon as it is out of sight. */
   isLeaving?: boolean;
+  /** The user can give it another place among those that also can. */
+  canMove?: boolean;
 }
 
 /** Pages side by side, as the spaces of a browser. A swipe or an icon goes to another one. */
@@ -25,6 +28,7 @@ const emit = defineEmits<{
   menu: [id: string, dot: HTMLElement];
   close: [id: string];
   alive: [ids: string[]];
+  place: [id: string, side: "before" | "after", other: string];
 }>();
 
 const staying = computed(() => pages.filter(({ isLeaving }) => !isLeaving));
@@ -100,7 +104,12 @@ let moveId = 0;
 let swipe: Swipe | null = null;
 let timer: number | undefined;
 
-const pageAt = (index: number) => track.value?.children[index] as HTMLElement | undefined;
+/**
+ * In the page they stand in an order that never changes, and `order` puts them side by side. An element that
+ * moves in the page loses its scroll places.
+ */
+const inPage = computed(() => [...pages].sort((a, b) => (a.id < b.id ? -1 : 1)));
+const pageAt = (index: number) => track.value?.children[inPage.value.indexOf(pages[index])] as HTMLElement | undefined;
 /** Takes a page out of the row. Not with `display`, which styles all that a kept page has again on its way back. */
 const skip = (index: number, isOut: boolean) => pageAt(index)!.toggleAttribute("data-skipped", isOut);
 const isSkipping = () => pages.some((_, i) => pageAt(i)?.hasAttribute("data-skipped"));
@@ -280,7 +289,32 @@ onBeforeUnmount(() => {
   place.stop();
 });
 
+const { dragged, press, rearrange } = useDraggedRows(dots, {
+  axis: "x",
+  start: () => {},
+  end: (move) => move && emit("place", move.id, move.side, move.other),
+});
+
+/** The one that it changes places with. */
+function neighborOf(id: string, by: -1 | 1): SidePage | undefined {
+  const index = staying.value.findIndex((page) => page.id === id);
+  const other = staying.value[index + by];
+  return staying.value[index]?.canMove && other?.canMove ? other : undefined;
+}
+
+async function moveBy(id: string, by: -1 | 1) {
+  const other = neighborOf(id, by);
+  if (!other || dragged.value) return;
+  await rearrange(() => emit("place", id, by < 0 ? "before" : "after", other.id));
+}
+
 async function handleKey(event: KeyboardEvent) {
+  const by = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+  if (by && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    await moveBy(current.value, by);
+    return focusCurrent(); // An element that moves in the page loses it.
+  }
   const last = staying.value.length - 1;
   const index = staying.value.findIndex(({ id }) => id === current.value);
   const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: last }[event.key];
@@ -294,7 +328,7 @@ async function focusCurrent() {
   await nextTick();
   dots.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
 }
-defineExpose({ focusCurrent });
+defineExpose({ focusCurrent, moveBy, neighborOf });
 </script>
 
 <template>
@@ -302,11 +336,12 @@ defineExpose({ focusCurrent });
     <div ref="viewport" class="viewport" @wheel.passive="follow">
       <div ref="track" class="track">
         <div
-          v-for="page in pages"
+          v-for="page in inPage"
           :id="`${id}-${page.id}`"
           :key="page.id"
           class="page"
           :class="{ away: !visible.has(page.id) }"
+          :style="{ order: pages.indexOf(page) }"
           role="tabpanel"
           :aria-label="page.label"
         >
@@ -321,6 +356,7 @@ defineExpose({ focusCurrent });
         v-show="staying.length > 1"
         ref="dots"
         class="dots"
+        :class="{ dragging: dragged }"
         role="tablist"
         aria-label="Apps of the sidebar"
         @keydown="handleKey"
@@ -330,12 +366,16 @@ defineExpose({ focusCurrent });
           :key="page.id"
           type="button"
           class="dot"
+          :class="{ dragged: page.id === dragged }"
+          :data-row="page.canMove ? page.id : undefined"
           role="tab"
           :title="tooltip(page)"
           :aria-label="tooltip(page)"
           :aria-selected="page.id === current"
           :aria-controls="`${id}-${page.id}`"
           :tabindex="page.id === current ? 0 : -1"
+          :aria-keyshortcuts="page.canMove ? 'Alt+ArrowLeft Alt+ArrowRight' : undefined"
+          @pointerdown="page.canMove && press($event, page.id)"
           @click="current = page.id"
           @auxclick="$event.button === 1 && emit('close', page.id)"
           @contextmenu.prevent="emit('menu', page.id, $event.currentTarget as HTMLElement)"
@@ -442,6 +482,26 @@ defineExpose({ focusCurrent });
 
 .dot[aria-selected="true"] {
   color: var(--text-primary);
+}
+
+/* It passes over the others, so nothing may show through. */
+.dot.dragged {
+  z-index: 1;
+  align-self: center;
+  height: 24px;
+  border-radius: var(--radius-small);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+
+.dots.dragging,
+.dots.dragging * {
+  cursor: grabbing;
+}
+
+/* The pointer passes over the others without choosing them. */
+.dots.dragging .dot {
+  pointer-events: none;
 }
 
 .dot:focus-visible {
