@@ -106,7 +106,8 @@ function confirmRemoval() {
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 0;
+  /* Room for the ring of the chosen theme, which is drawn outside the card. */
+  padding: 0 0 0 4px;
   border: 0;
 }
 
@@ -157,7 +158,7 @@ function confirmRemoval() {
 
 .theme:has(:focus-visible) .picture {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 4px;
+  outline-offset: 2px;
 }
 
 .page {
