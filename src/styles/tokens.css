@@ -1,9 +1,9 @@
 /* The only place raw values live. Names that a theme may change are listed in
    src/features/themes/theme-file.ts. */
 
-/* Kraken: deep indigo water, panels with a trace of the same hue, and the pink of
-   the logo as the only loud color, with white on it. Code has the colors of the
-   sea, and never pink. */
+/* Kraken: black as deep as Black, with a breath of violet in its panels. The
+   lavender text and the pink of the logo are the only colors; code keeps the
+   colors of the sea, and never pink. */
 /* Also the base of every other theme, so that a preview of one inherits nothing
    from the theme in use. */
 :root,
@@ -11,29 +11,29 @@
 [data-base] {
   color-scheme: dark;
 
-  --bg-root: #070810;
-  --bg-panel: #111322;
+  --bg-root: #020106;
+  --bg-panel: #0a0812;
   /* Menus and dialogs. Lighter than a panel, so that they need no outline. */
-  --bg-raised: #1b1e30;
+  --bg-raised: #13101d;
   --bg-scrim: rgba(4, 5, 12, 0.5);
-  --bg-hover: #9da1d314;
-  --bg-selected: #9da1d329;
+  --bg-hover: #beb6ff0f;
+  --bg-selected: #beb6ff1f;
 
-  --text-primary: #e8ebf5;
-  --text-secondary: #a6a9c2;
-  --text-tertiary: #8487a3;
+  --text-primary: #ece9f7;
+  --text-secondary: #a7a2c2;
+  --text-tertiary: #807b9b;
 
-  --border-default: #9da1d31f;
-  --border-strong: #9da1d35c;
+  --border-default: #beb6ff17;
+  --border-strong: #beb6ff47;
 
   /* Soft, so that it guides and does not frame. */
   --focus-ring: color-mix(in srgb, var(--accent) 45%, transparent);
 
-  --accent: #d31f6b;
-  --accent-hover: #da2a74;
+  --accent: #bd195d;
+  --accent-hover: #c81c63;
   --text-on-accent: #ffffff;
   /* The accent as text and small icons, which need more contrast than a surface. */
-  --accent-text: #f07ba6;
+  --accent-text: #e07a9f;
 
   --text-danger: #ff95a5;
   --text-warning: #f2c57c;
@@ -68,7 +68,7 @@
 
   /* Solid #rrggbb values, because the terminal engine reads them. */
   --terminal-selection: #3f4268;
-  --terminal-cursor: #f07ba6;
+  --terminal-cursor: #e07a9f;
   --terminal-black: #2c2d42;
   --terminal-red: #f07a8c;
   --terminal-green: #7fd1a0;

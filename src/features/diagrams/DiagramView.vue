@@ -18,7 +18,7 @@ const SAVE_DELAY = 500;
 const themes = useThemesStore();
 let applied = "";
 const isStock = (color: string) =>
-  [applied, STOCK_BACKGROUND, "#1c1c2a", "#090f14", "#111322", "#0c0c0e", "#ffffff", "#fff"].includes(color) ||
+  [applied, STOCK_BACKGROUND, "#1c1c2a", "#090f14", "#111322", "#0a0812", "#0c0c0e", "#ffffff", "#fff"].includes(color) ||
   themes.themes.some(({ colors }) => colors["bg-panel"] === color);
 
 type OpenDrawEditor = InstanceType<typeof OpenDraw>["editor"];

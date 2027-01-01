@@ -91,14 +91,19 @@ function confirmRemoval() {
 <style scoped>
 .picker {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
 }
 
 .themes {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-4);
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -109,7 +114,10 @@ function confirmRemoval() {
   position: relative;
   display: grid;
   gap: var(--space-2);
+  /* A narrow column, such as with both sidebars open, shrinks the cards instead of cutting them. */
   width: 112px;
+  max-width: 100%;
+  min-width: 0;
   color: var(--text-secondary);
   font-size: var(--text-small);
 }
