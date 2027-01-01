@@ -107,6 +107,35 @@ export interface KeptWorktree {
   changes: number;
 }
 
+type Snapshot = Promise<string | null>;
+const taking = new Map<string, Snapshot>();
+const waiting = new Map<string, Snapshot>();
+
+/**
+ * Many agents can work in one folder, and each looks at the files after each of its tools. So one snapshot is taken
+ * at a time, and all who ask meanwhile share the next one. Never the one that is being taken: it can have passed a
+ * file that was written since.
+ */
+function snapshotOf(project: string): Snapshot {
+  const next = waiting.get(project);
+  if (next) return next;
+  const now = taking.get(project);
+  if (!now) return takeSnapshot(project);
+  const begin = (): Snapshot => {
+    waiting.delete(project);
+    return takeSnapshot(project);
+  };
+  const shared = now.then(begin, begin);
+  waiting.set(project, shared);
+  return shared;
+}
+
+function takeSnapshot(project: string): Snapshot {
+  const snapshot = invoke<string | null>("git_snapshot", { project }).finally(() => taking.delete(project));
+  taking.set(project, snapshot);
+  return snapshot;
+}
+
 /** Takes the path of a project or of a worktree. */
 export function gitOf(project: string) {
   return {
@@ -142,7 +171,7 @@ export function gitOf(project: string) {
     patch: ({ path, from }: Pick<Change, "path" | "from">, scope: Scope | ReplyScope = null, ignoresSpace = false) =>
       invoke<string>("git_patch", { project, path, from, scope, look: { ignoresSpace } }),
     /** Remembers every file. Null when the project is not in Git. */
-    snapshot: () => invoke<string | null>("git_snapshot", { project }),
+    snapshot: () => snapshotOf(project),
     /** The files that changed during the replies, and are not as before them. */
     touched: (spans: Span[]) => invoke<Touched[]>("git_touched", { project, spans }),
     /** Returns a snapshot from just before, to take it back. */

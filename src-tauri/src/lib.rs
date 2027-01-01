@@ -2,6 +2,7 @@ mod agents;
 mod devices;
 mod downloads;
 mod dropped_files;
+mod file_limit;
 mod hello;
 mod key_repeat;
 mod leaving;
@@ -29,6 +30,7 @@ pub use agents::ran_as_bridge;
 pub fn run() {
     performance::begin();
     key_repeat::enable();
+    file_limit::raise();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.menu(leaving::menu).on_menu_event(leaving::on_menu_event);
