@@ -370,6 +370,15 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
   }
 }
 
+/** From the end, where it nearly always is, and without the proxies of Vue. */
+function findTool(parts: Part[], id: string): Part | undefined {
+  const raw = toRaw(parts);
+  for (let i = raw.length - 1; i >= 0; i--) {
+    const part = raw[i];
+    if (part.type === "tool" && part.id === id) return parts[i];
+  }
+}
+
 /** Adds what a reply or a subagent did. False for any other event. */
 function applyWork(parts: Part[], event: AgentEvent, now: number): boolean {
   const last = parts[parts.length - 1];
@@ -392,7 +401,7 @@ function applyWork(parts: Part[], event: AgentEvent, now: number): boolean {
       parts.push(event);
       return true;
     case "toolStart": {
-      const known = parts.find((part) => part.type === "tool" && part.id === event.id);
+      const known = findTool(parts, event.id);
       if (known?.type === "tool") {
         known.kind = event.kind;
         known.target = event.target;
@@ -409,7 +418,7 @@ function applyWork(parts: Part[], event: AgentEvent, now: number): boolean {
       return true;
     }
     case "toolEnd": {
-      const tool = parts.find((part) => part.type === "tool" && part.id === event.id);
+      const tool = findTool(parts, event.id);
       if (tool?.type !== "tool") return true;
       tool.status = event.failed ? "failed" : "done";
       tool.endedAt = now;
@@ -527,7 +536,8 @@ function subagentsOf(message: AgentMessage): Subagent[] {
 /** Whether such a tool runs. Without an id, whether any does. */
 export function hasRunningTool(message: Message, id?: string): boolean {
   if (message.role !== "agent") return false;
-  return message.parts.some(
+  // Asked for each tool, over all steps of a long chat. Nothing is drawn from it, so Vue need not follow each step.
+  return toRaw(message).parts.some(
     (part) => part.type === "tool" && part.status === "running" && (id === undefined || part.id === id),
   );
 }
@@ -636,8 +646,18 @@ export function fileOf({ kind, status, target }: ToolPart): string | null {
 /** How the loader moves. */
 export type Rhythm = "think" | "write" | "work" | "wait";
 
-/** The last line that has words, without the marks of Markdown. */
-export const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*`#]/g, "").trim() ?? "";
+/** More than any row shows. Past it a long line stays the same, and is not laid out again with each word. */
+const LONGEST_LINE = 300;
+
+/** The start of the last line that has words, without the marks of Markdown. */
+export function lastLine(text: string): string {
+  const words = text.trimEnd();
+  const start = words.lastIndexOf("\n") + 1;
+  return words
+    .slice(start, start + LONGEST_LINE)
+    .replace(/[*`#]/g, "")
+    .trim();
+}
 
 /** What a tool that runs now does, such as "Reading src/auth.ts". Empty between two of them. */
 export function runningStep(parts: readonly Part[] = []): string {

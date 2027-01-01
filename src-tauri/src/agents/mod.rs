@@ -20,6 +20,7 @@ mod history;
 mod iso_time;
 mod opencode;
 mod past;
+mod pieces;
 mod preview;
 pub mod process;
 pub mod protocol;
@@ -295,11 +296,11 @@ pub async fn agent_open(
     })?;
     let own = agent.clone();
     let running = with_agent(&app, projects, project, agent, move |driver, root| {
-        let report = move |event| {
+        let report = pieces::gathered(move |event| {
             if let Err(error) = events.send(event) {
                 eprintln!("could not report an agent event: {error}");
             }
-        };
+        });
         let others: Vec<_> = others.into_iter().filter(Driver::is_installed).collect();
         let team = Team::new(root.clone(), credits, others, driver.tool_time, Box::new(report));
         team.remember(retired);
