@@ -611,11 +611,49 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--text-primary);
-  color: var(--bg-root);
+  isolation: isolate;
+  background: linear-gradient(145deg, #f3f6fa 10%, #9aa4b7 50%, #e7ecf3 90%);
+  color: #0b0d14;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.9),
+    inset 0 -2px 3px rgba(10, 12, 22, 0.45),
+    0 1px 2px rgba(0, 0, 0, 0.35);
   transition:
-    background-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    filter var(--duration-fast) var(--ease-out),
     transform var(--duration-fast) var(--ease-out);
+}
+
+/* Liquid metal: a slow chrome swirl behind the mark. The layer is round and
+   turns around its centre, so the light sweeps while the edge stays still. */
+.send::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 210deg,
+    #fafbfd 0deg,
+    #c2c9d6 30deg,
+    #ffffff 62deg,
+    #8d97a8 98deg,
+    #e2e8f0 128deg,
+    #ffffff 158deg,
+    color-mix(in srgb, var(--accent) 30%, #eef1f6) 196deg,
+    #aab3c4 226deg,
+    #f8fafc 256deg,
+    #929cb0 286deg,
+    #e9edf3 318deg,
+    #fafbfd 360deg
+  );
+  animation: send-liquid 8s linear infinite;
+}
+
+@keyframes send-liquid {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 .send::after {
@@ -624,17 +662,33 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   inset: calc((var(--control-size) - var(--hit-target)) / 2);
 }
 
+.send > :deep(svg) {
+  filter: drop-shadow(0 1px 0.5px rgba(255, 255, 255, 0.55));
+}
+
 .send:hover {
-  background: var(--accent-hover);
+  filter: brightness(1.07) saturate(1.08);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    inset 0 -2px 3px rgba(10, 12, 22, 0.4),
+    0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent) 50%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .send:active {
-  transform: scale(0.96);
+  transform: scale(0.94);
+  filter: brightness(1.12);
 }
 
 .send:disabled {
-  opacity: 0.4;
+  opacity: 0.42;
+  filter: saturate(0.55);
   pointer-events: none;
+}
+
+.send:disabled::before {
+  animation: none;
 }
 
 .stop-mark {
@@ -642,5 +696,6 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   height: 10px;
   border-radius: 2px;
   background: currentColor;
+  box-shadow: 0 1px 0.5px rgba(255, 255, 255, 0.55);
 }
 </style>
