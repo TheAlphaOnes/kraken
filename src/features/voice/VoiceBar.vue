@@ -4,10 +4,16 @@ import { Check, X } from "reicon-vue";
 import { shortcutLabel } from "../../lib/platform";
 import { useSettingsStore } from "../../lib/settings";
 import IconButton from "../../ui/IconButton.vue";
-import { useVoiceStore, type Dictation } from "./voice-store";
+import { moodOf, useVoiceStore, type Dictation } from "./voice-store";
+import VoiceSound from "./VoiceSound.vue";
 
 /** In place of the controls of the message box, from the first word until the last one is written. */
-const { id, dictation } = defineProps<{ id: string; dictation: Dictation }>();
+const { id, dictation } = defineProps<{
+  id: string;
+  dictation: Dictation;
+  /** The Kraken stands above it and shows the sound. */
+  hasKraken?: boolean;
+}>();
 const emit = defineEmits<{ used: [] }>();
 
 const voice = useVoiceStore();
@@ -48,6 +54,7 @@ function use(what: (id: string) => void) {
         </span>
       </Transition>
     </div>
+    <VoiceSound v-if="!hasKraken" :mood="moodOf(dictation)" />
     <template v-if="dictation.isRecording">
       <span class="time">{{ time }}</span>
       <IconButton :icon="Check" label="Done" :shortcut="shortcutLabel('D', { shift: true })" @click="use(voice.stop)" />
@@ -75,11 +82,12 @@ function use(what: (id: string) => void) {
 .status {
   position: absolute;
   inset: 0 auto 0 0;
-  display: flex;
-  align-items: center;
   max-width: 100%;
+  overflow: hidden;
   color: var(--text-secondary);
   font-size: var(--text-small);
+  line-height: var(--control-size);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

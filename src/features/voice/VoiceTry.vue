@@ -72,7 +72,13 @@ function start() {
     <p v-if="dictation?.problem" class="problem" role="alert">{{ dictation.problem.message }}</p>
     <VoiceKraken v-if="dictation && isBusy(dictation)" :mood="moodOf(dictation)" :words="countWords(dictation)" />
     <div class="below">
-      <VoiceBar v-if="dictation && isBusy(dictation)" :id="ID" :dictation="dictation" @used="root?.focus()" />
+      <VoiceBar
+        v-if="dictation && isBusy(dictation)"
+        :id="ID"
+        :dictation="dictation"
+        has-kraken
+        @used="root?.focus()"
+      />
       <Button v-else @click="start">
         <Microphone :size="14" aria-hidden="true" />
         {{ isOwn ? "Try again" : "Try it with your voice" }}

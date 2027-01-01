@@ -12,9 +12,8 @@ import { createLiveWords } from "../voice/live-words";
 import { useDictation } from "../voice/use-dictation";
 import VoiceBar from "../voice/VoiceBar.vue";
 import VoiceButton from "../voice/VoiceButton.vue";
-import VoiceKraken from "../voice/VoiceKraken.vue";
 import VoiceProblem from "../voice/VoiceProblem.vue";
-import { countWords, isBusy, moodOf, useVoiceStore } from "../voice/voice-store";
+import { isBusy, useVoiceStore } from "../voice/voice-store";
 import { blockCommands } from "./commands";
 import { NOTE_EXTENSIONS, addWords, loadNotes, register, saveNotes } from "./notes";
 import TableTools from "./TableTools.vue";
@@ -193,12 +192,9 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="dictation && (dictation.problem || isBusy(dictation))" class="voice">
       <VoiceProblem v-if="dictation.problem" :id="voiceId" :dictation="dictation" @discarded="focus" />
-      <template v-if="isBusy(dictation)">
-        <VoiceKraken :mood="moodOf(dictation)" :words="countWords(dictation)" />
-        <div class="voice-row">
-          <VoiceBar :id="voiceId" :dictation="dictation" @used="focus" />
-        </div>
-      </template>
+      <div v-if="isBusy(dictation)" class="voice-row">
+        <VoiceBar :id="voiceId" :dictation="dictation" @used="focus" />
+      </div>
     </div>
     <input ref="picker" hidden type="file" accept="image/*" multiple @change="pickPictures" />
     <Teleport to="body">
@@ -257,14 +253,6 @@ onBeforeUnmount(() => {
 .voice-row {
   display: flex;
   padding: var(--space-1) var(--space-2) var(--space-2);
-}
-
-/* The sidebar can be narrower than the longest status. */
-.voice-row :deep(.status) {
-  display: block;
-  overflow: hidden;
-  line-height: var(--control-size);
-  text-overflow: ellipsis;
 }
 
 .title {
