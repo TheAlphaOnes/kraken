@@ -87,11 +87,13 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
 
   async function draw(chat: Chat, { name: _, ...wish }: Input, name: string): Promise<string> {
     // Loaded on first use, because few chats draw.
-    const { changeDrawing, loadFont, outline } = await import("../features/diagrams/agent-drawing");
+    const { adviceOn, changeDrawing, loadFont, outline } = await import("../features/diagrams/agent-drawing");
     await loadFont();
     const made = await drawings.rewrite(chat.project, name, (elements) => changeDrawing(elements, wish as DrawingWish));
     await showDrawing(chat, made.name);
-    return `“${made.name}” is drawn, in .kraken/drawings/${made.name}.opendraw. It has:\n${outline(made.elements)}`;
+    const advice = adviceOn(made.elements);
+    const words = `“${made.name}” is drawn, in .kraken/drawings/${made.name}.opendraw. It has:\n${outline(made.elements)}`;
+    return advice ? `${words}\n\n${advice}` : words;
   }
 
   async function read(chat: Chat, wanted?: string): Promise<string> {

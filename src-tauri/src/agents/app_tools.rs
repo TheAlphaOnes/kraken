@@ -124,8 +124,10 @@ pub fn add_drawing_note(prompt: &mut Prompt) -> bool {
              3. Tell the plan in a few sentences: what each new part is responsible for, why it is made this way, \
              where the data goes, and what must be secure. Ask when a decision is the user's. Otherwise go on and build it.\n\
              4. When it is built, make the drawing match the code, in its usual colors.\n\
-             Draw what runs or keeps data, not each file: about 5 to 15 shapes, each with its name and in a few words what it does. \
-             Group them by color, and write on each arrow what goes along it. Keep the ids and the places that are there.\n\
+             Draw what runs or keeps data, not each file: 5 to 15 shapes, each with its name and in at most 8 words what it does. \
+             When it gets more, keep the main parts there, and give the details of one part a drawing of its own. \
+             Put what belongs together into an area with a color of its own, draw only the arrows that matter, \
+             and write on each in 1 to 3 words what goes along it. Keep the ids that are there.\n\
              Skip this for questions, small fixes and changes that leave the architecture as it is."
         )
     } else {
@@ -180,12 +182,9 @@ pub fn list() -> Vec<Value> {
         "properties": {
             "id": text("A short name that you choose, such as “api”. A known id changes that shape, and what you leave out stays."),
             "kind": { "type": "string", "enum": ["rectangle", "ellipse", "diamond", "stickynote", "text"], "description": "A rectangle when you leave it out." },
-            "text": text("The words in it. The shape gets the size that they need."),
+            "text": text("The name, and on the next line what it does in at most 8 words."),
             "color": color,
-            "x": number("Leave out x and y, and the shape gets a good place by itself."),
-            "y": number("Goes down."),
-            "width": number("Leave it out for the size of the text."),
-            "height": number("Leave it out for the size of the text."),
+            "area": text("The name of the part of the system that it belongs to, such as “Website”. The shapes of an area stand together in a frame with this name. An empty one takes it out."),
         },
         "required": ["id"],
         "additionalProperties": false,
@@ -196,7 +195,7 @@ pub fn list() -> Vec<Value> {
             "id": text("Leave it out for “from-to-to”, such as “web-to-api”."),
             "from": text("The id of a shape."),
             "to": text("The id of a shape."),
-            "text": text("Few words beside the arrow."),
+            "text": text("What goes along it, in 1 to 3 words."),
             "color": color,
             "dashed": { "type": "boolean" },
             "heads": { "type": "string", "enum": ["end", "both", "none"] },
@@ -213,7 +212,7 @@ pub fn list() -> Vec<Value> {
         json!({
             "name": DRAW,
             "description": "Draws in a drawing of the project, and shows it to the user. Say which shapes there are and what is connected. \
-                The app finds the places and attaches the arrows, so that they follow the shapes. \
+                The app finds the places, leads the arrows around the shapes and attaches them. One drawing has at most 16 shapes, so that it can be read at one look. \
                 It makes the drawing when there is none with this name, and otherwise changes only what you name.",
             "inputSchema": {
                 "type": "object",

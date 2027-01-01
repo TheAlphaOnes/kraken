@@ -1,0 +1,5 @@
+KrakenCode lays out drawings with elkjs (Eclipse Layout Kernel), https://github.com/kieler/elkjs
+
+Copyright (c) Kiel University and others.
+
+It is used unchanged under the Eclipse Public License 2.0, https://www.eclipse.org/legal/epl-2.0/. Its source code is at the address above.

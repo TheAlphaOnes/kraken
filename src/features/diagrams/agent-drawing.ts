@@ -1,20 +1,21 @@
 import {
   COLOR_PALETTE,
   bindingAt,
-  boundTipsPatch,
   containerSizeForText,
   fontCss,
   getCommonBounds,
   isBindableShape,
   isBoundText,
   isLinearElement,
+  isFrameElement,
   isTextContainer,
   layoutBoundText,
   layoutText,
-  measureTextWidth,
   newElement,
+  newFrameElement,
   newLinearElement,
   newTextElement,
+  outlineIntersections,
   resolveTipBinding,
   scenePointOf,
   wrapText,
@@ -23,7 +24,8 @@ import {
   type OpenDrawLinearElement,
   type Point,
 } from "@opendrawjs/core";
-import { arrange, type Box } from "./arrange";
+import { arrange, type Box, type Link } from "./arrange";
+import { crosses, findWay, linesOf, straight } from "./find-way";
 
 /**
  * What an agent says about a drawing, turned into elements. It names shapes and what is
@@ -39,10 +41,8 @@ interface ShapeWish {
   kind?: (typeof KINDS)[number];
   text?: string;
   color?: (typeof COLORS)[number];
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
+  /** The name of the area that it belongs to. Empty takes it out. */
+  area?: string;
 }
 
 interface ArrowWish {
@@ -69,7 +69,12 @@ const WIDEST_TEXT = 220;
 const LEAST = { width: 120, height: 60 };
 const NOTE_SIZE = 180;
 /** Between what is there and what comes new. */
-const APART = 80;
+const APART = 110;
+/** The words on an arrow are smaller than those in a shape. */
+const SMALL = 16;
+const WIDEST_WORDS = 170;
+/** More cannot be read at one look. */
+const MOST_SHAPES = 16;
 
 const labelOf = (id: string) => `${id}-text`;
 const ends = ({ startBinding, endBinding }: OpenDrawLinearElement) =>
@@ -86,9 +91,8 @@ function check({ shapes = [], arrows = [], remove = [] }: DrawingWish): void {
     if (typeof shape.id !== "string" || !shape.id) throw new Error("Each shape needs an id.");
     oneOf(shape.kind, KINDS, "kind");
     oneOf(shape.color, COLORS, "color");
-    for (const key of ["x", "y", "width", "height"] as const)
-      if (shape[key] !== undefined && !Number.isFinite(shape[key]))
-        throw new Error(`${key} of “${shape.id}” is no number.`);
+    if (shape.area !== undefined && typeof shape.area !== "string")
+      throw new Error(`The area of “${shape.id}” is no name.`);
   }
   for (const arrow of arrows) {
     if (typeof arrow.from !== "string" || typeof arrow.to !== "string")
@@ -114,7 +118,16 @@ function sizeFor(kind: (typeof KINDS)[number], text: string) {
 const styleOf = (color?: ShapeWish["color"]) =>
   color && { strokeColor: COLOR_PALETTE[color][4], backgroundColor: COLOR_PALETTE[color][1] };
 
-export function changeDrawing(before: readonly OpenDrawElement[], wish: DrawingWish): OpenDrawElement[] {
+/**
+ * A mark on each shape that the app placed: its seed, which only changes how the line looks, is made from the place.
+ * One that does not fit was moved by the user, or is theirs.
+ */
+const markOf = ({ x, y }: Point) => (Math.imul(Math.round(x) ^ 0x9e3779b9, 0x01000193) ^ Math.round(y)) >>> 1;
+const isOurs = (shape: OpenDrawElement) => shape.seed === markOf(shape);
+
+const areaId = (name: string) => `area-${name}`;
+
+export async function changeDrawing(before: readonly OpenDrawElement[], wish: DrawingWish): Promise<OpenDrawElement[]> {
   check(wish);
   const { shapes = [], arrows = [], remove = [] } = wish;
   const all = new Map(before.map((element) => [element.id, element]));
@@ -145,12 +158,18 @@ export function changeDrawing(before: readonly OpenDrawElement[], wish: DrawingW
     const size = isNewSize ? sizeFor(kind, text) : { width: known.width, height: known.height };
     const place = {
       id: wished.id,
-      x: wished.x ?? known?.x ?? 0,
-      y: wished.y ?? known?.y ?? 0,
-      width: wished.width ?? size.width,
-      height: wished.height ?? size.height,
+      x: known?.x ?? 0,
+      y: known?.y ?? 0,
+      ...size,
+      seed: known?.seed,
+      frameId: wished.area === undefined ? (known?.frameId ?? null) : wished.area ? areaId(wished.area) : null,
     };
-    if (!known && (wished.x === undefined || wished.y === undefined)) unplaced.add(wished.id);
+    if (wished.area && !all.has(areaId(wished.area)))
+      all.set(
+        areaId(wished.area),
+        newFrameElement({ id: areaId(wished.area), x: 0, y: 0, width: 1, height: 1, name: wished.area }),
+      );
+    if (!known) unplaced.add(wished.id);
     const old = known && { strokeColor: known.strokeColor, backgroundColor: known.backgroundColor };
     const style = styleOf(wished.color) ?? old;
     if (kind === "text") {
@@ -210,7 +229,7 @@ export function changeDrawing(before: readonly OpenDrawElement[], wish: DrawingW
         ...(wished.color && { strokeColor: COLOR_PALETTE[wished.color][4] }),
         strokeStyle: wished.dashed ? "dashed" : "solid",
       },
-      roundness: "round",
+      elbowed: true,
       startArrowhead: heads === "both" ? "arrow" : null,
       endArrowhead: heads === "none" ? null : "arrow",
     }) as OpenDrawLinearElement;
@@ -221,74 +240,228 @@ export function changeDrawing(before: readonly OpenDrawElement[], wish: DrawingW
     if (wished.text !== undefined) labels.set(id, wished.text);
   }
 
+  // Words in their shapes, which can grow
+  const fitWords = () => {
+    for (const text of [...all.values()]) {
+      if (!isBoundText(text)) continue;
+      const container = all.get(text.containerId);
+      if (!container || !isTextContainer(container) || !touched.has(container.id)) continue;
+      const layout = layoutBoundText(text, container);
+      all.set(text.id, { ...text, ...layout.text, frameId: container.frameId });
+      if (layout.container) all.set(container.id, { ...container, ...layout.container } as OpenDrawElement);
+    }
+  };
+  fitWords();
+
   // Places
   const isDown = wish.direction !== "right";
-  const placed = [...all.values()].filter((element) => isBindableShape(element) && !isArrowLabel(element, all));
-  if (!wish.arrange) placeBesideKnown(all, placed, unplaced, isDown);
-  const wanted = wish.arrange ? placed : placed.filter(({ id }) => unplaced.has(id));
-  const bends = new Map<string, Point[]>();
-  if (wanted.length > 0) {
+  const shapesNow = () =>
+    [...all.values()].filter((element) => isBindableShape(element) && !isArrowLabel(element, all));
+  const linked = () => [...all.values()].filter(isLinearElement);
+  const wordsOf = (id: string) => {
+    const old = all.get(labelOf(id));
+    return labels.get(id) ?? (old?.type === "text" ? old.originalText : "");
+  };
+  const place = (id: string, { x, y }: Point) => {
+    all.set(id, { ...all.get(id)!, x, y, seed: markOf({ x, y }) });
+    touched.add(id);
+  };
+  const areaOf = ({ frameId }: OpenDrawElement) => (frameId && all.has(frameId) ? frameId : undefined);
+  const planFor = (wanted: readonly OpenDrawElement[]) => {
     const inside = new Set(wanted.map(({ id }) => id));
-    const links = [...all.values()].filter(isLinearElement).flatMap((arrow) => {
+    const links = linked().flatMap((arrow): Link[] => {
       const [from, to] = ends(arrow);
-      return from && to && from !== to && inside.has(from) && inside.has(to) ? [{ id: arrow.id, from, to }] : [];
+      if (!from || !to || !inside.has(from) || !inside.has(to)) return [];
+      const words = wordsOf(arrow.id);
+      return [{ id: arrow.id, from, to, words: words ? sizeOfWords(words) : undefined }];
     });
-    const widest = Math.max(
-      0,
-      ...[...labels.values()].map((text) => measureTextWidth(fontCss("hand", FONT_SIZE), text)),
+    const boxes = wanted.map((shape): Box => {
+      const { id, width, height } = shape;
+      return { id, width, height, area: areaOf(shape) };
+    });
+    return arrange(boxes, links, isDown);
+  };
+
+  // What the user moved or drew stays where it is. Without that, everything gets the best place.
+  const isFree = wish.arrange || shapesNow().every((shape) => unplaced.has(shape.id) || isOurs(shape));
+  if (isFree && shapesNow().length > 0) {
+    const plan = await planFor(shapesNow());
+    for (const [id, point] of plan.places) place(id, point);
+    for (const [id, box] of plan.areas) all.set(id, { ...all.get(id)!, ...box } as OpenDrawElement);
+    fitWords();
+    for (const arrow of linked()) {
+      const way = plan.routes.get(arrow.id);
+      if (way) lead(all, arrow, way, wordsOf(arrow.id), plan.words.get(arrow.id));
+    }
+  } else if (!isFree) {
+    placeBesideKnown(all, shapesNow(), unplaced, isDown, touched, place);
+    const wanted = shapesNow().filter(({ id }) => unplaced.has(id));
+    if (wanted.length > 0) {
+      const plan = await planFor(wanted);
+      const { x1, y2 } = getCommonBounds(shapesNow().filter(({ id }) => !unplaced.has(id)));
+      for (const [id, { x, y }] of plan.places) place(id, { x: Math.round(x1 + x), y: Math.round(y2 + APART + y) });
+    }
+    fitWords();
+    leadAround(all, shapesNow(), linked(), touched, wordsOf);
+    for (const area of [...all.values()].filter(isFrameElement)) fitArea(all, area.id);
+  }
+
+  // An area without shapes is none. A frame that the user drew stays.
+  const used = new Set(shapesNow().map(({ frameId }) => frameId));
+  for (const { id } of [...all.values()].filter(isFrameElement))
+    if (id.startsWith(areaId("")) && !used.has(id)) all.delete(id);
+  // Arrows lie in front of the areas, and words in front of all.
+  const depth = (element: OpenDrawElement) =>
+    isFrameElement(element) ? 1 : isLinearElement(element) ? 2 : isArrowLabel(element, all) ? 3 : 0;
+  return [...all.values()].sort((a, b) => depth(a) - depth(b));
+}
+
+/** What the agent should hear about its drawing. */
+export function adviceOn(elements: readonly OpenDrawElement[]): string {
+  const all = new Map(elements.map((element) => [element.id, element]));
+  const shapes = elements.filter((element) => isBindableShape(element) && !isArrowLabel(element, all));
+  const moved = shapes.filter((shape) => !isOurs(shape)).length;
+  const notes = [];
+  if (shapes.length > MOST_SHAPES)
+    notes.push(
+      `It has ${shapes.length} shapes, which is too much to read at one look. Keep the main parts here, at most ${MOST_SHAPES}, and give the details of one part a drawing of its own.`,
     );
-    const boxes: Box[] = wanted.map(({ id, width, height }) => ({ id, width, height }));
-    const plan = arrange(boxes, links, isDown, isDown ? 90 : Math.max(100, widest + 60));
-    const rest = placed.filter(({ id }) => !inside.has(id));
-    const { x1, y2 } = getCommonBounds(rest);
-    const shift = rest.length > 0 ? { x: x1, y: y2 + APART } : { x: 0, y: 0 };
-    for (const { id } of wanted) {
-      const { x, y } = plan.places.get(id)!;
-      all.set(id, { ...all.get(id)!, x: x + shift.x, y: y + shift.y });
-      touched.add(id);
-    }
-    for (const [id, points] of plan.bends)
-      bends.set(
-        id,
-        points.map(({ x, y }) => ({ x: x + shift.x, y: y + shift.y })),
-      );
-  }
+  if (moved > 0)
+    notes.push(
+      `${moved} of its shapes stay where the user put them. When that leaves it untidy, ask the user whether you may arrange all of it again.`,
+    );
+  return notes.join(" ");
+}
 
-  // Words in their shapes, which can grow
-  for (const text of [...all.values()]) {
-    if (!isBoundText(text)) continue;
-    const container = all.get(text.containerId);
-    if (!container || !isTextContainer(container) || !touched.has(container.id)) continue;
-    const layout = layoutBoundText(text, container);
-    all.set(text.id, { ...text, ...layout.text });
-    if (layout.container) all.set(container.id, { ...container, ...layout.container } as OpenDrawElement);
-  }
+const wrapWords = (text: string) => wrapText(text, "hand", SMALL, WIDEST_WORDS);
+function sizeOfWords(text: string): { width: number; height: number } {
+  const { width, height } = layoutText(wrapWords(text), "hand", SMALL);
+  // The font can be drawn a little wider than it is measured.
+  return { width: Math.ceil(width) + 6, height: Math.ceil(height) };
+}
 
-  // Arrows follow their shapes
-  const together = new Map<string, string[]>();
-  for (const arrow of [...all.values()].filter(isLinearElement)) {
-    const key = ends(arrow).sort().join(" ");
-    together.set(key, [...(together.get(key) ?? []), arrow.id]);
+/** Puts an arrow on its way, which goes from edge to edge, and its words beside it. */
+function lead(
+  all: Map<string, OpenDrawElement>,
+  arrow: OpenDrawLinearElement,
+  wanted: readonly Point[],
+  text: string,
+  place?: Point,
+): void {
+  const way = straight(wanted);
+  const [from, to] = [arrow.startBinding, arrow.endBinding].map((binding) => binding && all.get(binding.elementId));
+  if (!from || !to || !isBindableShape(from) || !isBindableShape(to)) return;
+  // A diamond and an ellipse do not reach the edge of their box everywhere.
+  const tip = (shape: typeof from, edge: Point, before: Point): Point => {
+    const length = Math.hypot(edge.x - before.x, edge.y - before.y) || 1;
+    const reach = (length + shape.width + shape.height) / length;
+    const through = { x: before.x + (edge.x - before.x) * reach, y: before.y + (edge.y - before.y) * reach };
+    const far = ({ x, y }: Point) => Math.hypot(x - before.x, y - before.y);
+    const { x, y } = outlineIntersections(shape, before, through, 6).sort((a, b) => far(a) - far(b))[0] ?? edge;
+    // Exactly in line with the corner before it.
+    return { x: before.x === edge.x ? edge.x : x, y: before.y === edge.y ? edge.y : y };
+  };
+  const start = tip(from, way[0], way[1]);
+  const end = tip(to, way[way.length - 1], way[way.length - 2]);
+  const points = [start, ...way.slice(1, -1), end];
+  const local = points.map(({ x, y }) => ({ x: x - start.x, y: y - start.y }));
+  const size = (key: "x" | "y") => Math.max(...points.map((p) => p[key])) - Math.min(...points.map((p) => p[key]));
+  all.set(arrow.id, {
+    ...arrow,
+    ...start,
+    width: size("x"),
+    height: size("y"),
+    points: local,
+    elbowed: true,
+    roundness: null,
+    startBinding: bindingAt(from, start, "orbit"),
+    endBinding: bindingAt(to, end, "orbit"),
+  } as OpenDrawElement);
+  all.delete(labelOf(arrow.id));
+  if (text && place)
+    all.set(
+      labelOf(arrow.id),
+      newTextElement({
+        id: labelOf(arrow.id),
+        ...place,
+        text: wrapWords(text),
+        textStyle: { fontSize: SMALL, fontFamily: "hand" },
+        style: { strokeColor: arrow.strokeColor },
+      }),
+    );
+}
+
+const wayOf = (arrow: OpenDrawLinearElement) => arrow.points.map((point) => scenePointOf(arrow, point));
+
+/** Leads the arrows that are new, or whose shapes changed, around everything else. */
+function leadAround(
+  all: Map<string, OpenDrawElement>,
+  shapes: readonly OpenDrawElement[],
+  arrows: readonly OpenDrawLinearElement[],
+  touched: ReadonlySet<string>,
+  wordsOf: (id: string) => string,
+): void {
+  const isStale = (arrow: OpenDrawLinearElement) => touched.has(arrow.id) || ends(arrow).some((id) => touched.has(id));
+  const lines = arrows.filter((arrow) => !isStale(arrow)).flatMap((arrow) => linesOf(wayOf(arrow)));
+  const words = arrows.flatMap((arrow) => (isStale(arrow) ? [] : (all.get(labelOf(arrow.id)) ?? [])));
+  for (const arrow of arrows.filter(isStale)) {
+    const [from, to] = ends(arrow).map((id) => all.get(id));
+    if (!from || !to) continue;
+    const way = findWay(from, to, shapes, lines) ?? [middleOf(from), middleOf(to)];
+    lines.push(...linesOf(way));
+    const text = wordsOf(arrow.id);
+    const size = text && sizeOfWords(text);
+    const place = size ? spotFor(size, way, [...shapes, ...words], lines) : undefined;
+    lead(all, arrow, way, text, place);
+    const label = all.get(labelOf(arrow.id));
+    if (label) words.push(label);
   }
-  for (const arrow of [...all.values()].filter(isLinearElement)) {
-    if (!touched.has(arrow.id) && !ends(arrow).some((id) => touched.has(id))) continue;
-    const { startBinding, endBinding } = arrow;
-    const from = startBinding && all.get(startBinding.elementId);
-    const to = endBinding && all.get(endBinding.elementId);
-    let next = arrow;
-    if (from && to && isBindableShape(from) && isBindableShape(to) && (touched.has(arrow.id) || bends.has(arrow.id))) {
-      const same = together.get(ends(arrow).sort().join(" ")) ?? [];
-      next = lead(arrow, from, to, bends.get(arrow.id) ?? [], same.indexOf(arrow.id) - (same.length - 1) / 2);
-    }
-    const patch = boundTipsPatch(next, all);
-    next = atOrigin({ ...next, ...patch } as OpenDrawLinearElement);
-    all.set(arrow.id, next as OpenDrawElement);
-    const old = all.get(labelOf(arrow.id));
-    const text = labels.get(arrow.id) ?? (old?.type === "text" ? old.originalText : "");
-    all.delete(labelOf(arrow.id));
-    if (text) all.set(labelOf(arrow.id), labelAt(next, text));
-  }
-  return [...all.values()];
+}
+
+/** Beside a line of the arrow, where the words cover the least. */
+function spotFor(
+  { width, height }: { width: number; height: number },
+  way: readonly Point[],
+  boxes: readonly (Point & { width: number; height: number })[],
+  lines: ReturnType<typeof linesOf>,
+): Point {
+  const spots = linesOf(way).flatMap(([a, b]) =>
+    [0.5, 0.3, 0.7].flatMap((part) => {
+      const at = { x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part };
+      return a.y === b.y
+        ? [at.y - height - 6, at.y + 6].map((y) => ({ x: at.x - width / 2, y }))
+        : [at.x + 8, at.x - width - 8].map((x) => ({ x, y: at.y - height / 2 }));
+    }),
+  );
+  const costOf = ({ x, y }: Point) => {
+    const own = { x, y, width, height };
+    const covered = boxes.filter((box) =>
+      crosses(
+        [
+          { x: box.x, y: box.y },
+          { x: box.x + box.width, y: box.y + box.height },
+        ],
+        own,
+      ),
+    );
+    return covered.length * 3 + lines.filter((line) => crosses(line, own)).length;
+  };
+  return spots.reduce((best, spot) => (costOf(spot) < costOf(best) ? spot : best));
+}
+
+/** The frame of an area goes around its shapes, wherever they are. */
+function fitArea(all: Map<string, OpenDrawElement>, id: string): void {
+  const inside = [...all.values()].filter(({ frameId }) => frameId === id);
+  if (!id.startsWith(areaId("")) || inside.length === 0) return;
+  const { x1, y1, x2, y2 } = getCommonBounds(inside);
+  const room = 32;
+  all.set(id, {
+    ...all.get(id)!,
+    x: x1 - room,
+    y: y1 - room,
+    width: x2 - x1 + 2 * room,
+    height: y2 - y1 + 2 * room,
+  } as OpenDrawElement);
 }
 
 /** A new shape that is connected to one that is there comes next to it, at the first free place. Takes it out of `unplaced`. */
@@ -297,9 +470,13 @@ function placeBesideKnown(
   placed: readonly OpenDrawElement[],
   unplaced: Set<string>,
   isDown: boolean,
+  touched: ReadonlySet<string>,
+  place: (id: string, point: Point) => void,
 ): void {
   const arrows = [...all.values()].filter(isLinearElement);
+  const lines = arrows.filter((arrow) => !touched.has(arrow.id)).flatMap((arrow) => linesOf(wayOf(arrow)));
   const isFree = (box: Box & Point) =>
+    !lines.some((line) => crosses(line, box)) &&
     placed.every(({ id }) => {
       const { x, y, width, height } = all.get(id)!;
       const isApart =
@@ -335,7 +512,7 @@ function placeBesideKnown(
         isFree({ id, width, height, x: along.x + (isDown ? by : 0), y: along.y + (isDown ? 0 : by) }),
       );
       if (by === undefined) continue;
-      all.set(id, { ...shape, x: along.x + (isDown ? by : 0), y: along.y + (isDown ? 0 : by) });
+      place(id, { x: Math.round(along.x + (isDown ? by : 0)), y: Math.round(along.y + (isDown ? 0 : by)) });
       unplaced.delete(id);
       hasMoved = true;
     }
@@ -349,65 +526,6 @@ const isArrowLabel = ({ id }: OpenDrawElement, all: ReadonlyMap<string, OpenDraw
   const owner = id.endsWith("-text") ? all.get(id.slice(0, -"-text".length)) : undefined;
   return owner !== undefined && isLinearElement(owner);
 };
-
-/** From one shape to another one. `lane` keeps several between the same two apart. */
-function lead(
-  arrow: OpenDrawLinearElement,
-  from: Parameters<typeof bindingAt>[0],
-  to: Parameters<typeof bindingAt>[0],
-  bends: Point[],
-  lane: number,
-): OpenDrawLinearElement {
-  let [a, b] = [middleOf(from), middleOf(to)];
-  if (from.id === to.id) {
-    // Out at the right side, and back in from above.
-    const { x, y, width, height } = from;
-    a = { x: x + width, y: y + height / 2 };
-    b = { x: x + width / 2, y };
-    bends = [{ x: x + width + 50, y: y - 40 }];
-  } else if (lane !== 0) {
-    const isUpright = Math.abs(b.y - a.y) > Math.abs(b.x - a.x);
-    const room = isUpright ? Math.min(from.width, to.width) : Math.min(from.height, to.height);
-    const by = lane * Math.min(48, room / 3);
-    const move = ({ x, y }: Point) => (isUpright ? { x: x + by, y } : { x, y: y + by });
-    [a, b, bends] = [move(a), move(b), bends.map(move)];
-  }
-  const points = [a, ...bends, b].map(({ x, y }) => ({ x: x - a.x, y: y - a.y }));
-  return {
-    ...arrow,
-    x: a.x,
-    y: a.y,
-    points,
-    roundness: bends.length > 0 ? "round" : arrow.roundness,
-    startBinding: bindingAt(from, a, "orbit"),
-    endBinding: bindingAt(to, b, "orbit"),
-  };
-}
-
-/** The first point is the place of a line. */
-function atOrigin(arrow: OpenDrawLinearElement): OpenDrawLinearElement {
-  const { x, y } = arrow.points[0];
-  return {
-    ...arrow,
-    x: arrow.x + x,
-    y: arrow.y + y,
-    points: arrow.points.map((point) => ({ x: point.x - x, y: point.y - y })),
-  };
-}
-
-function labelAt(arrow: OpenDrawLinearElement, text: string): OpenDrawElement {
-  const half = Math.floor((arrow.points.length - 1) / 2);
-  const [a, b] = [arrow.points[half], arrow.points[half + 1] ?? arrow.points[half]].map((point) =>
-    scenePointOf(arrow, point),
-  );
-  const { width, height } = layoutText(text, "hand", FONT_SIZE);
-  const isFlat = Math.abs(b.x - a.x) > Math.abs(b.y - a.y);
-  const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  const place = isFlat
-    ? { x: middle.x - width / 2, y: middle.y - height - 8 }
-    : { x: middle.x + 10, y: middle.y - height / 2 };
-  return newTextElement({ id: labelOf(arrow.id), ...place, text, style: { strokeColor: arrow.strokeColor } });
-}
 
 /** OpenDraw always writes down what an arrow is tied to, also when that is nothing. */
 export function hasLooseArrows(text: string): boolean {
@@ -452,14 +570,17 @@ export function outline(elements: readonly OpenDrawElement[]): string {
   };
   const lines = elements.flatMap((element) => {
     if (isBoundText(element) || isArrowLabel(element, byId)) return [];
-    const { id, type, x, y, width, height } = element;
+    const { id, type, x, y, width, height, frameId } = element;
+    if (isFrameElement(element)) return [`- area “${element.name}”`];
     if (isLinearElement(element)) {
       const end = (binding: OpenDrawBinding | null) => binding?.elementId ?? "nothing";
       return [`- ${type} ${id}: ${end(element.startBinding)} -> ${end(element.endBinding)}${wordsIn(id)}`];
     }
     const text = element.type === "text" ? ` “${element.originalText.replace(/\s+/g, " ")}”` : wordsIn(id);
+    const frame = frameId ? byId.get(frameId) : undefined;
+    const area = frame && isFrameElement(frame) ? ` in “${frame.name}”` : "";
     return [
-      `- ${type} ${id}${text} at ${[x, y].map(Math.round).join(",")}, ${[width, height].map(Math.round).join("×")}`,
+      `- ${type} ${id}${text}${area} at ${[x, y].map(Math.round).join(",")}, ${[width, height].map(Math.round).join("×")}`,
     ];
   });
   return lines.join("\n") || "It is empty.";

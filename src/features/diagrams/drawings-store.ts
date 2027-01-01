@@ -201,14 +201,14 @@ export const useDrawingsStore = defineStore("drawings", () => {
   function rewrite(
     project: string,
     wanted: string,
-    change: (elements: DrawingFile["elements"]) => DrawingFile["elements"],
+    change: (elements: DrawingFile["elements"]) => Promise<DrawingFile["elements"]>,
   ): Promise<{ name: string; elements: DrawingFile["elements"] }> {
     const work = last.then(async () => {
       const files = filesOf(project);
       const known = await find(project, wanted);
       const before = known && parseDrawing((await files.read(known.name)).text);
       const name = known?.name ?? wanted;
-      const elements = change(before?.elements ?? []);
+      const elements = await change(before?.elements ?? []);
       const color = before?.appState.viewBackgroundColor ?? STOCK_BACKGROUND;
       const written = await files.write(name, drawingText(elements, color), known?.version);
       if (written.type !== "saved")
