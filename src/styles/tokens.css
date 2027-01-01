@@ -1,9 +1,9 @@
 /* The only place raw values live. Names that a theme may change are listed in
    src/features/themes/theme-file.ts. */
 
-/* Kraken: black water, and panels with a trace of deep sea, all of one hue. The
-   pink of the logo is the only loud color and marks what matters, with ink on it
-   as in the icon. So code has the colors of the sea, and never pink. */
+/* Kraken: deep indigo water, panels with a trace of the same hue, and the pink of
+   the logo as the only loud color, with white on it. Code has the colors of the
+   sea, and never pink. */
 /* Also the base of every other theme, so that a preview of one inherits nothing
    from the theme in use. */
 :root,
@@ -11,34 +11,34 @@
 [data-base] {
   color-scheme: dark;
 
-  --bg-root: #000000;
-  --bg-panel: #090f14;
+  --bg-root: #070810;
+  --bg-panel: #111322;
   /* Menus and dialogs. Lighter than a panel, so that they need no outline. */
-  --bg-raised: #151b21;
+  --bg-raised: #1b1e30;
   --bg-scrim: rgba(4, 5, 12, 0.5);
-  --bg-hover: #bed0e10f;
-  --bg-selected: #bed0e121;
+  --bg-hover: #9da1d314;
+  --bg-selected: #9da1d329;
 
-  --text-primary: #e9ebee;
-  --text-secondary: #a4aeb7;
-  --text-tertiary: #7f8992;
+  --text-primary: #e8ebf5;
+  --text-secondary: #a6a9c2;
+  --text-tertiary: #8487a3;
 
-  --border-default: #bed0e11a;
-  --border-strong: #bed0e14d;
+  --border-default: #9da1d31f;
+  --border-strong: #9da1d35c;
 
   /* Soft, so that it guides and does not frame. */
   --focus-ring: color-mix(in srgb, var(--accent) 45%, transparent);
 
-  --accent: #f8467a;
-  --accent-hover: #ff648b;
-  --text-on-accent: #14040a;
+  --accent: #d31f6b;
+  --accent-hover: #da2a74;
+  --text-on-accent: #ffffff;
   /* The accent as text and small icons, which need more contrast than a surface. */
-  --accent-text: #fb829f;
+  --accent-text: #f07ba6;
 
-  --text-danger: #f87f71;
-  --text-warning: #edc885;
-  --text-success: #7ed6ac;
-  --text-running: #75bae7;
+  --text-danger: #ff95a5;
+  --text-warning: #f2c57c;
+  --text-success: #8fdcae;
+  --text-running: #7aa5f5;
   /* Behind the changed lines of a file, in every theme. */
   --bg-added: color-mix(in srgb, var(--text-success) 11%, transparent);
   --bg-removed: color-mix(in srgb, var(--text-danger) 11%, transparent);
@@ -53,38 +53,38 @@
   /* Names that the syntax highlighter (Shiki) expects. */
   --code-foreground: var(--text-primary);
   --code-background: transparent;
-  --code-token-constant: #f5b988;
-  --code-token-string: #91dbab;
-  --code-token-string-expression: #91dbab;
-  --code-token-comment: #76828c;
-  --code-token-keyword: #76b8f0;
-  --code-token-parameter: #e9ebee;
-  --code-token-function: #9be8e7;
-  --code-token-punctuation: #94a0ab;
-  --code-token-link: #9be8e7;
-  --code-token-inserted: #7ed6ac;
-  --code-token-deleted: #f87f71;
-  --code-token-changed: #edc885;
+  --code-token-constant: #f5d797;
+  --code-token-string: #9be6b8;
+  --code-token-string-expression: #9be6b8;
+  --code-token-comment: #8287b0;
+  --code-token-keyword: #b99af5;
+  --code-token-parameter: #e2e8f0;
+  --code-token-function: #9bbdff;
+  --code-token-punctuation: #9da1d3;
+  --code-token-link: #92e4eb;
+  --code-token-inserted: #9be6b8;
+  --code-token-deleted: #ff95a5;
+  --code-token-changed: #f5d797;
 
   /* Solid #rrggbb values, because the terminal engine reads them. */
-  --terminal-selection: #313f4b;
-  --terminal-cursor: #fb829f;
-  --terminal-black: #272f36;
-  --terminal-red: #f87f71;
-  --terminal-green: #7ed6ac;
-  --terminal-yellow: #edc885;
-  --terminal-blue: #75bae7;
-  --terminal-magenta: #f491b4;
-  --terminal-cyan: #86d7dc;
-  --terminal-white: #cbd2d8;
-  --terminal-bright-black: #76828c;
-  --terminal-bright-red: #fe9c8f;
-  --terminal-bright-green: #96e9c0;
-  --terminal-bright-yellow: #f7db9d;
-  --terminal-bright-blue: #99cff3;
-  --terminal-bright-magenta: #feb1ca;
-  --terminal-bright-cyan: #a3e9ed;
-  --terminal-bright-white: #f7f5f1;
+  --terminal-selection: #3f4268;
+  --terminal-cursor: #f07ba6;
+  --terminal-black: #2c2d42;
+  --terminal-red: #f07a8c;
+  --terminal-green: #7fd1a0;
+  --terminal-yellow: #e8c37a;
+  --terminal-blue: #7aa5f5;
+  --terminal-magenta: #b99af5;
+  --terminal-cyan: #6fcfd8;
+  --terminal-white: #c9cde8;
+  --terminal-bright-black: #8287b0;
+  --terminal-bright-red: #ff95a5;
+  --terminal-bright-green: #9be6b8;
+  --terminal-bright-yellow: #f5d797;
+  --terminal-bright-blue: #9bbdff;
+  --terminal-bright-magenta: #cfb6ff;
+  --terminal-bright-cyan: #92e4eb;
+  --terminal-bright-white: #f1f3ff;
 }
 
 [data-base="black"] {
