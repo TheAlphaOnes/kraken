@@ -212,7 +212,8 @@ fn refusal(answer: &Value, status: u16, fallback: &str) -> String {
     }
 }
 
-#[tauri::command]
+// The keychain can wait for the user, so it must not hold the window.
+#[tauri::command(async)]
 pub fn hello_read(app: AppHandle) -> Result<Hello, String> {
     let person = match fs::read_to_string(file(&app)?) {
         Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -261,7 +262,7 @@ pub fn hello_cancel(turns: State<'_, SignIns>) {
 }
 
 /// Ends the session on the website and forgets it on this computer.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hello_sign_out(app: AppHandle) -> Result<(), String> {
     let token = vault::read(ACCOUNT_PLACE)?.get("token").cloned().unwrap_or_default();
     if !token.is_empty() {

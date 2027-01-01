@@ -75,5 +75,5 @@ export const useHelloStore = defineStore("hello", () => {
     }
   }
 
-  return { canSignIn, person, isSigningIn, problem, code, isAsking, load, skip, signIn, cancel, signOut };
+  return { canSignIn, person, isGreeted, isSigningIn, problem, code, isAsking, load, skip, signIn, cancel, signOut };
 });

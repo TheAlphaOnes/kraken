@@ -84,7 +84,7 @@ impl Minutes {
     }
 }
 
-/// A short look at the minute that is going on, for the reports that the user allows.
+/// Some minutes in a few numbers, for the reports that the user allows.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
@@ -95,21 +95,30 @@ pub struct Summary {
     pub longest_freeze_ms: u32,
     pub agents: u32,
     pub start_ms: Option<u32>,
+    /// Minutes in which the app alone kept more than half a core busy. A window that stutters with
+    /// each word never hangs long enough to count as a freeze.
+    pub busy_minutes: u32,
+    pub minutes: u32,
 }
 
-impl Minute {
-    pub fn summary(&self) -> Summary {
-        const MB: f64 = 1024.0 * 1024.0;
-        Summary {
-            memory_mb: (self.memory.iter().sum::<u64>() as f64 / MB * 100.0).round() / 100.0,
-            peak_memory_mb: (self.peak as f64 / MB * 100.0).round() / 100.0,
-            cpu_percent: (self.cpu.iter().sum::<f64>() * 100.0).round() / 100.0,
-            freezes: self.freezes,
-            longest_freeze_ms: self.longest,
-            agents: self.agents,
-            start_ms: self.started,
-        }
+pub fn summary(minutes: &[Minute], cores: usize) -> Option<Summary> {
+    if minutes.is_empty() {
+        return None;
     }
+    let all = version("", &minutes.iter().collect::<Vec<_>>());
+    let rounded = |number: f64| (number * 100.0).round() / 100.0;
+    let megabytes = |bytes: u64| rounded(bytes as f64 / (1024.0 * 1024.0));
+    Some(Summary {
+        memory_mb: megabytes(all.memory),
+        peak_memory_mb: megabytes(all.peak),
+        cpu_percent: rounded(all.cpu),
+        freezes: all.freezes,
+        longest_freeze_ms: all.longest,
+        agents: minutes.iter().map(|minute| minute.agents).max().unwrap_or(0),
+        start_ms: all.start,
+        busy_minutes: u32::try_from(minutes.iter().filter(|minute| minute.cpu[0] * cores as f64 > 50.0).count()).unwrap_or(u32::MAX),
+        minutes: all.minutes,
+    })
 }
 
 /// A part of the range. Without `minutes`, the app was closed.
@@ -276,6 +285,20 @@ mod tests {
         assert_eq!((over.freezes, over.longest, over.started), (1, 400, Some(900)));
         let current = minutes.current().unwrap();
         assert_eq!((current.at, current.memory[0], current.freezes, current.started), (180, 50, 0, None));
+    }
+
+    #[test]
+    fn a_report_has_all_its_minutes() {
+        const MB: u64 = 1024 * 1024;
+        let minute = |memory: u64, freezes, longest, started| Minute {
+            memory: [memory * MB, 0, 0, 0], peak: memory * MB, agents: freezes, freezes, longest, started, ..Minute::default()
+        };
+        assert_eq!(summary(&[], 10), None);
+        let busy = Minute { cpu: [6.0, 90.0, 0.0, 0.0], ..minute(300, 1, 400, None) };
+        let all = summary(&[minute(100, 2, 700, Some(900)), busy], 10).unwrap();
+        assert_eq!((all.busy_minutes, all.minutes), (1, 2));
+        assert_eq!((all.memory_mb, all.peak_memory_mb, all.agents), (200.0, 300.0, 2));
+        assert_eq!((all.freezes, all.longest_freeze_ms, all.start_ms), (3, 700, Some(900)));
     }
 
     #[test]

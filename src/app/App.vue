@@ -110,14 +110,22 @@ const isSplashGone = shallowRef(false);
 void hello.load();
 const { cat, sizesSidebarPerChat } = storeToRefs(useSettingsStore());
 // Reports for improvements: only what the user leaves on goes out. Never code, chats or projects.
+// Nothing before the first page has told about them.
 const settings = useSettingsStore();
 watchReports();
 watch(
-  () => [settings.sendUsage, settings.sendCrashReports, settings.sendPerformanceReports] as const,
+  () =>
+    [settings.sendUsage, settings.sendCrashReports, settings.sendPerformanceReports].map(
+      (isOn) => hello.isGreeted && isOn,
+    ),
   ([usage, crash, performance]) => setReports(usage, crash, performance),
   { immediate: true },
 );
-reportEvent("app_open", { view: activeView.value });
+watch(
+  () => hello.isGreeted,
+  (isGreeted) => isGreeted && reportEvent("app_open", { view: activeView.value }),
+  { immediate: true },
+);
 watch(activeView, (view) => reportEvent("view_open", { view }));
 const catMood = computed(() => {
   if (!chat.value) return "rests";

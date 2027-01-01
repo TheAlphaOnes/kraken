@@ -5,6 +5,7 @@ import { showWindow } from "./app/shell/window-controls";
 import { useDraftStore } from "./features/chat/composer/draft-store";
 import { useThemesStore } from "./features/themes/themes-store";
 import { watchLeaving } from "./lib/leaving";
+import { reportComponentError } from "./lib/reports";
 import { useSettingsStore } from "./lib/settings";
 import { markScrolling } from "./lib/scrolling";
 import { hideSystemMenu } from "./lib/system-menu";
@@ -13,6 +14,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 
 const app = createApp(App).use(createPinia());
+app.config.errorHandler = (error, _component, place) => reportComponentError(error, place);
 
 // Painted before the first view shows.
 useThemesStore().start();

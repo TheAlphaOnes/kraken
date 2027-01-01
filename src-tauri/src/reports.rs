@@ -1,6 +1,8 @@
 //! Reports for improvements: basic usage, breaking reports and performance.
 //! Only what the user leaves on is sent, and never code, chats or projects.
 
+mod private;
+
 use std::{
     fs,
     io::Write,
@@ -72,7 +74,8 @@ fn config_file(folder: &Path) -> PathBuf {
 }
 
 fn pending_file(folder: &Path) -> PathBuf {
-    folder.join("reports/pending.jsonl")
+    // A development build has another website, which must not get the reports of the app.
+    folder.join(if cfg!(debug_assertions) { "reports-dev" } else { "reports" }).join("pending.jsonl")
 }
 
 fn new_device_id() -> Result<String, String> {
@@ -84,7 +87,8 @@ fn new_device_id() -> Result<String, String> {
 fn load_config(folder: &Path) -> Result<Config, String> {
     let path = config_file(folder);
     let mut config: Config = match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        // A damaged one could have said no, so nothing goes out until the page tells what the user allows.
+        Ok(text) => serde_json::from_str(&text).unwrap_or(Config { usage: false, crash: false, performance: false, ..Config::default() }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Config::default(),
         Err(error) => return Err(format!("Could not read the report settings: {error}")),
     };
@@ -176,59 +180,81 @@ fn merged(common: &Value, body: &Value) -> Value {
     Value::Object(map)
 }
 
-/// Sends what is queued, and keeps what the website did not take. True when it will never take it.
-fn send_one(site: &str, path: &str, token: Option<&str>, body: &Value) -> bool {
+/// Whether the website is done with a report, also when it will never take it. An error when it
+/// cannot be reached.
+fn send_one(site: &str, path: &str, token: Option<&str>, body: &Value) -> Result<bool, String> {
     let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
     if let Some(token) = token {
         headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
     }
-    match sign_in::fetch("POST", &format!("{site}/api/app/{path}"), headers, Some(body.to_string())) {
-        Ok((status, _)) => (200..300).contains(&status) || ((400..500).contains(&status) && status != 408 && status != 429),
-        // The website is away. The report waits for the next flush.
-        Err(_) => false,
+    let (status, _) = sign_in::fetch("POST", &format!("{site}/api/app/{path}"), headers, Some(body.to_string()))?;
+    Ok((200..300).contains(&status) || ((400..500).contains(&status) && status != 408 && status != 429))
+}
+
+fn is_allowed(config: &Config, item: &Item) -> bool {
+    match item.kind.as_str() {
+        "usage" => config.usage,
+        "crash" => config.crash,
+        "performance" => config.performance,
+        _ => false,
     }
 }
 
-fn send_queued(folder: &Path, config: &Config, site: &str, token: Option<&str>) -> Result<(), String> {
+/// Sends a batch, and gives back what the website is done with.
+fn send(items: &[Item], config: &Config, site: &str, token: Option<&str>) -> Vec<Item> {
     let common = json!({
         "deviceId": config.device_id,
         "appVersion": APP_VERSION,
         "platform": platform(),
     });
-    let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
-    let items = read_queue(folder);
-    if items.is_empty() {
-        return Ok(());
-    }
-    let mut left = Vec::new();
-    let mut usage = Vec::new();
-    let mut others = Vec::new();
-    for (index, item) in items.into_iter().enumerate() {
-        if index >= MOST_PER_FLUSH {
-            left.push(item);
-            continue;
-        }
-        match item.kind.as_str() {
-            "usage" if config.usage => usage.push(item),
-            "crash" if config.crash => others.push(item),
-            "performance" if config.performance => others.push(item),
-            // A kind that the user turned off is dropped.
-            _ => {}
-        }
-    }
-    for chunk in usage.chunks(50) {
-        let events: Vec<Value> = chunk.iter().map(|item| item.body.clone()).collect();
+    // What the user turned off is dropped.
+    let (allowed, mut done): (Vec<Item>, Vec<Item>) = items.iter().cloned().partition(|item| is_allowed(config, item));
+    let (usage, others): (Vec<Item>, Vec<Item>) = allowed.into_iter().partition(|item| item.kind == "usage");
+    if !usage.is_empty() {
         let mut body = common.clone();
-        body["events"] = Value::Array(events);
-        if !send_one(site, "usage", token, &body) {
-            left.extend(chunk.iter().cloned());
+        body["events"] = usage.iter().map(|item| item.body.clone()).collect();
+        match send_one(site, "usage", token, &body) {
+            Ok(true) => done.extend(usage),
+            Ok(false) => {}
+            // The others would wait for the same nothing.
+            Err(_) => return done,
         }
     }
     for item in others {
-        let path = if item.kind == "crash" { "crash" } else { "performance" };
-        let body = merged(&common, &item.body);
-        if !send_one(site, path, token, &body) {
-            left.push(item);
+        let mut body = merged(&common, &item.body);
+        if item.kind == "crash" {
+            for key in ["message", "stack"] {
+                if let Some(text) = body[key].as_str().map(private::scrub) {
+                    body[key] = Value::String(text);
+                }
+            }
+        }
+        match send_one(site, &item.kind, token, &body) {
+            Ok(true) => done.push(item),
+            Ok(false) => {}
+            Err(_) => break,
+        }
+    }
+    done
+}
+
+/// The queue is free while the website answers, because that can take long and the app goes on
+/// to report.
+fn send_queued(folder: &Path, config: &Config, site: &str, token: impl FnOnce() -> Option<String>) -> Result<(), String> {
+    let mut items = {
+        let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
+        read_queue(folder)
+    };
+    if items.is_empty() {
+        return Ok(());
+    }
+    items.truncate(MOST_PER_FLUSH);
+    let done = send(&items, config, site, token().as_deref());
+    let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
+    let mut left = read_queue(folder);
+    for item in &done {
+        if let Some(index) = left.iter().position(|other| other == item) {
+            left.remove(index);
         }
     }
     write_queue(folder, &left)
@@ -238,11 +264,8 @@ fn flush(folder: &Path, site: &str) {
     if FLUSHING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let result = (|| -> Result<(), String> {
-        let config = current(folder)?;
-        let token = vault::read(ACCOUNT_PLACE).ok().and_then(|values| values.get("token").cloned()).filter(|token| !token.is_empty());
-        send_queued(folder, &config, site, token.as_deref())
-    })();
+    let token = || vault::read(ACCOUNT_PLACE).ok()?.get("token").filter(|token| !token.is_empty()).cloned();
+    let result = current(folder).and_then(|config| send_queued(folder, &config, site, token));
     FLUSHING.store(false, Ordering::SeqCst);
     if let Err(error) = result {
         eprintln!("could not send the reports: {error}");
@@ -264,7 +287,7 @@ fn collect_performance(app: &AppHandle, folder: &Path, site: &str) {
     if !config.performance {
         return;
     }
-    let Some(summary) = performance::summary(app) else { return };
+    let Some(summary) = performance::take_summary(app) else { return };
     let Ok(body) = serde_json::to_value(&summary) else { return };
     if enqueue(folder, Item { kind: "performance".to_owned(), body }).is_ok() {
         flush(folder, site);
@@ -309,12 +332,12 @@ pub fn install(app: &AppHandle) {
     let _ = FOLDER.set(folder);
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if CRASH_ON.load(Ordering::SeqCst) {
+        if SITE.is_some() && CRASH_ON.load(Ordering::SeqCst) {
             if let Some(folder) = FOLDER.get() {
                 let message: String = panic_message(info).chars().take(1000).collect();
                 let mut body = json!({ "source": "rust", "message": message });
                 if let Some(location) = info.location() {
-                    body["stack"] = Value::String(format!("{}:{}:{}", location.file(), location.line(), location.column()));
+                    body["stack"] = Value::String(format!("{}:{}:{}", private::source_file(location.file()), location.line(), location.column()));
                 }
                 append_line(&pending_file(folder), &Item { kind: "crash".to_owned(), body });
             }
@@ -324,7 +347,8 @@ pub fn install(app: &AppHandle) {
     watch(app.clone());
 }
 
-#[tauri::command]
+// Away from the main thread, because they write to the disk.
+#[tauri::command(async)]
 pub fn reports_set(app: AppHandle, usage: bool, crash: bool, performance: bool) -> Result<(), String> {
     let folder = place(&app)?;
     let before = current(&folder)?;
@@ -332,19 +356,11 @@ pub fn reports_set(app: AppHandle, usage: bool, crash: bool, performance: bool) 
     set_config(&folder, &next)?;
     CRASH_ON.store(crash, Ordering::SeqCst);
     let _guard = QUEUE.lock().map_err(|_| "The queue of reports cannot be read.".to_owned())?;
-    let kept: Vec<Item> = read_queue(&folder)
-        .into_iter()
-        .filter(|item| match item.kind.as_str() {
-            "usage" => next.usage,
-            "crash" => next.crash,
-            "performance" => next.performance,
-            _ => false,
-        })
-        .collect();
+    let kept: Vec<Item> = read_queue(&folder).into_iter().filter(|item| is_allowed(&next, item)).collect();
     write_queue(&folder, &kept)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reports_event(app: AppHandle, name: String, props: Option<Value>) -> Result<(), String> {
     let folder = place(&app)?;
     let config = current(&folder)?;
@@ -366,7 +382,7 @@ pub fn reports_event(app: AppHandle, name: String, props: Option<Value>) -> Resu
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reports_crash(app: AppHandle, message: String, stack: Option<String>) -> Result<(), String> {
     let folder = place(&app)?;
     let config = current(&folder)?;
@@ -412,6 +428,40 @@ mod tests {
         assert_eq!(first.device_id.len(), 32);
         let second = load_config(&folder).unwrap();
         assert_eq!(first.device_id, second.device_id);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_damaged_file_allows_nothing() {
+        let folder = temp("damaged");
+        fs::write(config_file(&folder), "{\"usage\": fal").unwrap();
+        let config = load_config(&folder).unwrap();
+        assert!(!config.usage && !config.crash && !config.performance);
+        assert_eq!(load_config(&folder).unwrap(), config);
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_report_can_come_while_the_website_answers() {
+        let folder = temp("meanwhile");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let place = folder.clone();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]);
+            // It would wait for ever if the queue were held. The panic hook writes without it.
+            enqueue(&place, Item { kind: "usage".to_owned(), body: json!({ "name": "later" }) }).unwrap();
+            append_line(&pending_file(&place), &Item { kind: "crash".to_owned(), body: json!({ "message": "panic" }) });
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        let config = Config { device_id: "dev1".to_owned(), ..Config::default() };
+        enqueue(&folder, Item { kind: "usage".to_owned(), body: json!({ "name": "first" }) }).unwrap();
+        send_queued(&folder, &config, &site, || None).unwrap();
+        server.join().unwrap();
+        let left = read_queue(&folder);
+        assert_eq!(left.iter().map(|item| item.kind.as_str()).collect::<Vec<_>>(), ["usage", "crash"]);
+        assert_eq!(left[0].body["name"], "later");
         let _ = fs::remove_dir_all(folder);
     }
 
@@ -467,7 +517,7 @@ mod tests {
         enqueue(&folder, Item { kind: "usage".to_owned(), body: json!({ "name": "view_open", "props": { "view": "agent" } }) }).unwrap();
         enqueue(&folder, Item { kind: "crash".to_owned(), body: json!({ "source": "frontend", "message": "Boom" }) }).unwrap();
         enqueue(&folder, Item { kind: "performance".to_owned(), body: json!({ "memoryMb": 12.5 }) }).unwrap();
-        send_queued(&folder, &config, &site, Some("s1")).unwrap();
+        send_queued(&folder, &config, &site, || Some("s1".to_owned())).unwrap();
         server.join().unwrap();
         // The performance report was turned off, so it was dropped and only two went out.
         assert!(read_queue(&folder).is_empty());
@@ -496,7 +546,7 @@ mod tests {
         });
         let config = Config { device_id: "dev1".to_owned(), usage: true, crash: true, performance: true };
         enqueue(&folder, Item { kind: "crash".to_owned(), body: json!({ "source": "rust", "message": "Boom" }) }).unwrap();
-        send_queued(&folder, &config, &site, None).unwrap();
+        send_queued(&folder, &config, &site, || None).unwrap();
         server.join().unwrap();
         assert_eq!(read_queue(&folder).len(), 1);
         let _ = fs::remove_dir_all(folder);

@@ -5,6 +5,7 @@ mod history;
 mod processes;
 
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{Mutex, MutexGuard, OnceLock},
     thread,
@@ -24,6 +25,8 @@ use processes::{Look, Looker};
 const PAUSE: Duration = Duration::from_secs(20);
 /// Two looks that are closer say nothing about the processor.
 const SHORTEST: Duration = Duration::from_millis(500);
+/// Minutes that wait for a report. Nobody takes them while the user sends none.
+const MOST_UNREPORTED: usize = 60;
 
 static BEGAN: OnceLock<Instant> = OnceLock::new();
 
@@ -35,6 +38,8 @@ struct State {
     looker: Looker,
     last: Option<(Instant, Look)>,
     minutes: Minutes,
+    /// Those that are over and in no report yet.
+    unreported: VecDeque<Minute>,
 }
 
 #[derive(Serialize)]
@@ -107,6 +112,10 @@ fn look(app: &AppHandle) -> Result<Look, String> {
     let look = state.looker.look(&agents, elapsed).ok_or("This system does not tell about its processes.")?;
     state.last = Some((Instant::now(), look.clone()));
     let Some(minute) = state.minutes.add(&look, now()) else { return Ok(look) };
+    if state.unreported.len() == MOST_UNREPORTED {
+        state.unreported.pop_front();
+    }
+    state.unreported.push_back(minute.clone());
     drop(state);
     history::keep(&folder(app)?, &minute)?;
     Ok(look)
@@ -143,15 +152,18 @@ pub fn performance_freeze(app: AppHandle, milliseconds: u32) {
 #[tauri::command]
 pub async fn performance_forget(app: AppHandle) -> Result<(), String> {
     blocking(move || {
-        app.state::<Performance>().state().minutes = Minutes::default();
+        let performance = app.state::<Performance>();
+        let mut state = performance.state();
+        state.minutes = Minutes::default();
+        state.unreported.clear();
+        drop(state);
         history::forget(&folder(&app)?)
     })
     .await
 }
 
-/// A short look at the minute that is going on, for the reports that the user allows.
-pub fn summary(app: &AppHandle) -> Option<Summary> {
-    let performance = app.state::<Performance>();
-    let state = performance.state();
-    state.minutes.current().map(|minute| minute.summary())
+/// The minutes since the last report, for the reports that the user allows.
+pub fn take_summary(app: &AppHandle) -> Option<Summary> {
+    let minutes = std::mem::take(&mut app.state::<Performance>().state().unreported);
+    history::summary(&Vec::from(minutes), thread::available_parallelism().map_or(1, usize::from))
 }
