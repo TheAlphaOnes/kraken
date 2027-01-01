@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
+import { inject, onBeforeUnmount, onMounted, shallowRef, useTemplateRef, watch } from "vue";
 import { themeRevision } from "../../../lib/theme";
 import { appZoom } from "../../../lib/app-zoom";
+import { PAGE_SHOWN } from "../../../lib/page-shown";
 import { isMotionOff } from "../../../ui/motion";
 
 /** A round button face of liquid metal, drawn by a WebGL shader. */
@@ -9,6 +10,10 @@ const { running = true } = defineProps<{ running?: boolean }>();
 
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const ready = shallowRef(false);
+/** A hidden space of the right sidebar is kept alive, and draws nothing. */
+const pageShown = inject(PAGE_SHOWN, null);
+/** The metal flows slowly, so more frames only cost power. */
+const FRAME_TIME = 1000 / 30;
 
 const VERTEX = `
 attribute vec2 aPos;
@@ -245,7 +250,7 @@ function draw() {
 }
 
 function animates(): boolean {
-  return running && !isMotionOff();
+  return ready.value && running && (pageShown?.value ?? true) && !isMotionOff();
 }
 
 function step(now: number) {
@@ -254,6 +259,9 @@ function step(now: number) {
     draw();
     return;
   }
+  raf = requestAnimationFrame(step);
+  // A frame can come a little early.
+  if (now - last < FRAME_TIME - 4) return;
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
   time += dt;
@@ -262,7 +270,6 @@ function step(now: number) {
   pointer[0] += (pointerTarget[0] - pointer[0]) * k;
   pointer[1] += (pointerTarget[1] - pointer[1]) * k;
   draw();
-  raf = requestAnimationFrame(step);
 }
 
 function sync() {
@@ -276,11 +283,13 @@ function sync() {
   }
 }
 
+/** Without movement there is no frame that goes there. */
 function settle() {
+  if (raf) return;
   hover = hoverTarget;
   pointer[0] = pointerTarget[0];
   pointer[1] = pointerTarget[1];
-  if (!raf) draw();
+  draw();
 }
 
 function onEnter() {
@@ -304,12 +313,26 @@ function onMove(event: PointerEvent) {
   pointerTarget[1] = 1 - ((event.clientY - rect.top) / rect.height) * 2;
 }
 
+/** The engine takes the context away when there are too many, or after a sleep. The style below shows then. */
+function onLost(event: Event) {
+  event.preventDefault(); // Else it never comes back.
+  ready.value = false;
+  sync();
+}
+
+function onRestored() {
+  ready.value = init();
+  sync();
+}
+
 onMounted(() => {
   if (!init()) return;
   readAccent();
   ready.value = true;
   resize();
   draw();
+  canvas.value?.addEventListener("webglcontextlost", onLost);
+  canvas.value?.addEventListener("webglcontextrestored", onRestored);
 
   const el = canvas.value;
   if (el) {
@@ -331,10 +354,7 @@ onMounted(() => {
   sync();
 });
 
-watch(
-  () => running,
-  sync,
-);
+watch(() => [running, pageShown?.value], sync);
 
 watch(themeRevision, () => {
   readAccent();
@@ -344,6 +364,8 @@ watch(themeRevision, () => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(raf);
   raf = 0;
+  canvas.value?.removeEventListener("webglcontextlost", onLost);
+  canvas.value?.removeEventListener("webglcontextrestored", onRestored);
   resizeObserver?.disconnect();
   motionObserver?.disconnect();
   reducedMotion?.removeEventListener("change", sync);

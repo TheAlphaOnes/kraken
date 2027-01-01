@@ -1,4 +1,6 @@
-/** What a chat holds. Free of Vue and of any agent, so both can change. */
+import { computed, isReactive, toRaw, type ComputedRef } from "vue";
+
+/** What a chat holds. Free of any agent, so that those can change. */
 
 export interface Mention {
   /** Says what `id` refers to. For a drawing, a file or a project skill it is a path, for a chat its id, for an issue its page, for a tool server its name, for an app of KrakenCode its own id, for a passage its message. */
@@ -483,8 +485,31 @@ export function turnsOf(all: readonly Subagent[], id: string): Subagent[] {
   return one ? all.filter((turn) => threadKey(turn) === threadKey(one)) : [];
 }
 
-function subagentsOf(message: AgentMessage): Subagent[] {
+function findSubagents(message: AgentMessage): Subagent[] {
   return message.parts.flatMap((part) => (part.type === "subagents" ? part.agents : []));
+}
+
+const knownSubagents = new WeakMap<AgentMessage, ComputedRef<Subagent[]>>();
+
+/**
+ * Kept for each message until its parts change. A long chat has ten thousands of steps, and the lists ask for its
+ * subagents again and again while an agent writes.
+ */
+function subagentsOf(message: AgentMessage): Subagent[] {
+  // Nobody would tell that this one changed.
+  if (!isReactive(message)) return findSubagents(message);
+  const raw = toRaw(message);
+  let known = knownSubagents.get(raw);
+  if (!known) {
+    known = computed((before?: Subagent[]) => {
+      const now = findSubagents(message);
+      // The same list, so that what shows it does not draw again for each new step.
+      const isSame = before?.length === now.length && now.every((subagent, i) => subagent === before[i]);
+      return isSame ? before : now;
+    });
+    knownSubagents.set(raw, known);
+  }
+  return known.value;
 }
 
 /** Whether such a tool runs. Without an id, whether any does. */
@@ -627,10 +652,14 @@ export function answerLabel({ result, kind }: AnswerPart): string {
   return result === "missed" ? `Not answered${kind ? `: ${WISHES[kind]}` : ":"}` : "";
 }
 
-/** What the agent of a chat does now or waits for, in one line. Empty when it does nothing. */
-export function newsOf(messages: readonly Message[]): string {
+/** The reply that the agent of a chat works on. */
+export function replyAtWork(messages: readonly Message[]): AgentMessage | undefined {
   const last = messages[messages.length - 1];
-  if (last?.role !== "agent" || last.status !== "working") return "";
+  return last?.role === "agent" && last.status === "working" ? last : undefined;
+}
+
+/** What an agent does now or waits for, in one line. It changes with each word, so give it a component of its own. */
+export function newsOf(last: AgentMessage): string {
   const [asked] = last.approvals;
   if (asked) return asked.questions?.[0]?.text ?? `${capital(wishOf(asked))} ${asked.target}`;
   const { label, detail, rhythm } = currentWork(last);
@@ -641,29 +670,39 @@ export function newsOf(messages: readonly Message[]): string {
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** How the loader of a reply moves. Unlike `currentWork`, it does not read the words, which change all the time. */
+export function rhythmOf(message: AgentMessage): Rhythm {
+  if (message.approvals.length > 0) return "wait";
+  if (subagentsOf(message).some(({ status, isAssigned }) => status === "running" && !isAssigned)) return "work";
+  const last = message.parts[message.parts.length - 1];
+  if (last?.type === "tool" && last.status === "running") return "work";
+  return last?.type === "text" ? "write" : "think";
+}
+
 /** What the agent does right now, for one line. */
 export function currentWork(message: AgentMessage): {
   label: string;
   detail: string;
   rhythm: Rhythm;
 } {
-  if (message.approvals.length > 0) return { label: "Waiting for your answer", detail: "", rhythm: "wait" };
+  const rhythm = rhythmOf(message);
+  if (rhythm === "wait") return { label: "Waiting for your answer", detail: "", rhythm };
   const running = subagentsOf(message).filter(({ status, isAssigned }) => status === "running" && !isAssigned);
   if (running.length > 0) {
     const count = `${running.length} subagent${running.length === 1 ? "" : "s"}`;
     return {
       label: `Waiting on ${count}`,
       detail: running.map(({ task }) => task).join(", "),
-      rhythm: "work",
+      rhythm,
     };
   }
   const last = message.parts[message.parts.length - 1];
   if (last?.type === "tool" && last.status === "running") {
-    return { label: TOOL_LABELS[last.kind].running, detail: last.target, rhythm: "work" };
+    return { label: TOOL_LABELS[last.kind].running, detail: last.target, rhythm };
   }
-  if (last?.type === "thinking") return { label: "Thinking", detail: lastLine(last.text), rhythm: "think" };
-  if (last?.type === "text") return { label: "Writing", detail: "", rhythm: "write" };
-  return { label: message.preparing ?? "Working", detail: "", rhythm: "think" };
+  if (last?.type === "thinking") return { label: "Thinking", detail: lastLine(last.text), rhythm };
+  if (last?.type === "text") return { label: "Writing", detail: "", rhythm };
+  return { label: message.preparing ?? "Working", detail: "", rhythm };
 }
 
 export const TOOL_LABELS: Record<ToolPart["kind"], { running: string; done: string }> = {

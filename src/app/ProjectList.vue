@@ -40,7 +40,7 @@ import { useAutoArchiveStore } from "../features/chat/auto-archive-store";
 import { useChatDropStore } from "../features/chat/chat-drop-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
-import { currentWork, newsOf, type Rhythm, type Subagent } from "../features/chat/conversation";
+import { replyAtWork, rhythmOf, type Rhythm, type Subagent } from "../features/chat/conversation";
 import CatPerch from "../features/pet/CatPerch.vue";
 import { projectApi, type CloneSnapshot, type CloneStage, type Match, type ProjectInfo } from "../features/project/api";
 import { useCloneStore } from "../features/project/clone-store";
@@ -54,6 +54,7 @@ import ContextMenu, { type MenuItem } from "../ui/ContextMenu.vue";
 import IconButton from "../ui/IconButton.vue";
 import { PANEL_HOST } from "../ui/panel-host";
 import { canTag, tagOf } from "./chat-context";
+import SessionNow from "./SessionNow.vue";
 import { useSidebarStore } from "./sidebar-store";
 import { useDraggedRows } from "./use-dragged-rows";
 
@@ -622,9 +623,9 @@ function chatMenu(event: MouseEvent, chat: Chat) {
 }
 
 /** The same movement as in the chat itself. */
-function rhythmOf({ messages }: Chat): Rhythm {
+function loaderOf({ messages }: Chat): Rhythm {
   const last = messages[messages.length - 1];
-  return last?.role === "agent" ? currentWork(last).rhythm : "think";
+  return last?.role === "agent" ? rhythmOf(last) : "think";
 }
 </script>
 
@@ -828,7 +829,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
                   <span class="state">
                     <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
                     <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working">
-                      <BrailleLoader :rhythm="rhythmOf(chat)" />
+                      <BrailleLoader :rhythm="loaderOf(chat)" />
                     </span>
                     <template v-else>
                       <!-- Still, because the agent itself does not work. -->
@@ -862,7 +863,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
                     :size="12"
                     :aria-label="`Branched from ${chat.branchOf}`"
                   />
-                  <span v-if="newsOf(chat.messages)" class="project-name live">{{ newsOf(chat.messages) }}</span>
+                  <SessionNow v-if="replyAtWork(chat.messages)" class="project-name live" :messages="chat.messages" />
                   <span v-else-if="!showsProject" class="project-name">{{ setupOf(chat) }}</span>
                   <span
                     v-else
