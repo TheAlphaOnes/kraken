@@ -1,9 +1,11 @@
 import type { H3Event } from 'h3'
+import { limitReports } from './report-limit'
 
 const MOST_BYTES = 32_768
 
 /** JSON body of an app report, with a limit that no report needs to pass. */
 export async function readReportBody(event: H3Event): Promise<Record<string, unknown>> {
+  await limitReports(event)
   const tooLarge = () => createError({ statusCode: 413, statusMessage: 'That report is too large.' })
   if (Number(getHeader(event, 'content-length') || 0) > MOST_BYTES) throw tooLarge()
   // Counted too, because a body can come without its length.

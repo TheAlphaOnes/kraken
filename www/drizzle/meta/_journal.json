@@ -15,6 +15,13 @@
       "when": 1798835063887,
       "tag": "0001_busy_minutes",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798835860703,
+      "tag": "0002_report_limit",
+      "breakpoints": true
     }
   ]
 }

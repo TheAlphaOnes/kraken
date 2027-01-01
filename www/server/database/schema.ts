@@ -33,6 +33,13 @@ export const crashReport = pgTable(
   (table) => [index("crash_report_created_at_idx").on(table.createdAt)],
 );
 
+/// How many reports came from one place lately. Its key is a hash, never an address, and it goes after its time.
+export const reportLimit = pgTable("report_limit", {
+  key: text("key").primaryKey(),
+  startedAt: timestamp("started_at").defaultNow().notNull(),
+  count: integer("count").default(1).notNull(),
+});
+
 export const performanceReport = pgTable(
   "performance_report",
   {
