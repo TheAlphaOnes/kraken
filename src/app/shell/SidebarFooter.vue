@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { shallowRef } from "vue";
-import { Archive } from "reicon-vue";
 import { shortcutLabel } from "../../lib/platform";
 import CatPerch from "../../features/pet/CatPerch.vue";
 import IconButton from "../../ui/IconButton.vue";
-import { useSidebarStore } from "../sidebar-store";
-import { GITHUB_VIEW, SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, isOwnView, type ViewId } from "../views";
+import { ARCHIVE_VIEW, GITHUB_VIEW, SETTINGS_VIEW, TOOLBOX_VIEW, USAGE_VIEW, isOwnView, type ViewId } from "../views";
 
 const { isOpen } = defineProps<{ isOpen: boolean }>();
 const activeView = defineModel<ViewId>("activeView", { required: true });
-const sidebar = useSidebarStore();
 
 /** Where a second press goes back to. */
 const previousView = shallowRef<ViewId>("agent");
@@ -56,10 +53,11 @@ function toggle(view: ViewId) {
       @click="toggle('usage')"
     />
     <IconButton
-      :icon="Archive"
-      label="Archived sessions"
-      :selected="sidebar.showArchived"
-      @click="sidebar.showArchived = !sidebar.showArchived"
+      :icon="ARCHIVE_VIEW.icon"
+      :label="ARCHIVE_VIEW.label"
+      :selected="activeView === 'archive'"
+      :aria-current="activeView === 'archive' ? 'page' : undefined"
+      @click="toggle('archive')"
     />
     <CatPerch v-if="isOpen" place="left" />
   </nav>

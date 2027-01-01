@@ -4,7 +4,6 @@ import { computed, inject, nextTick, onScopeDispose, shallowReactive, shallowRef
 import {
   Activity,
   Archive,
-  ArchiveBox,
   CheckCircle,
   FolderConnection,
   Hierarchy,
@@ -33,7 +32,7 @@ import {
   Users,
   X,
 } from "reicon-vue";
-import { clockTime, shortAge } from "../lib/age";
+import { shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
 import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
@@ -150,7 +149,6 @@ function followFilter(path: string) {
 
 const filterName = computed(() => {
   const name = projectFilter.value && projectName(projectFilter.value);
-  if (sidebar.showArchived) return name ? `Archived in ${name}` : "Archived";
   return name || "Sessions";
 });
 
@@ -182,7 +180,6 @@ const archived = computed(() => chats.archivedChats().filter((chat) => available
 
 /** Projects with no chats yet, so that a new one is listed at once. */
 const emptyProjects = computed(() => {
-  if (sidebar.showArchived) return [];
   const wanted = query.value.trim().toLowerCase();
   return projects.value.filter((project) => {
     if (project.isMissing) return false;
@@ -271,7 +268,6 @@ function clearSearch() {
 }
 
 const rows = computed(() => {
-  if (sidebar.showArchived) return archivedRows.value;
   const shown = showingAll.value ? sessions.value : sessions.value.slice(0, sessions.value.length - hiddenCount.value);
   return shown.flatMap((chat) => {
     const project = places.value.find(({ path }) => path === chat.project);
@@ -285,15 +281,8 @@ const hiddenCount = computed(() => {
   return older >= WORTH_HIDING ? older : 0;
 });
 
-const archivedRows = computed(() =>
-  matching(archived.value).flatMap((chat) => {
-    const project = places.value.find(({ path }) => path === chat.project);
-    return project ? [{ chat, project }] : [];
-  }),
-);
-
-/** The results of a search and the archive have an order of their own. */
-const canMove = computed(() => !sidebar.showArchived && !query.value.trim());
+/** The results of a search have an order of their own. */
+const canMove = computed(() => !query.value.trim());
 
 const sessionIds = () => allSessions.value.map(({ id }) => id);
 
@@ -563,12 +552,6 @@ function projectMenu(event: MouseEvent, project: ProjectInfo) {
   openMenu(event, `Actions for ${project.name}`, isMissing ? [remove] : isHome ? use : [...use, remove]);
 }
 
-function archiveAction(chat: Chat): MenuItem {
-  return chat.isArchived
-    ? { label: "Unarchive", icon: ArchiveBox, startsGroup: true, run: () => void chats.setArchived(chat.id, false) }
-    : { label: "Archive", icon: Archive, startsGroup: true, run: () => archive(chat) };
-}
-
 function chatMenu(event: MouseEvent, chat: Chat) {
   // The reply that is written now would be cut off in the copy.
   const copies = chat.isWorking ? [] : [{ label: "Branch", icon: Hierarchy, run: () => void branch(chat) }];
@@ -590,7 +573,7 @@ function chatMenu(event: MouseEvent, chat: Chat) {
     });
   }
   openMenu(event, `Actions for ${chat.title}`, [
-    ...(chat.isArchived || chats.aside.has(chat.id)
+    ...(chats.aside.has(chat.id)
       ? []
       : [{ label: "Open in the sidebar", icon: SidebarRight, run: () => void openAside(chat) }]),
     { label: "Rename", icon: Pen, run: () => void startRename(chat) },
@@ -607,7 +590,7 @@ function chatMenu(event: MouseEvent, chat: Chat) {
         ]
       : []),
     ...subagentItems,
-    archiveAction(chat),
+    { label: "Archive", icon: Archive, startsGroup: true, run: () => archive(chat) },
     {
       label: "Never archive by itself",
       icon: chat.keptFromArchive ? Check : Pin,
@@ -885,9 +868,6 @@ function rhythmOf({ messages }: Chat): Rhythm {
                   <ChevronRight v-else :size="12" />
                 </span>
               </span>
-              <span v-if="chat.isArchived && chat.archivedByItself" class="line second said">
-                <span class="project-name">Archived by itself, {{ clockTime(chat.archivedByItself) }}</span>
-              </span>
               <span v-if="query && said.get(chat.id)" class="line second said">
                 <span class="project-name"
                   >{{ shortened(said.get(chat.id)!.before) }}<mark class="found">{{ said.get(chat.id)!.found }}</mark
@@ -896,12 +876,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
               </span>
             </button>
             <span class="actions">
-              <IconButton
-                small
-                :icon="archiveAction(chat).icon!"
-                :label="archiveAction(chat).label"
-                @click="archiveAction(chat).run()"
-              />
+              <IconButton small :icon="Archive" label="Archive" @click="archive(chat)" />
               <IconButton small :icon="MoreH" :label="`Actions for ${chat.title}`" @click="chatMenu($event, chat)" />
             </span>
           </template>

@@ -1,4 +1,5 @@
 import {
+  Archive,
   ChartBar,
   Code,
   Gear,
@@ -14,7 +15,17 @@ import {
 import { shortcutLabel } from "../lib/platform";
 
 export type ViewId =
-  "agent" | "editor" | "changes" | "graph" | "terminal" | "web" | "github" | "usage" | "toolbox" | "settings";
+  | "agent"
+  | "editor"
+  | "changes"
+  | "graph"
+  | "terminal"
+  | "web"
+  | "github"
+  | "usage"
+  | "toolbox"
+  | "archive"
+  | "settings";
 
 interface View {
   id: ViewId;
@@ -38,11 +49,15 @@ export const VIEWS: readonly View[] = [
 export const GITHUB_VIEW: View = { id: "github", label: "GitHub", icon: Github };
 export const USAGE_VIEW: View = { id: "usage", label: "Usage", icon: ChartBar };
 export const TOOLBOX_VIEW: View = { id: "toolbox", label: "Toolbox", icon: Puzzle };
+export const ARCHIVE_VIEW: View = { id: "archive", label: "Archive", icon: Archive };
 export const SETTINGS_VIEW: View = { id: "settings", label: "Settings", icon: Gear };
 
 /** The views that belong to no project. */
-export const isOwnView = (view: ViewId) => ["github", "settings", "usage", "toolbox"].includes(view);
+export const isOwnView = (view: ViewId) => ["github", "settings", "usage", "toolbox", "archive"].includes(view);
 
 export function viewLabel(id: ViewId): string {
-  return [...VIEWS, GITHUB_VIEW, TOOLBOX_VIEW, USAGE_VIEW, SETTINGS_VIEW].find((view) => view.id === id)?.label ?? "";
+  return (
+    [...VIEWS, GITHUB_VIEW, TOOLBOX_VIEW, USAGE_VIEW, ARCHIVE_VIEW, SETTINGS_VIEW].find((view) => view.id === id)
+      ?.label ?? ""
+  );
 }

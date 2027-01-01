@@ -49,6 +49,7 @@ import { RUN_COMMAND } from "../ui/markdown/run-command";
 import LeaveQuestion from "./LeaveQuestion.vue";
 import { useSidebarStore } from "./sidebar-store";
 import SplashScreen from "./SplashScreen.vue";
+import ArchiveView from "./ArchiveView.vue";
 import AppShell from "./shell/AppShell.vue";
 import SideApps from "./side/SideApps.vue";
 import { useSpacesStore } from "./side/spaces-store";
@@ -386,6 +387,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <GithubView v-else-if="activeView === 'github'" data-glide="center" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" data-glide="center" @open="openFile" />
+      <ArchiveView
+        v-else-if="activeView === 'archive'"
+        data-glide="center"
+        @chat="showChat"
+        @settings="activeView = 'settings'"
+      />
       <SettingsView v-else />
     </ViewStage>
 

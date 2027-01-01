@@ -15,9 +15,6 @@ function savedOrder(): string[] {
 
 /** What the left sidebar shows, shared by the list and its footer. */
 export const useSidebarStore = defineStore("sidebar", () => {
-  /** The list shows the archived sessions instead of the active ones. */
-  const showArchived = shallowRef(false);
-
   /** The id of the open chat, while the user chooses where it moves. */
   const moving = shallowRef<string | null>(null);
 
@@ -54,5 +51,5 @@ export const useSidebarStore = defineStore("sidebar", () => {
     order.value = [];
   }
 
-  return { showArchived, moving, project, order, arrange, place, sortByTime };
+  return { moving, project, order, arrange, place, sortByTime };
 });
