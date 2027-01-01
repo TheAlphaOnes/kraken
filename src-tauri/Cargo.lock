@@ -2213,7 +2213,7 @@ dependencies = [
 
 [[package]]
 name = "kraken-code"
-version = "0.2.31"
+version = "0.2.32"
 dependencies = [
  "arboard",
  "base64 0.23.1",
