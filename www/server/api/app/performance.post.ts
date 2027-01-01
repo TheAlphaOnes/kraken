@@ -20,6 +20,8 @@ export default defineEventHandler(async (event) => {
     longestFreezeMs: bounded(body.longestFreezeMs, 0, 3_600_000, true) ?? 0,
     agents: bounded(body.agents, 0, 10_000, true) ?? 0,
     startMs: bounded(body.startMs, 0, 3_600_000, true),
+    minutes: bounded(body.minutes, 0, 10_000, true),
+    busyMinutes: bounded(body.busyMinutes, 0, 10_000, true),
   })
   return { ok: true, kept: 1 }
 })

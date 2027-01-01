@@ -48,6 +48,9 @@ export const performanceReport = pgTable(
     longestFreezeMs: integer("longest_freeze_ms").default(0).notNull(),
     agents: integer("agents").default(0).notNull(),
     startMs: integer("start_ms"),
+    /// How many minutes the report is about, and in how many the app itself kept a core busy.
+    minutes: integer("minutes"),
+    busyMinutes: integer("busy_minutes"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [index("performance_report_created_at_idx").on(table.createdAt)],
