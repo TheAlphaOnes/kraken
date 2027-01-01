@@ -32,7 +32,7 @@ import {
   Users,
   X,
 } from "reicon-vue";
-import { shortAge } from "../lib/age";
+import { dayGroup, shortAge } from "../lib/age";
 import AgentLogo from "../features/chat/AgentLogo.vue";
 import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
@@ -40,7 +40,7 @@ import { useAutoArchiveStore } from "../features/chat/auto-archive-store";
 import { useChatDropStore } from "../features/chat/chat-drop-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
-import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
+import { currentWork, newsOf, type Rhythm, type Subagent } from "../features/chat/conversation";
 import CatPerch from "../features/pet/CatPerch.vue";
 import { projectApi, type CloneSnapshot, type CloneStage, type Match, type ProjectInfo } from "../features/project/api";
 import { useCloneStore } from "../features/project/clone-store";
@@ -269,11 +269,23 @@ function clearSearch() {
 
 const rows = computed(() => {
   const shown = showingAll.value ? sessions.value : sessions.value.slice(0, sessions.value.length - hiddenCount.value);
+  let day = "Today";
   return shown.flatMap((chat) => {
     const project = places.value.find(({ path }) => path === chat.project);
-    return project ? [{ chat, project }] : [];
+    if (!project) return [];
+    const before = day;
+    if (hasDays.value) day = dayGroup(chat.updatedAt, now.value);
+    return [{ chat, project, day: day === before ? "" : day }];
   });
 });
+
+/** The newest sessions need no heading, and an order of the user or of a search has no days. */
+const hasDays = computed(() => sidebar.order.length === 0 && !query.value.trim());
+
+/** Under each name the same project tells nothing, so the model stands there then. */
+const showsProject = computed(
+  () => !projectFilter.value && new Set(allSessions.value.map(({ project }) => project)).size > 1,
+);
 
 const hiddenCount = computed(() => {
   if (query.value.trim() || showingAll.value) return 0;
@@ -769,157 +781,162 @@ function rhythmOf({ messages }: Chat): Rhythm {
           Only {{ project.name }}
         </button>
       </li>
-      <li
-        v-for="{ chat, project } in rows"
-        :key="chat.id"
-        class="session-item"
-        :class="{ dragged: chat.id === dragged }"
-        :data-row="chat.id"
-      >
-        <div
-          class="row session"
-          :class="{ active: chat.project === openPath && chat.id === chats.active?.id && !chats.shownSubagent }"
-          @contextmenu.prevent="chatMenu($event, chat)"
-        >
-          <div v-if="renaming?.id === chat.id" class="open">
-            <span class="line">
-              <AgentLogo class="logo" :agent="chat.setup.agent" :size="14" />
-              <input
-                v-model="renaming.title"
-                class="rename"
-                type="text"
-                :aria-label="`New name for ${chat.title}`"
-                spellcheck="false"
-                @keydown.enter="finishRename(true)"
-                @keydown.esc.stop="finishRename(false)"
-                @blur="finishRename(true)"
-              />
-            </span>
-            <span class="line second"
-              ><span class="project-name">{{ project.name }}</span></span
-            >
-          </div>
-          <template v-else>
-            <button
-              type="button"
-              class="open"
-              :title="`${chat.title}\n${setupOf(chat)}`"
-              :aria-current="chat.id === chats.active?.id ? 'true' : undefined"
-              :aria-keyshortcuts="canMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
-              @pointerdown="press($event, chat.id)"
-              @keydown="moveByKey($event, chat)"
-              @click="
-                openChat(chat);
-                toggleSubagents(chat);
-              "
-              @dblclick="startRename(chat)"
-            >
-              <span class="line first">
+      <template v-for="{ chat, project, day } in rows" :key="chat.id">
+        <li v-if="day" class="day" role="presentation">{{ day }}</li>
+        <li class="session-item" :class="{ dragged: chat.id === dragged }" :data-row="chat.id">
+          <div
+            class="row session"
+            :class="{ active: chat.project === openPath && chat.id === chats.active?.id && !chats.shownSubagent }"
+            @contextmenu.prevent="chatMenu($event, chat)"
+          >
+            <div v-if="renaming?.id === chat.id" class="open">
+              <span class="line">
                 <AgentLogo class="logo" :agent="chat.setup.agent" :size="14" />
-                <span class="title">{{ chat.isNaming ? "Finding a name…" : chat.title }}</span>
-                <span class="state">
-                  <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
-                  <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working">
-                    <BrailleLoader :rhythm="rhythmOf(chat)" />
-                  </span>
-                  <template v-else>
-                    <!-- Still, because the agent itself does not work. -->
-                    <Activity
-                      v-if="chats.runningTasks(chat).length > 0"
-                      class="left-running"
-                      :size="12"
-                      :aria-label="`${tasksText(chats.runningTasks(chat).length)} running`"
-                    />
-                    <Activity
-                      v-else-if="chats.isActive(chat)"
-                      class="left-running"
-                      :size="12"
-                      aria-label="Subagents still work"
-                    />
-                    <span
-                      v-if="chat.unseen"
-                      class="unseen"
-                      :class="chat.unseen"
-                      role="img"
-                      :aria-label="chat.unseen === 'done' ? 'Done, not seen yet' : 'Could not finish'"
-                    />
-                    <span class="age">{{ shortAge(chat.updatedAt, now) }}</span>
-                  </template>
-                </span>
-              </span>
-              <span class="line second">
-                <Hierarchy
-                  v-if="chat.branchOf"
-                  class="branch-mark"
-                  :size="12"
-                  :aria-label="`Branched from ${chat.branchOf}`"
+                <input
+                  v-model="renaming.title"
+                  class="rename"
+                  type="text"
+                  :aria-label="`New name for ${chat.title}`"
+                  spellcheck="false"
+                  @keydown.enter="finishRename(true)"
+                  @keydown.esc.stop="finishRename(false)"
+                  @blur="finishRename(true)"
                 />
-                <span
-                  class="project-name"
-                  :title="`Show only ${project.name}`"
-                  @click.stop="projectFilter = chat.project"
-                  @contextmenu.prevent.stop="projectMenu($event, project)"
-                  @dblclick.stop
-                >
-                  {{ project.name }}
+              </span>
+              <span class="line second"
+                ><span class="project-name">{{ project.name }}</span></span
+              >
+            </div>
+            <template v-else>
+              <button
+                type="button"
+                class="open"
+                :title="`${chat.title}\n${setupOf(chat)}`"
+                :aria-current="chat.id === chats.active?.id ? 'true' : undefined"
+                :aria-keyshortcuts="canMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
+                @pointerdown="press($event, chat.id)"
+                @keydown="moveByKey($event, chat)"
+                @click="
+                  openChat(chat);
+                  toggleSubagents(chat);
+                "
+                @dblclick="startRename(chat)"
+              >
+                <span class="line first">
+                  <AgentLogo class="logo" :agent="chat.setup.agent" :size="14" />
+                  <span class="title">{{ chat.isNaming ? "Finding a name…" : chat.title }}</span>
+                  <span class="state">
+                    <span v-if="chats.isWaiting(chat)" class="waiting">Needs you</span>
+                    <span v-else-if="chat.isWorking" class="working" role="img" aria-label="Working">
+                      <BrailleLoader :rhythm="rhythmOf(chat)" />
+                    </span>
+                    <template v-else>
+                      <!-- Still, because the agent itself does not work. -->
+                      <Activity
+                        v-if="chats.runningTasks(chat).length > 0"
+                        class="left-running"
+                        :size="12"
+                        :aria-label="`${tasksText(chats.runningTasks(chat).length)} running`"
+                      />
+                      <Activity
+                        v-else-if="chats.isActive(chat)"
+                        class="left-running"
+                        :size="12"
+                        aria-label="Subagents still work"
+                      />
+                      <span
+                        v-if="chat.unseen"
+                        class="unseen"
+                        :class="chat.unseen"
+                        role="img"
+                        :aria-label="chat.unseen === 'done' ? 'Done, not seen yet' : 'Could not finish'"
+                      />
+                      <span class="age">{{ shortAge(chat.updatedAt, now) }}</span>
+                    </template>
+                  </span>
                 </span>
-                <span v-if="chats.listedSubagents(chat).length > 0" class="fold" aria-hidden="true">
-                  <ChevronDown v-if="expanded.has(chat.id)" :size="12" />
-                  <ChevronRight v-else :size="12" />
+                <span class="line second">
+                  <Hierarchy
+                    v-if="chat.branchOf"
+                    class="branch-mark"
+                    :size="12"
+                    :aria-label="`Branched from ${chat.branchOf}`"
+                  />
+                  <span v-if="newsOf(chat.messages)" class="project-name live">{{ newsOf(chat.messages) }}</span>
+                  <span v-else-if="!showsProject" class="project-name">{{ setupOf(chat) }}</span>
+                  <span
+                    v-else
+                    class="project-name"
+                    :title="`Show only ${project.name}`"
+                    @click.stop="projectFilter = chat.project"
+                    @contextmenu.prevent.stop="projectMenu($event, project)"
+                    @dblclick.stop
+                  >
+                    {{ project.name }}
+                  </span>
+                  <span v-if="chats.listedSubagents(chat).length > 0" class="fold" aria-hidden="true">
+                    <ChevronDown v-if="expanded.has(chat.id)" :size="12" />
+                    <ChevronRight v-else :size="12" />
+                  </span>
                 </span>
+                <span v-if="query && said.get(chat.id)" class="line second said">
+                  <span class="project-name"
+                    >{{ shortened(said.get(chat.id)!.before) }}<mark class="found">{{ said.get(chat.id)!.found }}</mark
+                    >{{ said.get(chat.id)!.after }}</span
+                  >
+                </span>
+              </button>
+              <span class="actions">
+                <IconButton small :icon="Archive" label="Archive" @click="archive(chat)" />
+                <IconButton small :icon="MoreH" :label="`Actions for ${chat.title}`" @click="chatMenu($event, chat)" />
               </span>
-              <span v-if="query && said.get(chat.id)" class="line second said">
-                <span class="project-name"
-                  >{{ shortened(said.get(chat.id)!.before) }}<mark class="found">{{ said.get(chat.id)!.found }}</mark
-                  >{{ said.get(chat.id)!.after }}</span
-                >
+            </template>
+          </div>
+          <ul
+            v-if="expanded.has(chat.id) && chats.listedSubagents(chat).length > 0"
+            class="subagents"
+            :aria-label="`Subagents of ${chat.title}`"
+          >
+            <li v-for="subagent in chats.listedSubagents(chat)" :key="subagent.id" class="branch">
+              <button
+                type="button"
+                class="row subagent"
+                :class="{ active: chat.id === chats.active?.id && subagent.id === chats.shownSubagent }"
+                :title="aboutSubagent(chat, subagent)"
+                @click="showSubagent(chat, subagent.id)"
+              >
+                <AgentLogo class="logo" :agent="subagent.provider ?? chat.setup.agent" :size="12" />
+                <span class="name">{{ subagent.task }}</span>
+                <span v-if="subagent.status === 'running'" class="working" role="img" aria-label="Working">
+                  <BrailleLoader rhythm="swim" />
+                </span>
+                <TriangleWarning
+                  v-else-if="subagent.status === 'failed'"
+                  class="failed"
+                  :size="12"
+                  aria-label="Failed"
+                />
+              </button>
+              <span class="actions">
+                <IconButton
+                  v-if="subagent.status === 'running'"
+                  small
+                  :icon="StopCircle"
+                  :label="`Stop “${subagent.task}”`"
+                  @click="chats.stopSubagent(chat.id, subagent.id)"
+                />
+                <IconButton
+                  v-else
+                  small
+                  :icon="X"
+                  :label="`Clear “${subagent.task}” from the list`"
+                  @click="chats.clearSubagents(chat.id, [subagent.id])"
+                />
               </span>
-            </button>
-            <span class="actions">
-              <IconButton small :icon="Archive" label="Archive" @click="archive(chat)" />
-              <IconButton small :icon="MoreH" :label="`Actions for ${chat.title}`" @click="chatMenu($event, chat)" />
-            </span>
-          </template>
-        </div>
-        <ul
-          v-if="expanded.has(chat.id) && chats.listedSubagents(chat).length > 0"
-          class="subagents"
-          :aria-label="`Subagents of ${chat.title}`"
-        >
-          <li v-for="subagent in chats.listedSubagents(chat)" :key="subagent.id" class="branch">
-            <button
-              type="button"
-              class="row subagent"
-              :class="{ active: chat.id === chats.active?.id && subagent.id === chats.shownSubagent }"
-              :title="aboutSubagent(chat, subagent)"
-              @click="showSubagent(chat, subagent.id)"
-            >
-              <AgentLogo class="logo" :agent="subagent.provider ?? chat.setup.agent" :size="12" />
-              <span class="name">{{ subagent.task }}</span>
-              <span v-if="subagent.status === 'running'" class="working" role="img" aria-label="Working">
-                <BrailleLoader rhythm="swim" />
-              </span>
-              <TriangleWarning v-else-if="subagent.status === 'failed'" class="failed" :size="12" aria-label="Failed" />
-            </button>
-            <span class="actions">
-              <IconButton
-                v-if="subagent.status === 'running'"
-                small
-                :icon="StopCircle"
-                :label="`Stop “${subagent.task}”`"
-                @click="chats.stopSubagent(chat.id, subagent.id)"
-              />
-              <IconButton
-                v-else
-                small
-                :icon="X"
-                :label="`Clear “${subagent.task}” from the list`"
-                @click="chats.clearSubagents(chat.id, [subagent.id])"
-              />
-            </span>
-          </li>
-        </ul>
-      </li>
+            </li>
+          </ul>
+        </li>
+      </template>
       <li v-if="hiddenCount > 0" class="more-item">
         <button type="button" class="row more" @click="showingAll = true">
           <ChevronDown :size="14" aria-hidden="true" />
@@ -1236,6 +1253,17 @@ function rhythmOf({ messages }: Chat): Rhythm {
 
 .session.active .title {
   color: var(--text-primary);
+}
+
+.day {
+  padding: var(--space-3) var(--inset) var(--space-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+/* What the agent does now. */
+.live {
+  color: var(--text-secondary);
 }
 
 /* Under the name, not under the logo. */

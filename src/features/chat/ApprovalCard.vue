@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import Button from "../../ui/Button.vue";
-import type { Approval, Choice } from "./conversation";
+import { wishOf, type Approval, type Choice } from "./conversation";
 import CodeBlock from "../../ui/markdown/CodeBlock.vue";
 
 const { agent, approval } = defineProps<{
@@ -10,15 +10,7 @@ const { agent, approval } = defineProps<{
 }>();
 const emit = defineEmits<{ answer: [choice: Choice] }>();
 
-const WISHES: Record<Approval["kind"], string> = {
-  read: "read",
-  edit: "change",
-  search: "search for",
-  run: "run",
-  ask: "ask",
-};
-
-const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wants to ${WISHES[approval.kind]}`));
+const title = computed(() => `${agent} ${wishOf(approval)}`);
 </script>
 
 <template>
@@ -47,6 +39,15 @@ const title = computed(() => (approval.options ? `${agent} asks` : `${agent} wan
   border-radius: var(--radius-large);
   background: var(--bg-root);
   font-size: var(--text-small);
+  animation: come 220ms var(--ease-out);
+}
+
+/* It asks for a look, and a jump would be missed or startle. */
+@keyframes come {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .approval > * {

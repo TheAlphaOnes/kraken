@@ -20,7 +20,8 @@ const time = computed(() => {
 <template>
   <div class="status">
     <BrailleLoader :rhythm="work.rhythm" />
-    <span class="label" role="status">{{ work.label }}</span>
+    <!-- A new one for each work, so that the words change softly. -->
+    <span :key="work.label" class="label" role="status">{{ work.label }}</span>
     <span v-if="work.detail" class="detail">{{ work.detail }}</span>
     <span v-if="time" class="time">{{ time }}</span>
     <button type="button" class="stop" title="Stop (Esc)" @click="emit('stop')">Stop</button>
@@ -39,6 +40,14 @@ const time = computed(() => {
 
 .label {
   flex: none;
+  animation: change 160ms var(--ease-out);
+}
+
+@keyframes change {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
 }
 
 .detail {

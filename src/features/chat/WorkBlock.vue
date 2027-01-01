@@ -3,7 +3,7 @@ import { computed, shallowRef } from "vue";
 import { formatDuration } from "../../lib/age";
 import { ChevronRight, Bulb2 } from "reicon-vue";
 import { useClock } from "../../lib/clock";
-import { secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
+import { lastLine, secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
 import StepRow from "./StepRow.vue";
 import EditStep from "./EditStep.vue";
 import ToolStep from "./ToolStep.vue";
@@ -28,9 +28,6 @@ const edits = computed(() => {
 });
 const others = computed(() => steps.filter((step) => step.type !== "tool" || step.kind !== "edit"));
 const failures = computed(() => others.value.filter((step) => step.type === "tool" && step.status === "failed").length);
-
-/** The last line that has words, without the marks of Markdown. */
-const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*`#]/g, "").trim();
 </script>
 
 <template>
@@ -123,6 +120,21 @@ const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*
 
 .steps {
   padding-bottom: var(--space-2);
+}
+
+/* From the icon of a step to the next one, so that they read as one way. */
+.steps > :deep(.step) {
+  position: relative;
+}
+
+.steps > :deep(.step:not(:last-child))::before {
+  content: "";
+  position: absolute;
+  top: 25px;
+  bottom: -3px;
+  left: 7.5px;
+  width: 1px;
+  background: var(--border-strong);
 }
 
 .thought {

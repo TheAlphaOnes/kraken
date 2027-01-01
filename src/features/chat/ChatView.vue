@@ -578,6 +578,7 @@ function startNew() {
             v-if="!isFollowing && shown.length > 0"
             type="button"
             class="jump"
+            :class="{ asks: chats.isWaiting(chat) }"
             :initial="{ opacity: 0, y: 12, scale: 0.94 }"
             :animate="{ opacity: 1, y: 0, scale: 1 }"
             :exit="{ opacity: 0, y: 12, scale: 0.94 }"
@@ -585,7 +586,7 @@ function startNew() {
             :transition="{ type: 'spring', bounce: 0, visualDuration: isMotionOff() ? 0 : GLIDE.quick }"
             @click="follow"
           >
-            Jump to latest
+            {{ chats.isWaiting(chat) ? `${agent.name} needs you` : "Jump to latest" }}
             <ArrowDown class="jump-arrow" :size="14" aria-hidden="true" />
           </motion.button>
         </AnimatePresence>
@@ -594,6 +595,10 @@ function startNew() {
         {{ chats.error }}
       </p>
       <p v-if="drafts.error" class="notice problem" role="alert">{{ drafts.error }}</p>
+      <p v-if="chat.isArchived" class="notice archived">
+        This chat is archived.
+        <button type="button" class="restore" @click="chats.setArchived(chat.id, false)">Restore it</button>
+      </p>
       <WaitingMessages
         v-if="chat.isLoaded && chat.queue.length > 0"
         :messages="chat.queue"
@@ -826,6 +831,10 @@ function startNew() {
   color: var(--text-primary);
 }
 
+.jump.asks {
+  color: var(--accent-text);
+}
+
 .jump-arrow {
   transition: transform var(--duration-fast) var(--ease-out);
 }
@@ -833,6 +842,24 @@ function startNew() {
 /* It points to where it goes. */
 .jump:hover .jump-arrow {
   transform: translateY(2px);
+}
+
+.archived {
+  color: var(--text-tertiary);
+}
+
+.restore {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.restore:hover {
+  color: var(--text-primary);
 }
 
 /* One line: where the agent works, and how much of the limit is left. */

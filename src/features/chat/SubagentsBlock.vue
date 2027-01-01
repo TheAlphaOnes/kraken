@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { formatDuration } from "../../lib/age";
 import { ChevronDown, X } from "reicon-vue";
 import { useClock } from "../../lib/clock";
@@ -7,7 +7,7 @@ import IconButton from "../../ui/IconButton.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import BrailleLoader from "./BrailleLoader.vue";
-import { secondsOf, type Subagent } from "./conversation";
+import { runningStep, secondsOf, type Subagent } from "./conversation";
 
 const { agents, provider } = defineProps<{
   agents: Subagent[];
@@ -25,13 +25,20 @@ const setupOf = (agent: Subagent) =>
 const count = (status: Subagent["status"]) => agents.filter((agent) => agent.status === status).length;
 
 const working = computed(() => count("running"));
+/** It opens when they begin, and only the user closes it, so that nothing moves while they read. */
+const isOpen = shallowRef(working.value > 0);
+watch(
+  () => working.value > 0,
+  (isWorking) => isWorking && (isOpen.value = true),
+);
 const failed = computed(() => count("failed"));
 const now = useClock(() => working.value > 0);
 const faces = computed(() => agents.slice(0, MOST_FACES));
 </script>
 
 <template>
-  <details class="subagents">
+  <!-- Open while they work, because then the user wants to see what each one does. -->
+  <details class="subagents" :open="isOpen" @toggle="isOpen = ($event.target as HTMLDetailsElement).open">
     <summary class="summary">
       <span class="faces" aria-hidden="true">
         <span v-for="agent in faces" :key="agent.id" class="face">
@@ -53,7 +60,7 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
         <button type="button" class="agent" :title="`Open the work of “${agent.task}”`" @click="emit('open', agent.id)">
           <AgentLogo class="logo" :agent="agent.provider ?? provider" :size="13" />
           <span class="task">{{ agent.task }}</span>
-          <span class="name">{{ setupOf(agent) }}</span>
+          <span class="name">{{ (agent.status === "running" && runningStep(agent.parts)) || setupOf(agent) }}</span>
           <span v-if="agent.status === 'running'" class="state" role="img" aria-label="Working">
             <BrailleLoader rhythm="swim" />
           </span>
@@ -186,14 +193,19 @@ const faces = computed(() => agents.slice(0, MOST_FACES));
 }
 
 .task {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .name {
-  flex: 1;
-  color: var(--text-secondary);
+  flex: 1 1 40%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent > .time {

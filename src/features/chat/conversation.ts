@@ -527,6 +527,40 @@ export function fileOf({ kind, status, target }: ToolPart): string | null {
 /** How the loader moves. */
 export type Rhythm = "think" | "write" | "work" | "wait";
 
+/** The last line that has words, without the marks of Markdown. */
+export const lastLine = (text: string) => text.trimEnd().split("\n").pop()?.replace(/[*`#]/g, "").trim() ?? "";
+
+/** What a tool that runs now does, such as "Reading src/auth.ts". Empty between two of them. */
+export function runningStep(parts: readonly Part[] = []): string {
+  const last = parts[parts.length - 1];
+  return last?.type === "tool" && last.status === "running" ? `${TOOL_LABELS[last.kind].running} ${last.target}` : "";
+}
+
+const WISHES: Record<Approval["kind"], string> = {
+  read: "read",
+  edit: "change",
+  search: "search for",
+  run: "run",
+  ask: "ask",
+};
+
+/** What an agent asks for, such as "wants to run". */
+export const wishOf = ({ options, kind }: Approval) => (options ? "asks" : `wants to ${WISHES[kind]}`);
+
+/** What the agent of a chat does now or waits for, in one line. Empty when it does nothing. */
+export function newsOf(messages: readonly Message[]): string {
+  const last = messages[messages.length - 1];
+  if (last?.role !== "agent" || last.status !== "working") return "";
+  const [asked] = last.approvals;
+  if (asked) return asked.questions?.[0]?.text ?? `${capital(wishOf(asked))} ${asked.target}`;
+  const { label, detail, rhythm } = currentWork(last);
+  // A thought says by itself that it is one.
+  if (rhythm === "think" && detail) return detail;
+  return detail ? `${label} ${detail}` : label;
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** What the agent does right now, for one line. */
 export function currentWork(message: AgentMessage): {
   label: string;
@@ -547,7 +581,7 @@ export function currentWork(message: AgentMessage): {
   if (last?.type === "tool" && last.status === "running") {
     return { label: TOOL_LABELS[last.kind].running, detail: last.target, rhythm: "work" };
   }
-  if (last?.type === "thinking") return { label: "Thinking", detail: "", rhythm: "think" };
+  if (last?.type === "thinking") return { label: "Thinking", detail: lastLine(last.text), rhythm: "think" };
   if (last?.type === "text") return { label: "Writing", detail: "", rhythm: "write" };
   return { label: message.preparing ?? "Working", detail: "", rhythm: "think" };
 }
