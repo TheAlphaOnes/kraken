@@ -45,6 +45,15 @@ function show(item: ProjectItem | null) {
   shown.value = item;
   opening.failed = null;
 }
+watch(
+  () => store.wanted,
+  (wanted) => {
+    if (wanted?.project !== project || wanted.kind !== kind) return;
+    show(wanted);
+    store.wanted = null;
+  },
+  { immediate: true },
+);
 </script>
 
 <template>

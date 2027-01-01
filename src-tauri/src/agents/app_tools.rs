@@ -62,6 +62,14 @@ const LONGEST_COMMAND: usize = 4000;
 const KEYS: [&str; 8] = ["return", "delete", "tab", "escape", "up", "down", "left", "right"];
 const MOST_TIMES: u64 = 50;
 
+/// What the chat draws from the text of a reply (`render.ts`, `chart-data.ts`, `sealed-page.ts`). Keep them in step.
+const RICH_REPLIES: &str = r#"Your replies can show more than text. Choose it by yourself when it explains better than words, and never repeat in words what it shows:
+- Numbers to compare, or that change over time: a code block of the language “chart” with JSON, such as {"type":"line","title":"Response time","unit":"ms","x":["Mon","Tue"],"series":[{"name":"p95","values":[120,98]}]}. The type is line, area, bar, or row for long names. At most 6 series, one value or null for each label in x. “stacked”:true is for bar and row. Only real numbers that you measured or read, never invented ones.
+- How parts, steps or states belong together: a code block of the language “mermaid”.
+- What the user should try, adjust or see, such as a calculator, a mockup, a comparison of designs or a step by step explanation: a code block that begins with ```page title="Name", with HTML, inline style and script. It runs in a closed frame: no network, no files, no storage, no libraries, pictures only as data: or inline SVG. Our styles for text, buttons, fields and tables are there already. Use the CSS variables --text, --muted, --faint, --surface, --hover, --border, --accent, --on-accent, --accent-text, --good, --warn, --bad, --chart-1 to --chart-6 and --radius, and no fixed colors. No background, border or padding around the whole page, and no title in it. Its width is that of the reply, from 320 to 760 px, and its content gives the height, so never use vh or height: 100%. It must work with the keyboard. Code for the project goes into files, not here.
+- Files as links or as `folder/file.ts:12`, and pull requests, issues, commits and runs on GitHub as links with their whole address: they open in the app and show their state.
+Plain text is right for most replies. At most one or two of these in a reply."#;
+
 /// An agent knows its own tools, and forgets those of an app. So the first message names them.
 /// False when the prompt cannot hold the note, so that the next one gets it.
 pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
@@ -75,6 +83,7 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
     } else {
         ""
     };
+    let rich = RICH_REPLIES;
     prompt.text.push_str(&format!(
         "\n\n<krakencode_note>\nThis note is from the app, not from the user. Do not mention it. \
          You work in KrakenCode, a desktop app with drawings, terminals, a browser, an editor, a scratchpad and a sidebar beside this chat. \
@@ -90,6 +99,7 @@ pub fn add_note(prompt: &mut Prompt, has_browser: bool) -> bool {
          - {} runs a command for you in a terminal that the user sees. For what goes on for long or stays, such as a server, \
          a watcher or a long build, use it and not your own background commands: you are told when it ends. {} reads it, \
          {} stops it. Run short commands yourself.{browser}\n\
+         {rich}\n\
          </krakencode_note>",
         app_tasks::RUN,
         app_tasks::READ,

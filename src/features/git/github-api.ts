@@ -137,6 +137,8 @@ export interface NewPullRequest {
 /** Takes the path of a project or of a worktree. */
 export function githubOf(project: string) {
   return {
+    /** Its repositories on GitHub, each as `owner/name`. */
+    names: () => invoke<string[]>("github_names", { project }),
     look: () => invoke<Hub>("github_look", { project }),
     /** What a new pull request can begin with. Without a base, the main branch. */
     draft: (base?: string) => invoke<{ title: string; body: string; base: string }>("github_draft", { project, base }),

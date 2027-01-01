@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { shallowReactive } from "vue";
+import { shallowReactive, shallowRef } from "vue";
 import { githubOf, type Item, type ItemKind, type Which } from "../git/github-api";
 import { useProjectStore } from "../project/project-store";
 
@@ -70,5 +70,8 @@ export const useItemsStore = defineStore("githubItems", () => {
       .filter(({ url }) => !seen.has(url) && seen.add(url));
   }
 
-  return { listOf, look, unsent };
+  /** A link in a chat was opened. The list of its project in the right sidebar then shows its page. */
+  const wanted = shallowRef<ProjectItem | null>(null);
+
+  return { listOf, look, unsent, wanted };
 });

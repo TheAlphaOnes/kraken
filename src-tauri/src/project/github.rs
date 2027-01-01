@@ -969,6 +969,28 @@ pub async fn github_repositories() -> Result<Option<Vec<Repository>>, String> {
     .map_err(|error| error.to_string())?
 }
 
+/// The repositories on GitHub that a project belongs to, each as `owner/name`. More than one for a fork.
+fn names_of(root: &Path) -> Result<Vec<String>, String> {
+    let remotes = String::from_utf8_lossy(&git::run(root, None, &["remote"], b"")?).into_owned();
+    let mut names: Vec<String> = remotes
+        .lines()
+        .filter_map(|remote| {
+            let address = address_of(root, remote)?;
+            let (host, owner, name) = parts_of(&address)?;
+            host.contains("github").then(|| format!("{owner}/{name}"))
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// Empty when it is not on GitHub.
+#[tauri::command]
+pub async fn github_names(projects: State<'_, Projects>, project: String) -> Result<Vec<String>, String> {
+    with_root(projects, project, |root| if git::head(root)?.is_some() { names_of(root) } else { Ok(Vec::new()) }).await
+}
+
 #[tauri::command]
 pub async fn github_look(projects: State<'_, Projects>, project: String) -> Result<Hub, String> {
     with_root(projects, project, look).await

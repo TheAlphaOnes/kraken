@@ -2,6 +2,7 @@ import { h, type VNodeChild } from "vue";
 import MarkdownIt, { type Env, type MarkdownIt as Parser, type Token } from "markdown-it";
 import remend from "remend";
 import AlertNote from "./AlertNote.vue";
+import ChartBlock from "./ChartBlock.vue";
 import CodeBlock from "./CodeBlock.vue";
 import DiagramBlock from "./DiagramBlock.vue";
 import ExternalLink from "./ExternalLink.vue";
@@ -9,6 +10,8 @@ import { isFileName } from "./local-links";
 import LocalPicture from "./LocalPicture.vue";
 import { mathRules } from "./math-rules";
 import MathText from "./MathText.vue";
+import PendingBlock from "./PendingBlock.vue";
+import SealedPage from "./SealedPage.vue";
 import TableBlock from "./TableBlock.vue";
 
 // Raw HTML stays text. Everything becomes Vue nodes, so no markup is injected.
@@ -140,7 +143,11 @@ function renderHtml(html: string, page: PageActions): VNodeChild[] {
 const isLocal = (address: string) => !/^[a-z][a-z\d+.-]*:|^\/\//i.test(address);
 
 function renderLink(href: string, children: VNodeChild[], page?: PageActions): VNodeChild {
-  if (!page || !isLocal(href)) return h(ExternalLink, { href }, () => children);
+  if (!page || !isLocal(href)) {
+    const [words] = children;
+    const isBare = children.length === 1 && typeof words === "string" && /^(https?:\/\/|github\.com\/)/.test(words);
+    return h(ExternalLink, { href, isBare }, () => children);
+  }
   const onClick = (event: Event) => (event.preventDefault(), page.open(href));
   return h("a", { href, title: href, onClick }, children);
 }
@@ -293,11 +300,19 @@ function renderElement(token: Token, children: VNodeChild[], page?: PageActions)
   return h(token.tag, attributes, children);
 }
 
-function renderCode(token: Token): VNodeChild {
+function renderCode(token: Token, page?: PageActions): VNodeChild {
   const code = token.content.replace(/\n$/, "");
   const { isClosed = true } = (token.meta ?? {}) as { isClosed?: boolean };
   const { language, file } = readInfo(token.info);
   if (language === "mermaid" && isClosed) return h(DiagramBlock, { code });
+  // Half of one shows nothing useful, so it waits until it is whole.
+  if (language === "chart")
+    return isClosed ? h(ChartBlock, { code }) : h(PendingBlock, { label: "Drawing a chart…", isChart: true });
+  // Only for what an agent says. In a file, it stays code.
+  if (language === "page" && !page) {
+    const title = /\btitle="([^"]*)"/.exec(token.info)?.[1] || "Page";
+    return isClosed ? h(SealedPage, { code, title }) : h(PendingBlock, { label: `Making “${title}”…` });
+  }
   return h(CodeBlock, { code, language, file, hasHead: true, isOpen: !isClosed });
 }
 
@@ -322,11 +337,7 @@ function renderPath(path: string): VNodeChild {
   return h("code", [end ? h("span", { class: "folder" }, path.slice(0, end)) : null, path.slice(end)]);
 }
 
-function renderLeaf(
-  token: Token,
-  page?: PageActions,
-  picture?: (address: string) => Promise<string>,
-): VNodeChild {
+function renderLeaf(token: Token, page?: PageActions, picture?: (address: string) => Promise<string>): VNodeChild {
   switch (token.type) {
     case "inline":
       return renderTokens(token.children ?? [], page, picture);
@@ -337,7 +348,7 @@ function renderLeaf(
       return page ? renderHtml(token.content, page) : null;
     case "fence":
     case "code_block":
-      return renderCode(token);
+      return renderCode(token, page);
     case "math":
       return h(MathText, { tex: token.content, isDisplay: (token.meta as { isDisplay: boolean }).isDisplay });
     case "code_inline":

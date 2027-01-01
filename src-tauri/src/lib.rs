@@ -7,6 +7,7 @@ mod leaving;
 mod notify;
 mod project;
 mod saving;
+mod sealed_page;
 mod servers;
 mod skills;
 mod terminal;
@@ -48,6 +49,7 @@ pub fn run() {
                 devices::close_all();
             }
         })
+        .register_uri_scheme_protocol(sealed_page::SCHEME, |_, _| sealed_page::respond())
         .register_asynchronous_uri_scheme_protocol(project::media::SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || responder.respond(project::media::respond(&app, &request)));
@@ -122,6 +124,7 @@ pub fn run() {
             project::publish::git_stop,
             project::remote::git_pull,
             project::github::github_repositories,
+            project::github::github_names,
             project::github::github_look,
             project::github::github_draft,
             project::github::github_create,

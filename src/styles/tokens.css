@@ -149,6 +149,13 @@
   --chart-codex: #5b8def;
   --chart-opencode: #3fa37a;
   --chart-sarvam: #c678c0;
+  /* For charts of an agent, always in this order. Checked beside each other on the dark themes. */
+  --chart-1: #d94b86;
+  --chart-2: #3987e5;
+  --chart-3: #c98500;
+  --chart-4: #199e70;
+  --chart-5: #9085e9;
+  --chart-6: #d95926;
 
   --header-height: 40px;
   /* Left edge to the end of the macOS window buttons, plus a gap. They do not zoom with the

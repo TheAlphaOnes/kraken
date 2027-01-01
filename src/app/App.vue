@@ -24,6 +24,9 @@ import { useDraftStore } from "../features/chat/composer/draft-store";
 import type { UserMessage } from "../features/chat/conversation";
 import { useDevicesStore } from "../features/devices/devices-store";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
+import { useItemsStore } from "../features/github/items-store";
+import LinkCard from "../features/github/LinkCard.vue";
+import { useLinksStore } from "../features/github/links-store";
 import { usePublishStore } from "../features/git/publish-store";
 import CloneRepository from "../features/project/CloneRepository.vue";
 import NewProject from "../features/project/NewProject.vue";
@@ -44,6 +47,7 @@ import { setUpAgentTools } from "./agent-tools";
 import MoveChat from "./MoveChat.vue";
 import CatPerch from "../features/pet/CatPerch.vue";
 import ProjectList from "./ProjectList.vue";
+import { GITHUB_HELP } from "../ui/markdown/github-links";
 import { OPEN_LOCAL, splitAddress } from "../ui/markdown/local-links";
 import { RUN_COMMAND } from "../ui/markdown/run-command";
 import LeaveQuestion from "./LeaveQuestion.vue";
@@ -105,6 +109,25 @@ const sidebar = useSidebarStore();
 const openFiles = useOpenFilesStore();
 const { isOpen: showsWorktrees } = storeToRefs(useWorktreesStore());
 const { open } = openFiles;
+
+/** A pull request or an issue that a chat names opens beside it. Of another project, the browser shows it. */
+provide(GITHUB_HELP, {
+  card: LinkCard,
+  open: async (link) => {
+    const found = await useLinksStore()
+      .read(link)
+      .catch((reason) => void console.warn("GitHub did not tell about a link, so the browser opens it.", reason));
+    if (!found || found.project !== openPath.value) return false;
+    const { project, details } = found;
+    const app = details.kind === "issue" ? "issues" : "pulls";
+    const known = side.spaces.find((space) => space.app === app);
+    useItemsStore().wanted = { ...details, project };
+    if (known) side.front = known.id;
+    else await side.open(app);
+    shell.value?.showRight();
+    return true;
+  },
+});
 
 /** A file that an agent named in a chat. */
 provide(OPEN_LOCAL, (address) => {
