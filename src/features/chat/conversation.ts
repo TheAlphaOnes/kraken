@@ -94,6 +94,8 @@ export interface SummarizedPart {
   type: "summarized";
   /** Why it could not. It still knows all then. */
   problem?: string;
+  /** What its memory held before and after, when it told that. */
+  tokens?: [number, number];
 }
 
 /** Somebody wrote to a subagent while it worked, and it read that here. */
@@ -356,7 +358,7 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       message.isSummarizing = event.on || undefined;
       return;
     case "summarized":
-      message.parts.push({ type: "summarized", problem: event.problem });
+      message.parts.push({ type: "summarized", problem: event.problem, tokens: event.tokens });
       return;
     case "plan":
       message.plan = event.steps;

@@ -1634,6 +1634,9 @@ export const useChatsStore = defineStore("chats", () => {
     const { id } = chat;
     const next = chat.queue.find((message) => !chat.steering.includes(message.id));
     if (!next || next.command || closed.has(id) || resting.has(id) || !agents.agentOf(chat.setup).canSteer) return;
+    // A summary that the user asked for is a turn without an answer, so the message comes after it.
+    const asked = chat.messages[chat.messages.length - 2];
+    if (asked?.role === "user" && asked.command === "compact") return;
     const reply = running.get(id);
     const steer = async () => {
       // The reply can have ended meanwhile, and the message went out after it.

@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from "vue";
 import { Hierarchy, Layers, Reply } from "reicon-vue";
+import { tokenCount } from "../../lib/token-count";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useAgentsStore } from "./agents/agents-store";
 import AnswerNote from "./AnswerNote.vue";
 import ApprovalCard from "./ApprovalCard.vue";
-import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
+import {
+  replyText,
+  toBlocks,
+  type AgentMessage,
+  type Approval,
+  type Choice,
+  type SummarizedPart,
+} from "./conversation";
 import StepRow from "./StepRow.vue";
 import CopyButton from "../../ui/CopyButton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
@@ -44,6 +52,12 @@ const emit = defineEmits<{
 
 const agents = useAgentsStore();
 const isWorking = computed(() => message.status === "working");
+
+function summaryLabel({ problem, tokens }: SummarizedPart): string {
+  if (problem) return `${message.agent} could not summarize its memory: ${problem}`;
+  const room = tokens ? `: ${tokenCount(tokens[0])} to ${tokenCount(tokens[1])} tokens` : " to make room";
+  return `${message.agent} summarized its memory${room}`;
+}
 const canGoOn = computed(() => isLast && (message.status === "failed" || message.status === "interrupted"));
 /** "Continue" asks again too. */
 const canAskAgain = computed(
@@ -107,11 +121,7 @@ function reply() {
       />
       <AnswerNote v-else-if="block.type === 'answer'" :answer="block" />
       <StepRow v-else-if="block.type === 'summarized'" :icon="Layers" :has-details="false">
-        <template #label>{{
-          block.problem
-            ? `${message.agent} could not summarize its memory: ${block.problem}`
-            : `${message.agent} summarized its memory to make room`
-        }}</template>
+        <template #label>{{ summaryLabel(block) }}</template>
       </StepRow>
     </template>
 

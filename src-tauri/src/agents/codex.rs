@@ -591,7 +591,7 @@ impl Codex {
                 // What comes next is a text of its own.
                 self.text_item = None;
                 out.emit(Event::Summarizing { on: false });
-                out.emit(Event::Summarized { problem: None });
+                out.emit(Event::Summarized { problem: None, tokens: None });
             }
             "item/started" if text(item, "/clientId") == STEER => {
                 self.text_item = None;

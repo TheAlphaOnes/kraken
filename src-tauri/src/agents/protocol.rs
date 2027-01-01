@@ -60,6 +60,9 @@ pub enum Event {
     Summarized {
         #[serde(skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
+        /// The tokens in its memory before and after, when it tells them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tokens: Option<(u64, u64)>,
     },
     /// How full the memory of the model is, in tokens. The size can be unknown.
     Context { used: u64, size: Option<u64> },

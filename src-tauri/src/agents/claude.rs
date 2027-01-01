@@ -1105,12 +1105,13 @@ impl Protocol for Claude {
                 if !on && text(message, "/compact_result") == "failed" {
                     let reason = text(message, "/compact_error");
                     let reason = if reason.is_empty() { "It did not say why." } else { reason };
-                    out.emit(Event::Summarized { problem: Some(reason.to_owned()) });
+                    out.emit(Event::Summarized { problem: Some(reason.to_owned()), tokens: None });
                 }
             }
             "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
-                out.emit(Event::Summarized { problem: None });
-                self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);
+                let tokens = |key: &str| message["compact_metadata"][key].as_u64();
+                out.emit(Event::Summarized { problem: None, tokens: tokens("pre_tokens").zip(tokens("post_tokens")) });
+                self.tell_context(tokens("post_tokens"), out);
             }
             "result" if self.is_running => {
                 self.learn_sizes(message, out);
@@ -1488,7 +1489,9 @@ mod tests {
         assert_eq!(receive(&mut claude, status(Value::Null, json!({ "compact_result": "success" }))).events, [Event::Summarizing { on: false }]);
         receive(&mut claude, status(json!("compacting"), json!({})));
         let failed = receive(&mut claude, status(Value::Null, json!({ "compact_result": "failed", "compact_error": "Too long" })));
-        assert_eq!(failed.events, [Event::Summarizing { on: false }, Event::Summarized { problem: Some("Too long".to_owned()) }]);
+        assert_eq!(failed.events, [Event::Summarizing { on: false }, Event::Summarized { problem: Some("Too long".to_owned()), tokens: None }]);
+        let boundary = json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "pre_tokens": 180_000, "post_tokens": 12_000 } });
+        assert!(receive(&mut claude, boundary).events.contains(&Event::Summarized { problem: None, tokens: Some((180_000, 12_000)) }));
     }
 
     #[test]
