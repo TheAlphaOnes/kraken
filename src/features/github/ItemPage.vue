@@ -252,6 +252,7 @@ const ageOf = (time: string) => shortAge(Date.parse(time), Date.now());
 .paper {
   display: grid;
   gap: var(--space-4);
+  width: 100%;
   max-width: calc(var(--composer-width) + 2 * var(--space-3));
   margin-inline: auto;
   padding: 0 var(--space-6) calc(var(--bottom-bar-clearance) + var(--space-4));
