@@ -251,8 +251,38 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
 
   const problemsOf = (found: Found | null) => (found?.kind === "devices" ? found.problems : []);
 
+  /** The simulator that each chat opened last. Only one screen is open at a time. */
+  const opened = new Map<string, string>();
+  /** The chat whose agent opened a simulator while the user was in another one. */
+  let hidden: string | null = null;
+
+  /** In the center, or in the space that is in front beside it. */
+  const isLookedAt = (chat: Chat) =>
+    canShow(chat) &&
+    (chats.active?.id === chat.id || (spaces.shown?.app === "chat" && spaces.shown.target === chat.id));
+
+  watch(
+    () => chats.active?.id,
+    (id) => {
+      if (!id || id !== hidden) return;
+      hidden = null;
+      if (devices.shown?.id === opened.get(id)) void spaces.showApp("simulator");
+    },
+  );
+
+  /** Two agents on one screen would tap in the work of each other. */
+  function refuseShared(chat: Chat): void {
+    const { shown } = devices;
+    if (!shown || !devices.isInUse(shown.id, chat.id)) return;
+    throw new Error(
+      `The agent of another chat works in ${shown.name} now, and only one simulator can be open at a time. ` +
+        `Do something else first, or tell the user.`,
+    );
+  }
+
   async function openSimulator(chat: Chat, input: Input): Promise<string> {
     const wanted = wordOf(input, "device");
+    refuseShared(chat);
     await devices.look();
     const missing = missingOf(devices.found);
     if (missing) throw new Error(missing);
@@ -264,7 +294,12 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
       throw new Error(`There is no ${EITHER} “${wanted}”. There are: ${names}. ${problems}`.trim());
     }
     const device = found.isOn ? found : await devices.boot(found.id);
-    await spaces.showApp("simulator");
+    // The start takes long enough for another agent to come first, or for the user to go to another chat.
+    refuseShared(chat);
+    const isSeen = isLookedAt(chat);
+    if (isSeen) await spaces.showApp("simulator");
+    hidden = isSeen ? null : chat.id;
+    opened.set(chat.id, device.id);
     devices.show(device);
     devices.usedByAgent(chat.id, () => chat.isWorking);
     await devices.waitReady(OPEN_TIME);
@@ -273,7 +308,8 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     if (!geo) throw new Error("The simulator did not show its screen in time.");
     const shape = geo.width >= geo.height ? "landscape" : "portrait";
     return (
-      `${device.name} (${device.system}) is open in the Simulator beside the chat. ` +
+      `${device.name} (${device.system}) is open in the Simulator beside this chat. ` +
+      (isSeen ? "" : "The user is in another chat, and sees it when they come back. ") +
       `Its screen is ${geo.width}×${geo.height} pixels, ${shape}. ` +
       `Call app_simulator_screenshot to see it before you act.`
     );
@@ -282,6 +318,10 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
   async function readySimulator(chat: Chat): Promise<{ device: Device; geometry: Geometry }> {
     const device = devices.shown;
     if (!device) throw new Error("No simulator is open. Call app_simulator_open first.");
+    refuseShared(chat);
+    const mine = opened.get(chat.id);
+    if (mine && mine !== device.id)
+      throw new Error(`${device.name} is open now, and not the one that you opened. Call app_simulator_open again.`);
     devices.touch();
     devices.usedByAgent(chat.id, () => chat.isWorking);
     await devices.waitReady(READY_TIME);
@@ -396,8 +436,10 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     };
   }
 
-  function closeSimulator(): string {
+  function closeSimulator(chat: Chat): string {
     if (!devices.shown) return "No simulator is open.";
+    refuseShared(chat);
+    opened.delete(chat.id);
     devices.hide();
     return "The simulator is closed beside the chat. It stays on.";
   }
@@ -436,7 +478,7 @@ export function setUpAgentTools(activeView: Ref<ViewId>): void {
     if (tool === "app_simulator_button") return buttonSimulator(chat, input);
     if (tool === "app_simulator_rotate") return rotateSimulator(chat, input);
     if (tool === "app_simulator_launch") return launchSimulator(chat, input);
-    if (tool === "app_simulator_close") return closeSimulator();
+    if (tool === "app_simulator_close") return closeSimulator(chat);
     throw new Error(`There is no tool “${tool}”.`);
   };
 }

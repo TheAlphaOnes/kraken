@@ -185,10 +185,10 @@ export const useDevicesStore = defineStore("devices", () => {
     agentUses.set(id, uses.set(chat, { at: Date.now(), isWorking }));
   }
 
-  /** Whether an agent of a chat that still works used it a moment ago. */
-  function isInUse(id: string): boolean {
-    return [...(agentUses.get(id)?.values() ?? [])].some(
-      ({ at, isWorking }) => Date.now() - at < RECENT_USE && isWorking(),
+  /** Whether an agent of a chat that still works used it a moment ago. Without the agent of `except`. */
+  function isInUse(id: string, except?: string): boolean {
+    return [...(agentUses.get(id) ?? [])].some(
+      ([chat, { at, isWorking }]) => chat !== except && Date.now() - at < RECENT_USE && isWorking(),
     );
   }
 
