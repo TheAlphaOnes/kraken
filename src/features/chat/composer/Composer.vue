@@ -618,7 +618,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   border-radius: 50%;
   isolation: isolate;
   background: linear-gradient(145deg, #f3f6fa 10%, #9aa4b7 50%, #e7ecf3 90%);
-  color: #0b0d14;
+  color: #000;
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.9),
     inset 0 -2px 3px rgba(10, 12, 22, 0.45),
@@ -638,7 +638,13 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
 .send > :deep(svg) {
   position: relative;
   z-index: 1;
-  filter: drop-shadow(0 1px 0.5px rgba(255, 255, 255, 0.55));
+}
+
+/* A hair of stroke so the ink stays black at 18px on the bright metal. */
+.send :deep(svg path) {
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
 }
 
 .send:hover {
@@ -669,6 +675,5 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   height: 10px;
   border-radius: 2px;
   background: currentColor;
-  box-shadow: 0 1px 0.5px rgba(255, 255, 255, 0.55);
 }
 </style>
