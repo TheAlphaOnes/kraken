@@ -24,9 +24,10 @@ const isWhole = shallowRef(false);
 </script>
 
 <template>
-  <article class="user" aria-label="You">
+  <article class="user" :aria-label="message.isAutomatic ? 'KrakenCode' : 'You'">
     <QuotedReply v-if="message.replyTo" class="reply" :reply="message.replyTo" />
     <AttachmentList v-if="message.attachments.length > 0" :attachments="message.attachments" large />
+    <p v-if="message.isAutomatic" class="automatic">KrakenCode asked for this, because the memory was nearly full</p>
     <p v-if="message.command || message.content.length > 0" :class="['text', { folded: isLong && !isWhole }]">
       <span v-if="message.command" class="chip">/{{ message.command }}</span
       >{{ message.command ? " " : ""
@@ -67,6 +68,12 @@ const isWhole = shallowRef(false);
 </template>
 
 <style scoped>
+.automatic {
+  margin: 0 0 var(--space-1);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
 .user {
   position: relative;
   display: grid;

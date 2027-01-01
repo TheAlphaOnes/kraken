@@ -6,7 +6,7 @@ import { version } from "../../../package.json";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
 import { isMac, shortcutLabel } from "../../lib/platform";
-import { APP_SCALES, CHAT_ARCHIVE_AFTER, useSettingsStore } from "../../lib/settings";
+import { APP_SCALES, CHAT_ARCHIVE_AFTER, SUMMARIZE_AT, useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
 import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
@@ -40,7 +40,17 @@ const ARCHIVE_AFTER = CHAT_ARCHIVE_AFTER.map((value) => ({
   label: value === "never" ? "Never" : `${value} days`,
 }));
 
+const SUMMARIZE = SUMMARIZE_AT.map((value) => ({
+  value,
+  label: value === "agent" ? "Agent decides" : `At ${value}%`,
+}));
+
 const ROWS = {
+  summarize: {
+    title: "Summarize a full memory",
+    description:
+      "After a reply that leaves the memory this full, the agent summarizes it, so that it need not stop in the middle of its work. The chat stays as it is.",
+  },
   scale: { title: "Size", description: "Of everything in the app: text, icons and spaces." },
   animations: {
     title: "Animations",
@@ -162,6 +172,7 @@ const shown = computed(() => ({
   architecture: showsRow("architecture", "Chat"),
   simulator: showsRow("simulator", "Chat Simulator iOS Xcode Android Emulator"),
   goesOn: showsRow("goesOn", "Chat"),
+  summarize: showsRow("summarize", "Chat Compact Context Auto compaction"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
   archive: showsRow("archive", "Chat Session"),
   merged: showsRow("merged", "Chat Session GitHub Worktree"),
@@ -223,7 +234,7 @@ const has = computed<Record<PageId, boolean>>(() => {
       is.sendCrashReports ||
       is.sendPerformanceReports,
     look: is.theme || is.scale || is.motion || is.cat,
-    agents: is.agents || is.architecture || is.simulator || is.goesOn,
+    agents: is.agents || is.architecture || is.simulator || is.goesOn || is.summarize,
     chats: is.send || is.place || is.sidebar || is.archive || is.merged || is.storage,
     notifications: showsNotifications.value,
     voice: is.voice,
@@ -445,7 +456,10 @@ function restart() {
             </div>
           </section>
 
-          <section v-if="on('agents') && (shown.architecture || shown.simulator || shown.goesOn)" class="section">
+          <section
+            v-if="on('agents') && (shown.architecture || shown.simulator || shown.goesOn || shown.summarize)"
+            class="section"
+          >
             <h2 class="section-title">How they work</h2>
             <div class="card">
               <SettingRow v-if="shown.architecture" v-bind="ROWS.architecture">
@@ -456,6 +470,9 @@ function restart() {
               </SettingRow>
               <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
                 <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.summarize" v-bind="ROWS.summarize">
+                <MenuPicker v-model="settings.summarizesAt" :options="SUMMARIZE" :label="ROWS.summarize.title" />
               </SettingRow>
             </div>
           </section>

@@ -29,6 +29,9 @@ export type Place = "project" | "worktree";
 export const CHAT_SPACE_AFTER = ["never", "7", "30", "90"] as const;
 export const CHAT_ARCHIVE_AFTER = ["never", "3", "7", "14", "30"] as const;
 
+/** How full the memory of an agent is after a reply, in percent, before the app has it summarized. */
+export const SUMMARIZE_AT = ["agent", "60", "70", "80", "90"] as const;
+
 export const VOICE_WRITES = ["spoken", "english", "mixed", "latin"] as const;
 export const VOICE_CLEANS = ["none", "light", "clean"] as const;
 
@@ -60,6 +63,8 @@ export interface Settings {
   chatSendKey: "enter" | "modEnter";
   /** An agent that reached a limit goes on by itself when that starts again. */
   goesOnAfterLimits: boolean;
+  /** `agent` leaves it to the agent, which can do it in the middle of its work. */
+  summarizesAt: (typeof SUMMARIZE_AT)[number];
   /** Agents draw the architecture before they build, and keep the drawing up to date. */
   drawsArchitectureFirst: boolean;
   /** Agents open, see and control iOS simulators and Android emulators beside the chat. */
@@ -136,6 +141,7 @@ const DEFAULTS: Settings = {
   editorRendersMarkdown: false,
   chatSendKey: "enter",
   goesOnAfterLimits: true,
+  summarizesAt: "80",
   drawsArchitectureFirst: true,
   agentsUseSimulator: true,
   sizesSidebarPerChat: true,
@@ -191,6 +197,7 @@ function load(): Settings {
     editorRendersMarkdown: asBoolean(saved.editorRendersMarkdown, DEFAULTS.editorRendersMarkdown),
     chatSendKey: saved.chatSendKey === "modEnter" ? "modEnter" : DEFAULTS.chatSendKey,
     goesOnAfterLimits: asBoolean(saved.goesOnAfterLimits, DEFAULTS.goesOnAfterLimits),
+    summarizesAt: SUMMARIZE_AT.find((one) => one === saved.summarizesAt) ?? DEFAULTS.summarizesAt,
     drawsArchitectureFirst: asBoolean(saved.drawsArchitectureFirst, DEFAULTS.drawsArchitectureFirst),
     agentsUseSimulator: asBoolean(saved.agentsUseSimulator, DEFAULTS.agentsUseSimulator),
     sizesSidebarPerChat: asBoolean(saved.sizesSidebarPerChat, DEFAULTS.sizesSidebarPerChat),

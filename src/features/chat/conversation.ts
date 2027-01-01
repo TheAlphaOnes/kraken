@@ -53,6 +53,8 @@ export interface UserMessage {
   content: (string | Mention)[];
   /** The instruction chosen with a slash, such as "review". */
   command?: string;
+  /** The app sent it, because the memory of the agent was nearly full. */
+  isAutomatic?: boolean;
   /** What it answers, when the user chose a reply of the agent. */
   replyTo?: Reply;
   attachments: Attachment[];

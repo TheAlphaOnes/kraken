@@ -1418,12 +1418,63 @@ export const useChatsStore = defineStore("chats", () => {
     const goesOn = hurried.delete(chat.id) || message.status === "done";
     if (goesOn && all.has(chat.id) && chat.queue.length > 0) sendNext(chat);
     else if (all.has(chat.id) && connections.get(chat.id)?.connection.isAwake()) void goOn(chat, agentInCharge);
-    else if (message.status === "done" || message.status === "failed") {
+    else if (isAutomatic(chat)) {
+      // The user heard of the reply before it, and did not ask for this.
+      if (message.status === "done") waitForIdle(chat);
+    } else if (message.status === "done" || message.status === "failed") {
       if (!seenIds.value.includes(chat.id)) chat.unseen = message.status;
       if (message.status === "done") waitForIdle(chat);
       if (!chat.side)
         void notify("end", `${agent} ${message.status === "done" ? "is done" : "could not finish"}`, chat);
+      if (message.status === "done") void summarizeWhenFull(chat);
     }
+  }
+
+  /** What the agents call the command that summarizes their memory. */
+  const SUMMARIZE = "compact";
+
+  /** The message of the user that the last reply answers. */
+  function lastAsked({ messages }: Chat): UserMessage | undefined {
+    const asked = messages[messages.length - 2];
+    return asked?.role === "user" ? asked : undefined;
+  }
+  const isAutomatic = (chat: Chat) => lastAsked(chat)?.isAutomatic === true;
+
+  function isFull(chat: Chat): boolean {
+    const at = Number(useSettingsStore().summarizesAt);
+    const { agent, used, size } = chat.context ?? {};
+    // Another agent begins with an empty memory.
+    return !!at && !!used && !!size && agent === chat.setup.agent && (used / size) * 100 >= at;
+  }
+
+  /** Between two replies, because an agent that does it by itself stops in the middle of its work. */
+  async function summarizeWhenFull(chat: Chat): Promise<void> {
+    const isReady = () =>
+      isFull(chat) &&
+      all.get(chat.id) === chat &&
+      !chat.side &&
+      !chat.isArchived &&
+      !chat.editing &&
+      !isActive(chat) &&
+      !isWaiting(chat) &&
+      !running.has(chat.id) &&
+      chat.queue.length === 0 &&
+      // The agent can be slow to tell how much room it has after one.
+      lastAsked(chat)?.command !== SUMMARIZE;
+    if (!isReady()) return;
+    // Without the list, the agent does it by itself when it has to.
+    const commands = await agents.findCommands(agents.agentOf(chat.setup), chat.project).catch(() => []);
+    if (!commands.some(({ id }) => id === SUMMARIZE) || !isReady()) return;
+    chat.messages.push({
+      id: crypto.randomUUID(),
+      role: "user",
+      command: SUMMARIZE,
+      isAutomatic: true,
+      content: [],
+      attachments: [],
+      sentAt: Date.now(),
+    });
+    void reply(chat);
   }
 
   function sendNext(chat: Chat): void {
@@ -1634,9 +1685,8 @@ export const useChatsStore = defineStore("chats", () => {
     const { id } = chat;
     const next = chat.queue.find((message) => !chat.steering.includes(message.id));
     if (!next || next.command || closed.has(id) || resting.has(id) || !agents.agentOf(chat.setup).canSteer) return;
-    // A summary that the user asked for is a turn without an answer, so the message comes after it.
-    const asked = chat.messages[chat.messages.length - 2];
-    if (asked?.role === "user" && asked.command === "compact") return;
+    // A summary with a command is a turn without an answer, so the message comes after it.
+    if (lastAsked(chat)?.command === SUMMARIZE) return;
     const reply = running.get(id);
     const steer = async () => {
       // The reply can have ended meanwhile, and the message went out after it.
