@@ -41,6 +41,7 @@ import ContextRing from "./ContextRing.vue";
 import ComposerDrawer from "./ComposerDrawer.vue";
 import { useDraftStore } from "./draft-store";
 import EffortPicker from "./EffortPicker.vue";
+import LiquidMetal from "./LiquidMetal.vue";
 import MentionChip from "./MentionChip.vue";
 import ModelPicker from "./ModelPicker.vue";
 import ModePicker from "./ModePicker.vue";
@@ -400,6 +401,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
     <div v-if="dictation && isBusy(dictation)" class="row">
       <VoiceBar :id="chatId" :dictation="dictation" @used="focus" />
       <button type="button" class="send" :aria-label="sendLabel" :title="sendLabel" @click="send">
+        <LiquidMetal />
         <ArrowUp :size="18" aria-hidden="true" />
       </button>
     </div>
@@ -448,6 +450,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
         title="Stop (Esc)"
         @click="emit('stop')"
       >
+        <LiquidMetal />
         <span class="stop-mark" />
       </button>
       <button
@@ -459,6 +462,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
         :disabled="!canSend"
         @click="send"
       >
+        <LiquidMetal :running="canSend" />
         <ArrowUp :size="18" aria-hidden="true" />
       </button>
     </div>
@@ -601,6 +605,7 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   margin-left: auto;
 }
 
+/* The shader draws the metal. This is the fallback under it and the shape. */
 .send {
   position: relative;
   display: grid;
@@ -624,38 +629,6 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
     transform var(--duration-fast) var(--ease-out);
 }
 
-/* Liquid metal: a slow chrome swirl behind the mark. The layer is round and
-   turns around its centre, so the light sweeps while the edge stays still. */
-.send::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 210deg,
-    #fafbfd 0deg,
-    #c2c9d6 30deg,
-    #ffffff 62deg,
-    #8d97a8 98deg,
-    #e2e8f0 128deg,
-    #ffffff 158deg,
-    color-mix(in srgb, var(--accent) 30%, #eef1f6) 196deg,
-    #aab3c4 226deg,
-    #f8fafc 256deg,
-    #929cb0 286deg,
-    #e9edf3 318deg,
-    #fafbfd 360deg
-  );
-  animation: send-liquid 8s linear infinite;
-}
-
-@keyframes send-liquid {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
 .send::after {
   content: "";
   position: absolute;
@@ -663,6 +636,8 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
 }
 
 .send > :deep(svg) {
+  position: relative;
+  z-index: 1;
   filter: drop-shadow(0 1px 0.5px rgba(255, 255, 255, 0.55));
 }
 
@@ -687,11 +662,9 @@ defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, menti
   pointer-events: none;
 }
 
-.send:disabled::before {
-  animation: none;
-}
-
 .stop-mark {
+  position: relative;
+  z-index: 1;
   width: 10px;
   height: 10px;
   border-radius: 2px;
