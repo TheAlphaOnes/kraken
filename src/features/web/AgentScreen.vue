@@ -134,7 +134,7 @@ function paste(event: ClipboardEvent) {
         @keyup="sendKey"
         @paste.prevent="paste"
       >
-        <img class="picture" :src="picture" alt="" draggable="false" @load="drawn" />
+        <img class="picture" :src="picture" alt="" draggable="false" @load="drawn" @error="drawn" />
       </div>
       <p v-else class="empty">Waiting for the page…</p>
     </div>

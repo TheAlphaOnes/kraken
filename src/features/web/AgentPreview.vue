@@ -24,7 +24,7 @@ const { picture, drawn } = useBrowserScreen(
     <header class="header" data-tauri-drag-region><h2 class="title">Browser</h2></header>
     <button type="button" class="screen" :title="page?.url || undefined" @click="emit('open')">
       <span class="picture">
-        <img v-if="picture" :src="picture" alt="" draggable="false" @load="drawn" />
+        <img v-if="picture" :src="picture" alt="" draggable="false" @load="drawn" @error="drawn" />
       </span>
       <span class="name">
         <span class="text">{{ page ? titleOf(page) : "Agent’s browser" }}</span>

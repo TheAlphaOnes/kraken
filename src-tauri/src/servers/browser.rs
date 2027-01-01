@@ -187,6 +187,10 @@ impl Browser {
             return Ok(());
         }
         let reason = told["error"].as_str().map_or_else(|| String::from_utf8_lossy(&output.stderr).trim().to_owned(), str::to_owned);
+        // The page was gone before it could answer, which is what the user asked for.
+        if matches!(step, Step::Back | Step::Forward) && reason.contains("target navigated") {
+            return Ok(());
+        }
         Err(if reason.is_empty() { "The browser of the agent did not do this.".to_owned() } else { reason })
     }
 

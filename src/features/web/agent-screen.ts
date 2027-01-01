@@ -48,8 +48,12 @@ export function useBrowserScreen(
     own.onopen = () => (wasOpen = true);
     own.onmessage = ({ data }) => {
       const news = JSON.parse(data as string) as Told;
-      if (news.type === "frame") frame.value = news;
-      else if (news.type === "tabs") tabs.value = news.tabs;
+      if (news.type === "frame") {
+        // The same picture again never loads again, and without an answer no other one would come.
+        const isSame = frame.value?.data === news.data;
+        frame.value = news;
+        if (isSame) drawn();
+      } else if (news.type === "tabs") tabs.value = news.tabs;
       else if (news.type === "url")
         tabs.value = tabs.value.map((tab) => (tab.active ? { ...tab, url: news.url } : tab));
       else if (news.type === "status" && !news.connected) frame.value = null;
@@ -88,11 +92,15 @@ export function useBrowserScreen(
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   }
 
+  function drawn() {
+    if (frame.value) send({ type: "ack", seq: frame.value.seq });
+  }
+
   return {
     picture: computed(() => frame.value && `data:image/jpeg;base64,${frame.value.data}`),
     size: computed(() => frame.value?.metadata ?? null),
     tabs,
-    drawn: () => frame.value && send({ type: "ack", seq: frame.value.seq }),
+    drawn,
     send,
   };
 }
