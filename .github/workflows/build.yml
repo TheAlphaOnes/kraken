@@ -6,6 +6,9 @@ on:
     tags:
       - "v*"
 
+env:
+  KRAKEN_SITE_URL: https://kraken.taohq.org
+
 jobs:
   macos:
     runs-on: macos-latest

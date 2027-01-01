@@ -170,6 +170,7 @@ The user's current request comes before these.
 - Ad-hoc signing clears "damaged" but not the unidentified-developer prompt. Only an Apple Developer ID and notarization remove that; do not claim a build opens with no prompt until it has them.
 - A hand-made release (when the macOS Actions job fails for lack of a runner) still uses `scripts/publish-release.sh` with all six installers and `docs/releases/v<version>.md`. Check the release lists every file before calling it published.
 - A release build must include the version shown at the bottom of Settings, and the version stays the same in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.lock`.
+- A release build sets `KRAKEN_SITE_URL=https://kraken.taohq.org` (the workflow does, and a local release build passes it on the command line), so that the hello page, sign-in and reports reach the website. A build without it has no sign-in.
 
 ## Before you say it is done
 
