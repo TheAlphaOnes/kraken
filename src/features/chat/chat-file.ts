@@ -3,6 +3,7 @@ import type { Setup } from "./agents/agents-store";
 import {
   chatSubagents,
   closeReply,
+  missedAnswers,
   type Attachment,
   type Message,
   type Subagent,
@@ -177,8 +178,10 @@ export function replaceHeader(text: string, header: ChatHeader): string {
 }
 
 function toSaved(message: Message, inline: Inline): object {
-  // An open question cannot be answered any more after a restart.
-  if (message.role === "agent") return { ...message, approvals: [] };
+  if (message.role === "agent") {
+    // An open question cannot be answered any more after a restart, and this says so.
+    return { ...message, parts: [...message.parts, ...missedAnswers(message.approvals)], approvals: [] };
+  }
   return { ...message, attachments: message.attachments.map((item) => saveAttachment(item, inline)) };
 }
 

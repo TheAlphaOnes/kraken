@@ -1091,6 +1091,7 @@ impl Protocol for Claude {
             // These also come between two replies.
             "system" if text(message, "/subtype").starts_with("task_") => self.task_message(message, out),
             "system" if !is_inner && text(message, "/subtype") == "compact_boundary" => {
+                out.emit(Event::Summarized);
                 self.tell_context(message["compact_metadata"]["post_tokens"].as_u64(), out);
             }
             "result" if self.is_running => {

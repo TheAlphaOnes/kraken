@@ -587,7 +587,9 @@ impl Codex {
                 self.add_text(text(item, "/id"), text(item, "/review"), out);
             }
             "item/completed" if text(item, "/type") == "contextCompaction" => {
-                self.add_text(text(item, "/id"), "The chat was summarized.", out);
+                // What comes next is a text of its own.
+                self.text_item = None;
+                out.emit(Event::Summarized);
             }
             "item/started" if text(item, "/clientId") == STEER => {
                 self.text_item = None;

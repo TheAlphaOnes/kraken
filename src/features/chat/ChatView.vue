@@ -549,6 +549,7 @@ function startNew() {
             :goes-on-at="start + i === chat.messages.length - 1 ? chat.goesOnAt : undefined"
             @retry="chats.retry(chat.id)"
             @go-on="chats.goOnAfterFailure(chat.id)"
+            @ask-again="chats.askAgain(chat.id)"
             @stay="chats.stayAfterLimit(chat.id)"
             @stop="chats.stop(chat.id)"
             @answer="answer"

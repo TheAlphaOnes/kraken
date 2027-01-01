@@ -34,6 +34,8 @@ import {
   chatTitle,
   gistOf,
   closeApproval,
+  missAnswers,
+  noteAnswer,
   closeReply,
   endReply,
   hasRunning,
@@ -164,6 +166,9 @@ const SAVE_REST = 50;
 const BYTES_PER_MS = 2000;
 /** Agents that wait for a next message. Each one is a running program. */
 const MOST_WAITING = 3;
+/** An agent that nobody needed for so long ends. The next message starts it again in the same session. */
+const SLEEP_AFTER = 15 * 60_000;
+const SLEEP_CHECK = 60_000;
 
 /** Before the files are looked at again, while an agent works. */
 const FILES_DELAY = 700;
@@ -1084,6 +1089,7 @@ export const useChatsStore = defineStore("chats", () => {
     // It closes with the agent.
     if (current && chat) chat.browser = undefined;
     connections.delete(id);
+    quietSince.delete(id);
   }
 
   /** A chat whose agent was closed goes on with a new one, which gets the messages. Its subagents and background tasks would end. */
@@ -1096,6 +1102,43 @@ export const useChatsStore = defineStore("chats", () => {
     waiting.slice(0, Math.max(0, waiting.length - MOST_WAITING)).forEach(disconnect);
     letGoSoon();
   }
+
+  /** Since when nobody needs the agent of a chat, in milliseconds. */
+  const quietSince = new Map<string, number>();
+
+  /** Nothing is lost when its program ends: its session has all, and nothing of it still has to be told. */
+  function canSleep(chat: Chat, agent: string): boolean {
+    return (
+      chat.session?.agent === agent &&
+      // What it did not hear about after a stop or a failure, it hears only from this program.
+      lastReply(chat)?.status === "done" &&
+      !running.has(chat.id) &&
+      !isActive(chat) &&
+      !isWaiting(chat) &&
+      runningTasks(chat).length === 0 &&
+      !connections.get(chat.id)?.connection.isAwake() &&
+      // It hears their results with its next message.
+      !listedSubagents(chat).some(({ isAssigned }) => isAssigned) &&
+      chat.queue.length === 0 &&
+      chat.steering.length === 0 &&
+      !chat.browser &&
+      !chat.idleAt &&
+      !making.has(chat.id) &&
+      !placing.has(chat.id) &&
+      !held.has(chat.id)
+    );
+  }
+
+  window.setInterval(() => {
+    const shown = new Set([active.value?.id, ...asideShown.value, ...seenIds.value]);
+    for (const [id, { agent }] of [...connections]) {
+      const chat = all.get(id);
+      if (!chat || shown.has(id) || !canSleep(chat, agent)) quietSince.delete(id);
+      else if (!quietSince.has(id)) quietSince.set(id, Date.now());
+      else if (Date.now() - (quietSince.get(id) ?? 0) >= SLEEP_AFTER) disconnect(id);
+    }
+    letGoSoon();
+  }, SLEEP_CHECK);
 
   /** An agent can work without it, so a failure only takes the undo away. */
   async function remember(place: string): Promise<ChangedFiles | undefined> {
@@ -1753,6 +1796,13 @@ export const useChatsStore = defineStore("chats", () => {
     else send(id, { content: ["Continue where you stopped."], attachments: [] });
   }
 
+  /** The agent asks once more what the last reply ended without an answer to. */
+  function askAgain(id: string): void {
+    const chat = all.get(id);
+    if (!chat || chat.isWorking) return;
+    send(id, { content: ["I did not answer what you asked. Ask me again if you still need it."], attachments: [] });
+  }
+
   /** Plans it at the wish of the user, also when the setting is off or an earlier plan was cancelled. */
   function goOnAfterLimit(id: string): Promise<void> {
     return hold(id, () => planAfterLimit(id));
@@ -1872,6 +1922,10 @@ export const useChatsStore = defineStore("chats", () => {
 
   /** Ends the reply. Its subagents go on, as far as the agent lets them. */
   function stop(id: string): void {
+    const chat = all.get(id);
+    const last = chat && lastReply(chat);
+    // The agent takes its questions back when it stops, and then nobody knows that there were any.
+    if (last?.status === "working") missAnswers(last);
     running.get(id)?.abort();
   }
 
@@ -1890,12 +1944,13 @@ export const useChatsStore = defineStore("chats", () => {
     }
   }
 
-  function answerApproval(id: string, { id: approval, answer }: Approval, choice: Choice): void {
+  function answerApproval(id: string, approval: Approval, choice: Choice): void {
     const messages = all.get(id)?.messages ?? [];
     const message = messages[messages.length - 1];
     if (message?.role !== "agent") return;
-    closeApproval(message, approval);
-    answer(choice);
+    closeApproval(message, approval.id);
+    noteAnswer(message, approval, choice);
+    approval.answer(choice);
   }
 
   drafts.followEmpty((id) => {
@@ -2140,6 +2195,7 @@ export const useChatsStore = defineStore("chats", () => {
     isBusy,
     retry,
     goOnAfterFailure,
+    askAgain,
     goOnAfterLimit,
     stayAfterLimit,
     setIdleRule,

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, useTemplateRef } from "vue";
-import { Hierarchy, Reply } from "reicon-vue";
+import { Hierarchy, Layers, Reply } from "reicon-vue";
 import Button from "../../ui/Button.vue";
 import IconButton from "../../ui/IconButton.vue";
 import { useAgentsStore } from "./agents/agents-store";
+import AnswerNote from "./AnswerNote.vue";
 import ApprovalCard from "./ApprovalCard.vue";
 import { replyText, toBlocks, type AgentMessage, type Approval, type Choice } from "./conversation";
+import StepRow from "./StepRow.vue";
 import CopyButton from "../../ui/CopyButton.vue";
 import MarkdownText from "../../ui/markdown/MarkdownText.vue";
 import FilesChanged from "./FilesChanged.vue";
@@ -27,6 +29,8 @@ const { message, isLast, goesOnAt } = defineProps<{
 const emit = defineEmits<{
   retry: [];
   goOn: [];
+  /** What the user did not answer. */
+  askAgain: [];
   /** It must not go on by itself. */
   stay: [];
   stop: [];
@@ -41,6 +45,14 @@ const emit = defineEmits<{
 const agents = useAgentsStore();
 const isWorking = computed(() => message.status === "working");
 const canGoOn = computed(() => isLast && (message.status === "failed" || message.status === "interrupted"));
+/** "Continue" asks again too. */
+const canAskAgain = computed(
+  () =>
+    isLast &&
+    !isWorking.value &&
+    !canGoOn.value &&
+    message.parts.some((part) => part.type === "answer" && part.result === "missed"),
+);
 /** The message keeps the name of its agent. */
 const provider = computed(() => agents.all.find(({ name }) => name === message.agent)?.id ?? "");
 const blocks = computed(() => toBlocks(message.parts));
@@ -93,6 +105,10 @@ function reply() {
         :steps="block.steps"
         :is-running="isWorking && i === blocks.length - 1"
       />
+      <AnswerNote v-else-if="block.type === 'answer'" :answer="block" />
+      <StepRow v-else-if="block.type === 'summarized'" :icon="Layers" :has-details="false">
+        <template #label>{{ message.agent }} summarized its memory to make room</template>
+      </StepRow>
     </template>
 
     <template v-for="approval in message.approvals" :key="approval.id">
@@ -118,6 +134,7 @@ function reply() {
     <p v-else-if="message.status === 'failed'" class="note failure" role="alert">
       {{ message.error }}
     </p>
+    <div v-if="canAskAgain" class="next"><Button @click="emit('askAgain')">Ask again</Button></div>
     <div v-if="canGoOn" class="next">
       <Button v-if="message.parts.length > 0" @click="emit('goOn')">{{
         goesOnAt ? "Continue now" : "Continue"

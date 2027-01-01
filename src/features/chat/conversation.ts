@@ -70,7 +70,27 @@ export interface ThinkingPart extends Timed {
 }
 
 export type Step = ThinkingPart | ToolPart;
-export type Part = { type: "text"; text: string } | Step | SubagentsPart | WrittenPart;
+export type Part = { type: "text"; text: string } | Step | SubagentsPart | WrittenPart | AnswerPart | SummarizedPart;
+
+/** What became of something that an agent asked. Allowing it once leaves none, because its step says that it ran. */
+export interface AnswerPart {
+  type: "answer";
+  /** `missed` when the reply ended before the user answered. */
+  result: "always" | "denied" | "answered" | "skipped" | "missed";
+  /** Who asked, when it was not the agent of the chat. */
+  agent?: string;
+  /** What it wanted to do. Missing for a question. */
+  kind?: ToolPart["kind"];
+  /** The file, the command or the question. */
+  target: string;
+  /** The answer to a question. */
+  words?: string;
+}
+
+/** From here on, the agent knows only a summary of what was said before. */
+export interface SummarizedPart {
+  type: "summarized";
+}
 
 /** Somebody wrote to a subagent while it worked, and it read that here. */
 export interface WrittenPart {
@@ -229,6 +249,8 @@ export type AgentEvent =
   /** The user gave this work to an agent. */
   | { type: "subagentAssigned"; id: string; agent: string; task: string; provider: string }
   | { type: "subagentSession"; id: string; session: string }
+  /** The agent of the chat made room in its memory. */
+  | SummarizedPart
   /** Only what is new. */
   | { type: "subagentSetup"; id: string; model?: string; effort?: string }
   | { type: "subagentEnd"; id: string; failed?: boolean }
@@ -287,7 +309,7 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       const isAssigned = true;
       const started: Subagent = { id, agent, task, provider, isAssigned, status: "running", startedAt: now, parts: [] };
       // It can come in the middle of a sentence, which goes on after it.
-      const index = message.parts.length - (last?.type === "text" || last?.type === "thinking" ? 1 : 0);
+      const index = placeBeforeWords(message.parts);
       const before = message.parts[index - 1];
       if (before?.type === "subagents") before.agents.push(started);
       else message.parts.splice(index, 0, { type: "subagents", agents: [started] });
@@ -323,6 +345,9 @@ export function applyEvent(message: AgentMessage, event: AgentEvent, now: number
       message.approvals.push(approval);
       return;
     }
+    case "summarized":
+      message.parts.push({ type: "summarized" });
+      return;
     case "plan":
       message.plan = event.steps;
       return;
@@ -387,6 +412,51 @@ export function closeApproval(message: AgentMessage, id: string): void {
   message.approvals = message.approvals.filter((approval) => approval.id !== id);
 }
 
+/** Where something goes that can come in the middle of a sentence, which goes on after it. */
+function placeBeforeWords(parts: readonly Part[]): number {
+  const last = parts[parts.length - 1];
+  return parts.length - (last?.type === "text" || last?.type === "thinking" ? 1 : 0);
+}
+
+/** Keeps what the user answered, in the place where the agent asked. */
+export function noteAnswer(message: AgentMessage, approval: Approval, choice: Choice): void {
+  // What the agent of the chat asks follows its words. Only a subagent asks in the middle of them.
+  const index = approval.agent === undefined ? message.parts.length : placeBeforeWords(message.parts);
+  message.parts.splice(index, 0, ...answersTo(approval, choice));
+}
+
+function answersTo({ agent, kind, target, options, questions }: Approval, choice: Choice): AnswerPart[] {
+  const part = { type: "answer" as const, agent };
+  if (questions) {
+    const answers = typeof choice === "object" && "answers" in choice ? choice.answers : {};
+    return questions.map(({ id, text }) => {
+      const words = (answers[id] ?? []).join(", ");
+      return { ...part, result: words ? "answered" : "skipped", target: text, words: words || undefined };
+    });
+  }
+  if (typeof choice === "object") {
+    const words = "option" in choice ? options?.find(({ id }) => id === choice.option)?.name : undefined;
+    return words ? [{ ...part, result: "answered", target, words }] : [];
+  }
+  return choice === "once" ? [] : [{ ...part, result: choice === "deny" ? "denied" : "always", kind, target }];
+}
+
+/** What is still open in a reply, as it reads once nobody can answer it any more. */
+export const missedAnswers = (approvals: readonly Approval[]): AnswerPart[] =>
+  approvals.flatMap(({ agent, kind, target, options, questions }) => {
+    const part = { type: "answer" as const, result: "missed" as const, agent };
+    if (questions) return questions.map(({ text }) => ({ ...part, target: text }));
+    return [{ ...part, kind: options ? undefined : kind, target }];
+  });
+
+/** Gives up what the agent itself asked. What its subagents ask stays open. */
+export function missAnswers(message: AgentMessage): void {
+  const own = message.approvals.filter(({ agent }) => agent === undefined);
+  if (own.length === 0) return;
+  message.approvals = message.approvals.filter(({ agent }) => agent !== undefined);
+  message.parts.push(...missedAnswers(own));
+}
+
 /** Every subagent of a chat, the first one first. The last work stands for one that worked in several replies. */
 export function chatSubagents(messages: readonly Message[]): Subagent[] {
   const all = messages.flatMap((message) => (message.role === "agent" ? subagentsOf(message) : []));
@@ -433,13 +503,14 @@ export function hasRunning(message: Message, id?: string): boolean {
 
 /** Ends what the agent itself did, for any reason. Its subagents go on, and what they ask stays open. */
 export function endReply(message: AgentMessage, now: number): void {
-  message.approvals = message.approvals.filter(({ agent }) => agent !== undefined);
+  missAnswers(message);
   closeParts(message.parts, now);
 }
 
 /** Ends all that is still open in a reply, because its agent is gone. */
 export function closeReply(message: AgentMessage, now: number): void {
   endReply(message, now);
+  message.parts.push(...missedAnswers(message.approvals));
   message.approvals = [];
   for (const subagent of subagentsOf(message)) {
     if (subagent.status === "running") subagent.status = "failed";
@@ -464,7 +535,7 @@ export function toBlocks(parts: readonly Part[]): Block[] {
   const blocks: Block[] = [];
   for (const part of parts) {
     const last = blocks[blocks.length - 1];
-    if (part.type === "text" || part.type === "subagents" || part.type === "message") blocks.push(part);
+    if (part.type !== "thinking" && part.type !== "tool") blocks.push(part);
     else if (last?.type === "work") last.steps.push(part);
     else blocks.push({ type: "work", steps: [part] });
   }
@@ -546,6 +617,15 @@ const WISHES: Record<Approval["kind"], string> = {
 
 /** What an agent asks for, such as "wants to run". */
 export const wishOf = ({ options, kind }: Approval) => (options ? "asks" : `wants to ${WISHES[kind]}`);
+
+/** What became of a wish, such as "Denied running". A question has other words. */
+export function answerLabel({ result, kind }: AnswerPart): string {
+  const does = kind ? ` ${TOOL_LABELS[kind].running.toLowerCase()}` : "";
+  if (result === "always") return `Always allowed${does}`;
+  if (result === "denied") return `Denied${does}`;
+  if (result === "skipped") return "Skipped";
+  return result === "missed" ? `Not answered${kind ? `: ${WISHES[kind]}` : ":"}` : "";
+}
 
 /** What the agent of a chat does now or waits for, in one line. Empty when it does nothing. */
 export function newsOf(messages: readonly Message[]): string {

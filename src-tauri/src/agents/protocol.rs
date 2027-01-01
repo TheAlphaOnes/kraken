@@ -54,6 +54,8 @@ pub enum Event {
     Approval(Approval),
     /// The agent no longer needs the answer.
     ApprovalEnd { id: String },
+    /// The agent of the chat made room in its memory: of what was said before, it knows a summary.
+    Summarized,
     /// How full the memory of the model is, in tokens. The size can be unknown.
     Context { used: u64, size: Option<u64> },
     /// The limits that changed, not always all.

@@ -151,7 +151,11 @@ onMounted(() => {
                 <p v-if="block.by === 'agent'" class="from">From {{ agents.agentOf(chat.setup).name }}</p>
                 <UserMessageView :message="asMessage(`${turn.id}-${i}`, block.text)" />
               </div>
-              <WorkBlock v-else :steps="block.steps" :is-running="isWorking && i === blocks.length - 1" />
+              <WorkBlock
+                v-else-if="block.type === 'work'"
+                :steps="block.steps"
+                :is-running="isWorking && i === blocks.length - 1"
+              />
             </template>
             <p v-if="blocks.length === 0" class="empty">
               {{ isWorking ? "It has just started." : "It did nothing here, or its work was not kept." }}
