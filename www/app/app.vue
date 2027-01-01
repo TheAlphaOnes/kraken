@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+import { authClient } from '~~/lib/auth-client'
+
 useHead({
   title: 'KrakenCode: build software that you know and trust',
   meta: [
@@ -10,6 +13,42 @@ useHead({
   ],
   link: [{ rel: 'icon', type: 'image/png', href: '/icon.png' }],
 })
+
+const route = useRoute()
+const { data: session, refresh } = await authClient.useSession(useFetch)
+
+const signingIn = ref(false)
+const signingOut = ref(false)
+const signInFailed = ref(false)
+
+const problem = computed(() => {
+  const error = typeof route.query.error === 'string' ? route.query.error : ''
+  if (error === 'access_denied') return 'Google sign-in was cancelled.'
+  if (error === 'state_mismatch' || error === 'state_not_found') return 'The sign-in took too long. Try again.'
+  if (error) return 'Could not sign in with Google. Try again.'
+  return signInFailed.value ? 'Could not sign in with Google. Try again.' : ''
+})
+
+async function signInWithGoogle() {
+  signingIn.value = true
+  signInFailed.value = false
+  const { error } = await authClient.signIn.social({
+    provider: 'google',
+    callbackURL: '/',
+    errorCallbackURL: '/',
+  })
+  if (error) {
+    signInFailed.value = true
+    signingIn.value = false
+  }
+}
+
+async function signOut() {
+  signingOut.value = true
+  await authClient.signOut()
+  await refresh()
+  signingOut.value = false
+}
 </script>
 
 <template>
@@ -21,6 +60,21 @@ useHead({
       it, and keep every change in view.
     </p>
     <a class="link" href="https://github.com/TheAlphaOnes/kraken">See it on GitHub</a>
+
+    <section class="account" aria-live="polite">
+      <p v-if="problem" class="problem">{{ problem }}</p>
+      <div v-if="session?.user" class="who">
+        <p class="signed">
+          Signed in as <strong>{{ session.user.name }}</strong><span v-if="session.user.email"> · {{ session.user.email }}</span>
+        </p>
+        <button class="quiet" type="button" :disabled="signingOut" @click="signOut">
+          {{ signingOut ? 'Signing out…' : 'Sign out' }}
+        </button>
+      </div>
+      <button v-else class="google" type="button" :disabled="signingIn" @click="signInWithGoogle">
+        {{ signingIn ? 'Opening Google…' : 'Continue with Google' }}
+      </button>
+    </section>
   </main>
 </template>
 
@@ -31,8 +85,13 @@ useHead({
   --bg: #0a0d18;
   --text: #e8ebf5;
   --muted: #a6a9c2;
+  --faint: #8487a3;
   --accent: #d31f6b;
+  --accent-hover: #da2a74;
   --accent-text: #f07ba6;
+  --danger: #ff95a5;
+  --border: rgba(157, 161, 211, 0.28);
+  --border-strong: rgba(157, 161, 211, 0.5);
 }
 
 * {
@@ -97,7 +156,6 @@ h1 {
 }
 
 .link {
-  margin-top: 8px;
   color: var(--accent-text);
   font-size: 15px;
   text-decoration: none;
@@ -108,5 +166,95 @@ h1 {
 .link:focus-visible {
   border-bottom-color: currentColor;
   outline: none;
+}
+
+.account {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.signed {
+  margin: 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.signed strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.google {
+  height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.google:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.google:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.google:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.quiet {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.quiet:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.quiet:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.quiet:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.problem {
+  margin: 0;
+  font-size: 14px;
+  color: var(--danger);
 }
 </style>

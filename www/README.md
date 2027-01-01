@@ -21,6 +21,7 @@ pnpm start                      # node --env-file-if-exists=.env .output/server/
 - `lib/auth.ts` is the Better Auth config: Prisma adapter on Postgres and Google, the only way to sign in (no email and password). `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` come from the environment; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are required.
 - `server/api/auth/[...all].ts` mounts every Better Auth route under `/api/auth`.
 - `lib/auth-client.ts` is the Vue client for pages (`signIn`, `signUp`, `signOut`, `useSession`).
+- The home page (`app/app.vue`) has one button, Continue with Google, and shows who is signed in, with Sign out. A failed or cancelled sign-in comes back to `/?error=...` and says so there.
 - `lib/prisma.ts` holds the one Prisma client. At runtime it uses `DATABASE_URL_POOLED` when set, else `DATABASE_URL`. Migrations use `DATABASE_URL` (`prisma7.config.ts`).
 - `prisma/schema.prisma` and `prisma/migrations/` hold the tables (`user`, `session`, `account`, `verification`). This is Prisma 7 because Better Auth's Prisma adapter does not support Prisma 8 yet.
 
