@@ -3,17 +3,26 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "nuxt build",
+    "build": "prisma generate && nuxt build",
     "dev": "nuxt dev",
-    "start": "node .output/server/index.mjs",
+    "start": "node --env-file-if-exists=.env .output/server/index.mjs",
     "test": "node --test server/utils/*.test.ts",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare && prisma generate"
   },
   "dependencies": {
+    "@better-auth/prisma-adapter": "^1.7.32",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "better-auth": "^1.7.32",
     "nuxt": "^4.7.1",
+    "pg": "^8.23.1",
     "vue": "^3.5.48",
     "vue-router": "^5.7.7"
+  },
+  "devDependencies": {
+    "dotenv": "^18.0.10",
+    "prisma": "7.10.1"
   }
 }
