@@ -84,6 +84,11 @@ const ROWS = {
     description:
       "After so long without activity. Chats that are busy, open, kept in their menu or have uncommitted changes in a worktree stay.",
   },
+  merged: {
+    title: "Archive chats when their pull request is merged",
+    description:
+      "Only chats with a worktree of their own, and only when all of their work is in the pull request. A chat that you write to after the merge stays.",
+  },
   sidebar: {
     title: "Own sidebar size for each chat",
     description: "Each chat remembers how wide its right sidebar is. Turn off to have one size everywhere.",
@@ -147,6 +152,7 @@ const shown = computed(() => ({
   goesOn: showsRow("goesOn", "Chat"),
   sidebar: showsRow("sidebar", "Chat Session Width"),
   archive: showsRow("archive", "Chat Session"),
+  merged: showsRow("merged", "Chat Session GitHub Worktree"),
   storage: matches("Chat storage", "Free up space from old chats", "Disk", "Size", "Delete output"),
   notifiesOfAnswers: showsRow("notifiesOfAnswers", "Notifications"),
   notifiesOfEnds: showsRow("notifiesOfEnds", "Notifications"),
@@ -304,7 +310,8 @@ function restart() {
           shown.simulator ||
           shown.goesOn ||
           shown.sidebar ||
-          shown.archive
+          shown.archive ||
+          shown.merged
         "
         class="section"
       >
@@ -327,6 +334,9 @@ function restart() {
           </SettingRow>
           <SettingRow v-if="shown.archive" v-bind="ROWS.archive">
             <ChoiceGroup v-model="settings.archivesChatsAfter" :options="ARCHIVE_AFTER" :label="ROWS.archive.title" />
+          </SettingRow>
+          <SettingRow v-if="shown.merged" v-bind="ROWS.merged">
+            <Switch v-model="settings.archivesMergedChats" :aria-label="ROWS.merged.title" />
           </SettingRow>
           <SettingRow v-if="shown.sidebar" v-bind="ROWS.sidebar">
             <Switch v-model="settings.sizesSidebarPerChat" :aria-label="ROWS.sidebar.title" />

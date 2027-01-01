@@ -62,6 +62,8 @@ pub struct PullRequest {
     merges_itself: bool,
     /// The last commit that is in it.
     commit: String,
+    /// As GitHub writes it. `None` until it is merged.
+    merged_at: Option<String>,
     checks: Vec<Check>,
 }
 
@@ -509,7 +511,7 @@ impl Gh {
 }
 
 /// What `read_pull_request` needs.
-const PULL_REQUEST: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,autoMergeRequest,statusCheckRollup";
+const PULL_REQUEST: &str = "number,title,url,state,isDraft,baseRefName,reviewDecision,mergeable,mergeStateStatus,headRefOid,mergedAt,autoMergeRequest,statusCheckRollup";
 
 /// What `read_run` needs.
 const RUN: &str = "databaseId,number,displayTitle,workflowName,headBranch,headSha,event,status,conclusion,attempt,startedAt,updatedAt,url";
@@ -553,6 +555,7 @@ fn read_pull_request(found: &Value) -> PullRequest {
         is_blocked: found["mergeStateStatus"] == "BLOCKED",
         merges_itself: found["autoMergeRequest"].is_object(),
         commit: words_of(found, "headRefOid").to_owned(),
+        merged_at: found["mergedAt"].as_str().map(str::to_owned),
         checks: found["statusCheckRollup"].as_array().into_iter().flatten().map(read_check).collect(),
     }
 }
@@ -1176,6 +1179,11 @@ mod tests {
         let read = read_pull_request(&found());
         assert_eq!((read.number, read.state.as_str(), read.review), (12, "open", Some("changesRequested")));
         assert!(read.is_blocked && !read.has_conflicts);
+        assert_eq!(read.merged_at, None);
+        let mut merged = found();
+        (merged["state"], merged["mergedAt"]) = (json!("MERGED"), json!("2026-01-03T00:00:00Z"));
+        let merged = read_pull_request(&merged);
+        assert_eq!((merged.state.as_str(), merged.merged_at.as_deref()), ("merged", Some("2026-01-03T00:00:00Z")));
         let states: Vec<_> = read.checks.iter().map(|check| (check.name.as_str(), check.state)).collect();
         assert_eq!(states, [("test", "failed"), ("lint", "running"), ("deploy", "passed")]);
     }

@@ -70,6 +70,8 @@ export interface Settings {
   freesChatsAfter: (typeof CHAT_SPACE_AFTER)[number];
   /** A chat without activity for so long goes into the archive. */
   archivesChatsAfter: (typeof CHAT_ARCHIVE_AFTER)[number];
+  /** So does one in a worktree, when the pull request of its branch is merged. */
+  archivesMergedChats: boolean;
   /** Where new chats work. */
   chatPlace: Place;
   /** The same for single projects, by their path. */
@@ -133,6 +135,7 @@ const DEFAULTS: Settings = {
   sizesSidebarPerChat: true,
   freesChatsAfter: "never",
   archivesChatsAfter: "14",
+  archivesMergedChats: true,
   chatPlace: "project",
   projectPlaces: {},
   keptAgents: ["claude", "codex", "opencode"],
@@ -185,6 +188,7 @@ function load(): Settings {
     freesChatsAfter: CHAT_SPACE_AFTER.find((one) => one === saved.freesChatsAfter) ?? DEFAULTS.freesChatsAfter,
     archivesChatsAfter:
       CHAT_ARCHIVE_AFTER.find((one) => one === saved.archivesChatsAfter) ?? DEFAULTS.archivesChatsAfter,
+    archivesMergedChats: asBoolean(saved.archivesMergedChats, DEFAULTS.archivesMergedChats),
     chatPlace: isPlace(saved.chatPlace) ? saved.chatPlace : DEFAULTS.chatPlace,
     projectPlaces: Object.fromEntries(
       Object.entries(saved.projectPlaces ?? {}).filter((entry): entry is [string, Place] => isPlace(entry[1])),

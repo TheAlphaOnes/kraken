@@ -25,6 +25,8 @@ export interface PullRequest {
   mergesItself: boolean;
   /** The last commit that is in it. */
   commit: string;
+  /** As GitHub writes it. Null until it is merged. */
+  mergedAt: string | null;
   checks: Check[];
 }
 

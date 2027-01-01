@@ -676,8 +676,8 @@ function rhythmOf({ messages }: Chat): Rhythm {
       {{ error ?? chats.error }}
     </p>
 
-    <p v-if="autoArchive.news.length > 1" class="note news" role="status">
-      <span>{{ autoArchive.news.length }} chats archived by themselves</span>
+    <p v-if="autoArchive.newsText" class="note news" role="status">
+      <span>{{ autoArchive.newsText }}</span>
       <button type="button" class="clone-action" @click="autoArchive.undo">Undo</button>
       <IconButton small :icon="X" label="Dismiss" @click="autoArchive.dismiss" />
     </p>
