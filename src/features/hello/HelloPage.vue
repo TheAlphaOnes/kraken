@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, useTemplateRef } from "vue";
+import { computed, onMounted, useTemplateRef } from "vue";
 import { Google } from "reicon-vue";
 import gem from "../../assets/brand/gem.svg";
 import Button from "../../ui/Button.vue";
@@ -18,6 +18,12 @@ function escape() {
   if (hello.isSigningIn) hello.cancel();
   else hello.skip();
 }
+
+/** The code as it is written in the browser: ABCD-EFGH. */
+const shownCode = computed(() => {
+  const clean = hello.code.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  return clean.length === 8 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+});
 </script>
 
 <template>
@@ -37,10 +43,17 @@ function escape() {
           <dd>Your code, your chats, your projects or what you do here</dd>
         </div>
       </dl>
+      <div v-if="hello.isSigningIn" class="device" aria-live="polite">
+        <template v-if="shownCode">
+          <p class="code">{{ shownCode }}</p>
+          <p class="hint">Check this code in your browser and approve it there to sign in.</p>
+        </template>
+        <p v-else class="hint">Opening the website in your browser…</p>
+      </div>
       <div class="buttons">
         <template v-if="hello.isSigningIn">
           <Button @click="hello.cancel()">Cancel</Button>
-          <span class="waiting" role="status"><span data-progress>Waiting for your browser…</span></span>
+          <span class="waiting" role="status"><span data-progress>Waiting for your approval…</span></span>
         </template>
         <template v-else>
           <Button variant="primary" autofocus @click="hello.signIn()">
@@ -122,6 +135,32 @@ function escape() {
 
 .facts dd {
   margin: 0;
+}
+
+.device {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.code {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-medium);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  width: fit-content;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  line-height: 1.5;
 }
 
 /* The same height while it waits. */

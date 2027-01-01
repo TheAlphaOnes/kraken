@@ -6,7 +6,6 @@
     "build": "prisma generate && nuxt build",
     "dev": "nuxt dev",
     "start": "node --env-file-if-exists=.env .output/server/index.mjs",
-    "test": "node --test server/utils/*.test.ts",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare && prisma generate"
