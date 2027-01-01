@@ -1,231 +1,111 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { authClient } from '~~/lib/auth-client'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 useHead({
-  title: 'KrakenCode: build software that you know and trust',
-  meta: [
-    {
-      name: 'description',
-      content:
-        'One harness for controlled software development. Work out the system with your agents, then let them build it, with every change in view.',
-    },
-  ],
+  title: 'KrakenCode',
+  meta: [{ name: 'description', content: 'KrakenCode: build software that you know and trust.' }],
   link: [{ rel: 'icon', type: 'image/png', href: '/icon.png' }],
 })
 
-const route = useRoute()
-const { data: session, refresh } = await authClient.useSession(useFetch)
+const host = ref<HTMLDivElement | null>(null)
+const failed = ref(false)
+let dispose: (() => void) | undefined
 
-const signingIn = ref(false)
-const signingOut = ref(false)
-const signInFailed = ref(false)
+onMounted(async () => {
+  if (!host.value) return
+  try {
+    const {
+      LiquidMetalShapes,
+      ShaderFitOptions,
+      ShaderMount,
+      getShaderColorFromString,
+      liquidMetalFragmentShader,
+      toProcessedLiquidMetal,
+    } = await import('@paper-design/shaders')
 
-const problem = computed(() => {
-  const error = typeof route.query.error === 'string' ? route.query.error : ''
-  if (error === 'access_denied') return 'Google sign-in was cancelled.'
-  if (error === 'state_mismatch' || error === 'state_not_found') return 'The sign-in took too long. Try again.'
-  if (error) return 'Could not sign in with Google. Try again.'
-  return signInFailed.value ? 'Could not sign in with Google. Try again.' : ''
+    const processed = await toProcessedLiquidMetal('/kraken.svg')
+    const imageUrl = URL.createObjectURL(processed.pngBlob)
+    const image = new Image()
+    image.src = imageUrl
+    await image.decode()
+    if (!host.value) {
+      URL.revokeObjectURL(imageUrl)
+      return
+    }
+
+    const mount = new ShaderMount(
+      host.value,
+      liquidMetalFragmentShader,
+      {
+        u_colorBack: getShaderColorFromString('#0a0d18'),
+        u_colorTint: getShaderColorFromString('#e8ebf5'),
+        u_image: image,
+        u_repetition: 2,
+        u_shiftRed: 0.3,
+        u_shiftBlue: 0.3,
+        u_contour: 0.4,
+        u_softness: 0.1,
+        u_distortion: 0.07,
+        u_angle: 70,
+        u_shape: LiquidMetalShapes.none,
+        u_isImage: true,
+        u_fit: ShaderFitOptions.contain,
+        u_scale: 0.6,
+        u_rotation: 0,
+        u_offsetX: 0,
+        u_offsetY: 0,
+        u_originX: 0.5,
+        u_originY: 0.5,
+        u_worldWidth: 0,
+        u_worldHeight: 0,
+      },
+      { alpha: true, premultipliedAlpha: false },
+      1,
+      0,
+      undefined,
+      undefined,
+      ['u_image'],
+    )
+
+    // The accent is the light that moves over the metal.
+    mount.setUniforms({ u_colorTint: getShaderColorFromString('#d31f6b') })
+
+    dispose = () => {
+      mount.dispose()
+      URL.revokeObjectURL(imageUrl)
+    }
+  } catch (reason) {
+    console.error('Could not draw the liquid metal Kraken.', reason)
+    failed.value = true
+  }
 })
 
-async function signInWithGoogle() {
-  signingIn.value = true
-  signInFailed.value = false
-  const { error } = await authClient.signIn.social({
-    provider: 'google',
-    callbackURL: '/',
-    errorCallbackURL: '/',
-  })
-  if (error) {
-    signInFailed.value = true
-    signingIn.value = false
-  }
-}
-
-async function signOut() {
-  signingOut.value = true
-  await authClient.signOut()
-  await refresh()
-  signingOut.value = false
-}
+onBeforeUnmount(() => dispose?.())
 </script>
 
 <template>
   <main>
-    <p class="mark">KrakenCode</p>
-    <h1>Build software that you know and trust.</h1>
-    <p class="about">
-      One harness for controlled software development. Work out the system with your agents, then let them build
-      it, and keep every change in view.
-    </p>
-    <a class="link" href="https://github.com/TheAlphaOnes/kraken">See it on GitHub</a>
-
-    <section class="account" aria-live="polite">
-      <p v-if="problem" class="problem">{{ problem }}</p>
-      <div v-if="session?.user" class="who">
-        <p class="signed">
-          Signed in as <strong>{{ session.user.name }}</strong><span v-if="session.user.email"> · {{ session.user.email }}</span>
-        </p>
-        <button class="quiet" type="button" :disabled="signingOut" @click="signOut">
-          {{ signingOut ? 'Signing out…' : 'Sign out' }}
-        </button>
-      </div>
-      <button v-else class="google" type="button" :disabled="signingIn" @click="signInWithGoogle">
-        {{ signingIn ? 'Opening Google…' : 'Continue with Google' }}
-      </button>
-    </section>
+    <div v-if="!failed" ref="host" class="kraken" aria-hidden="true" />
+    <img v-else class="still" src="/kraken.svg" alt="KrakenCode" />
   </main>
 </template>
 
 <style scoped>
 main {
+  display: grid;
+  place-items: center;
   min-height: 100dvh;
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 32px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  gap: 16px;
+  overflow: hidden;
 }
 
-.mark {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--muted);
+.kraken {
+  width: min(780px, 88vmin);
+  aspect-ratio: 1;
 }
 
-.mark::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-h1 {
-  margin: 0;
-  font-size: clamp(32px, 6vw, 48px);
-  line-height: 1.1;
-  letter-spacing: -0.02em;
-  font-weight: 650;
-}
-
-.about {
-  margin: 0;
-  max-width: 46ch;
-  font-size: 18px;
-  line-height: 1.55;
-  color: var(--muted);
-}
-
-.link {
-  color: var(--accent-text);
-  font-size: 15px;
-  text-decoration: none;
-  border-bottom: 1px solid transparent;
-}
-
-.link:hover,
-.link:focus-visible {
-  border-bottom-color: currentColor;
-  outline: none;
-}
-
-.account {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.who {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.signed {
-  margin: 0;
-  font-size: 15px;
-  color: var(--muted);
-}
-
-.signed strong {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.google {
-  height: 40px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 140ms ease;
-}
-
-.google:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-.google:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
-}
-
-.google:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.quiet {
-  height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  transition:
-    color 140ms ease,
-    border-color 140ms ease;
-}
-
-.quiet:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--border-strong);
-}
-
-.quiet:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
-}
-
-.quiet:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.problem {
-  margin: 0;
-  font-size: 14px;
-  color: var(--danger);
+.still {
+  width: min(420px, 60vmin);
+  filter: brightness(0) invert(1);
+  opacity: 0.9;
 }
 </style>

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.32",
+    "@paper-design/shaders": "^0.0.84",
     "better-auth": "^1.7.32",
     "drizzle-orm": "0.45.4",
     "nuxt": "^4.7.1",
