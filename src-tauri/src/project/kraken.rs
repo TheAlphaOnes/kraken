@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, BufWriter, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -137,22 +137,56 @@ pub fn append(
     if fs::metadata(&path).ok().map(|details| version(&details)).as_deref() != Some(expected) {
         return Ok(Written::Changed);
     }
-    let old = File::open(existing(root, Shelf::Chats, name)?).map_err(|error| describe("open", name, &error))?;
+    let source = existing(root, Shelf::Chats, name)?;
+    let old = File::open(&source).map_err(|error| describe("open", name, &error))?;
+    let Some((room, end)) = places(&old, kept).map_err(|error| describe("open", name, &error))? else {
+        return Ok(Written::Changed);
+    };
+    if header.len() < room {
+        // A long chat is saved many times, so only what changed is written. The copy shares the rest with the file
+        // where the disk can do that, such as on every Mac.
+        put(&path, name, |draft| {
+            fs::copy(&source, draft)?;
+            let mut draft = File::options().write(true).open(draft)?;
+            draft.write_all(padded(header, room).as_bytes())?;
+            draft.set_len(end)?;
+            draft.seek(SeekFrom::Start(end))?;
+            draft.write_all(lines.as_bytes())?;
+            Ok(Some(draft))
+        })?;
+        return saved(&path, name);
+    }
     let mut old = BufReader::with_capacity(1 << 16, old);
-    let is_replaced = replace(&path, name, |draft| {
-        let mut draft = BufWriter::new(draft);
-        if !copy_lines(&mut old, &mut io::sink(), 1)? {
-            return Ok(false);
-        }
-        writeln!(draft, "{header}")?;
-        if !copy_lines(&mut old, &mut draft, kept)? {
-            return Ok(false);
-        }
+    replace(&path, name, |draft| {
+        old.seek(SeekFrom::Start(room as u64))?;
+        // With room to grow, so that the next saves need not move the lines.
+        draft.write_all(padded(header, header.len() + header.len() / 4 + HEADER_ROOM).as_bytes())?;
+        io::copy(&mut old.take(end - room as u64), draft)?;
         draft.write_all(lines.as_bytes())?;
-        draft.flush()?;
         Ok(true)
     })?;
-    if is_replaced { saved(&path, name) } else { Ok(Written::Changed) }
+    saved(&path, name)
+}
+
+/// What a first line gets to grow in, at least.
+const HEADER_ROOM: usize = 1024;
+
+/// The first line with its end, in so many bytes. JSON allows spaces after it.
+fn padded(header: &str, room: usize) -> String {
+    format!("{header}{}\n", " ".repeat(room - header.len() - 1))
+}
+
+/// How long the first line is, and where the `kept` lines after it end. `None` when there are fewer.
+fn places(file: &File, kept: usize) -> io::Result<Option<(usize, u64)>> {
+    let mut lines = BufReader::with_capacity(1 << 16, file);
+    if !copy_lines(&mut lines, &mut io::sink(), 1)? {
+        return Ok(None);
+    }
+    let room = lines.stream_position()?;
+    if !copy_lines(&mut lines, &mut io::sink(), kept)? {
+        return Ok(None);
+    }
+    Ok(Some((room as usize, lines.stream_position()?)))
 }
 
 /// Copies so many whole lines, and tells whether there were as many. A line is never held in memory as a whole.
@@ -190,6 +224,14 @@ pub fn rename(root: &Path, shelf: Shelf, from: &str, to: &str) -> Result<(), Str
 /// Fills a draft beside a file and puts it in its place, so a crash cannot leave half a file.
 /// False from `fill` changes nothing.
 pub(super) fn replace(path: &Path, name: &str, fill: impl FnOnce(&mut File) -> io::Result<bool>) -> Result<bool, String> {
+    put(path, name, |draft| {
+        let mut open = File::options().read(true).write(true).create_new(true).open(draft)?;
+        Ok(fill(&mut open)?.then_some(open))
+    })
+}
+
+/// As `replace`, but `make` also makes the draft. Nothing is there before, and `None` changes nothing.
+fn put(path: &Path, name: &str, make: impl FnOnce(&Path) -> io::Result<Option<File>>) -> Result<bool, String> {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     let draft = path.with_file_name(format!(".{file}.tmp"));
     let replaced = (|| {
@@ -198,10 +240,7 @@ pub(super) fn replace(path: &Path, name: &str, fill: impl FnOnce(&mut File) -> i
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        let mut open = File::options().read(true).write(true).create_new(true).open(&draft)?;
-        if !fill(&mut open)? {
-            return Ok(false);
-        }
+        let Some(open) = make(&draft)? else { return Ok(false) };
         open.sync_all()?;
         fs::rename(&draft, path)?;
         Ok(true)
@@ -538,13 +577,21 @@ mod tests {
         let first = version_of(write(&folder.0, Shelf::Chats, "one", &text, None).unwrap());
         let second = version_of(append(&folder.0, "one", "new head", 2, "3\n4\n", &first).unwrap());
         let file = read(&folder.0, Shelf::Chats, "one").unwrap();
-        assert_eq!((file.text, file.version), (format!("new head\n{long}\ntwo\n3\n4\n"), second.clone()));
+        assert_eq!(file.version, second);
+        let (head, rest) = file.text.split_once('\n').unwrap();
+        assert_eq!((head.trim_end(), rest), ("new head", format!("{long}\ntwo\n3\n4\n").as_str()));
+        // The next one has room, and moves nothing.
+        let room = head.len();
+        let second = version_of(append(&folder.0, "one", "größer", 2, "drei\n", &second).unwrap());
+        let text = read(&folder.0, Shelf::Chats, "one").unwrap().text;
+        let (head, rest) = text.split_once('\n').unwrap();
+        assert_eq!((head.trim_end(), head.len(), rest), ("größer", room, format!("{long}\ntwo\ndrei\n").as_str()));
         let third = version_of(append(&folder.0, "one", "head", 0, "", &second).unwrap());
-        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text, "head\n");
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text.trim_end(), "head");
         assert_eq!(append(&folder.0, "one", "h", 0, "", &first).unwrap(), Written::Changed);
         assert_eq!(append(&folder.0, "one", "h", 1, "", &third).unwrap(), Written::Changed);
         assert_eq!(append(&folder.0, "gone", "h", 0, "", &third).unwrap(), Written::Changed);
-        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text, "head\n");
+        assert_eq!(read(&folder.0, Shelf::Chats, "one").unwrap().text.trim_end(), "head");
         // A line that was cut off is not one to keep.
         let cut = version_of(write(&folder.0, Shelf::Chats, "cut", "head\nhalf", None).unwrap());
         assert_eq!(append(&folder.0, "cut", "h", 1, "", &cut).unwrap(), Written::Changed);
