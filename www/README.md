@@ -1,6 +1,6 @@
 # Website and team server
 
-Nuxt 4 app. The public website will be built here. It serves accounts with Better Auth (Google and email with password) and the endpoint that the hello page of the app talks to.
+Nuxt 4 app. The public website will be built here. It serves accounts with Better Auth (Google sign-in only, no email and password) and the endpoint that the hello page of the app talks to.
 
 ## Run
 
@@ -18,7 +18,7 @@ pnpm start                      # node --env-file-if-exists=.env .output/server/
 
 ## Accounts (Better Auth)
 
-- `lib/auth.ts` is the Better Auth config: Prisma adapter on Postgres, email with password, and Google. `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` come from the environment.
+- `lib/auth.ts` is the Better Auth config: Prisma adapter on Postgres and Google, the only way to sign in (no email and password). `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` come from the environment; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are required.
 - `server/api/auth/[...all].ts` mounts every Better Auth route under `/api/auth`.
 - `lib/auth-client.ts` is the Vue client for pages (`signIn`, `signUp`, `signOut`, `useSession`).
 - `lib/prisma.ts` holds the one Prisma client. At runtime it uses `DATABASE_URL_POOLED` when set, else `DATABASE_URL`. Migrations use `DATABASE_URL` (`prisma7.config.ts`).
