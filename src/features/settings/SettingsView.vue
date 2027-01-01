@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef } from "vue";
-import { Magnifier } from "reicon-vue";
+import { computed, nextTick, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
+import { Magnifier, X } from "reicon-vue";
 import { version } from "../../../package.json";
 import { openNotificationSettings, testNotification } from "../../lib/notify";
 import { restart as restartApp } from "../../lib/leaving";
@@ -23,7 +23,8 @@ import VoiceSettings from "../voice/VoiceSettings.vue";
 import WebSettings from "../web/WebSettings.vue";
 import CatHome from "./CatHome.vue";
 import CommitCredit from "./CommitCredit.vue";
-import { SHORTCUTS } from "./shortcuts";
+import { PAGES, useSettingsPageStore, type PageId } from "./settings-page-store";
+import { SHORTCUTS, SHORTCUT_GROUPS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
 
 const PLACES = [
@@ -41,7 +42,7 @@ const ROWS = {
   scale: { title: "Size", description: "Of everything in the app: text, icons and spaces." },
   animations: {
     title: "Animations",
-    description: "Turn off to make the app snappy. Loading and progress still move.",
+    description: "Loading and progress always move.",
   },
   cat: {
     title: "Cat",
@@ -49,7 +50,7 @@ const ROWS = {
   },
   catPlace: {
     title: "Where it lives",
-    description: "Drag it to another place, here or in the app. It now and then visits a free one on its own.",
+    description: "Drag it to another place, here or in the app.",
   },
   credits: {
     title: "Credit KrakenCode",
@@ -62,36 +63,31 @@ const ROWS = {
   place: {
     title: "New chats work in",
     description:
-      "In a worktree, chats cannot change each other’s files. A project can have its own choice, under “Worktrees” in its menu.",
+      "In a worktree, chats cannot change each other’s files. A project can have its own choice in its menu.",
   },
   goesOn: {
     title: "Continue after a limit",
-    description:
-      "When your plan is used up, the agent goes on by itself as soon as it starts again. The app has to be open.",
+    description: "The agent goes on by itself when your plan starts again, while the app is open.",
   },
   architecture: {
     title: "Draw the architecture first",
-    description:
-      "Before agents build or change a part of your project, they plan it in the drawing “Architecture”. When it is built, the drawing matches the code.",
+    description: "Agents plan a change in the drawing “Architecture” first, and keep it in line with the code.",
   },
   simulator: {
     title: "Agents can use the simulator",
-    description:
-      "They can open an iOS simulator or an Android emulator beside the chat, look at its screen, tap, swipe, type, press its buttons, open links and apps, and rotate it. You watch them do it.",
+    description: "They open an iOS or Android app beside the chat and try it, while you watch.",
   },
   archive: {
-    title: "Archive chats by themselves",
-    description:
-      "After so long without activity. Chats that are busy, open, kept in their menu or have uncommitted changes in a worktree stay.",
+    title: "Archive unused chats",
+    description: "After this time without activity. Busy and open chats stay, and so does unsaved work.",
   },
   merged: {
-    title: "Archive chats when their pull request is merged",
-    description:
-      "Only chats with a worktree of their own, and only when all of their work is in the pull request. A chat that you write to after the merge stays.",
+    title: "Archive merged chats",
+    description: "Only chats with their own worktree, when all of their work is merged.",
   },
   sidebar: {
     title: "Own sidebar size for each chat",
-    description: "Each chat remembers how wide its right sidebar is. Turn off to have one size everywhere.",
+    description: "Each chat remembers how wide its right sidebar is.",
   },
   notifiesOfAnswers: {
     title: "When an agent needs you",
@@ -181,8 +177,56 @@ const shown = computed(() => ({
   updates: matches("App", "Updates", "Newer version", "What is new", "Download", "Release"),
 }));
 const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)));
+const shortcutGroups = computed(() =>
+  SHORTCUT_GROUPS.map((title) => ({ title, shortcuts: shortcuts.value.filter(({ group }) => group === title) })).filter(
+    ({ shortcuts }) => shortcuts.length > 0,
+  ),
+);
 const showsTerminal = computed(() => shown.value.fontSize || shown.value.blink || shown.value.copy || shown.value.ctrl);
 const showsEditor = computed(() => shown.value.editorFontSize || shown.value.wrap);
+const { page } = storeToRefs(useSettingsPageStore());
+const isSearching = computed(() => query.value.trim() !== "");
+/** A search looks in all pages, so their groups then stand below each other. */
+const on = (id: PageId) => isSearching.value || page.value === id;
+
+/** What each page has of a search. */
+const has = computed<Record<PageId, boolean>>(() => {
+  const { value: is } = shown;
+  return {
+    general: is.updates || is.splash || is.restart || is.credits,
+    look: is.theme || is.scale || is.motion || is.cat,
+    agents: is.agents || is.architecture || is.simulator || is.goesOn,
+    chats: is.send || is.place || is.sidebar || is.archive || is.merged || is.storage,
+    notifications: showsNotifications.value,
+    voice: is.voice,
+    editor: showsEditor.value || showsTerminal.value,
+    web: is.web,
+    keys: shortcuts.value.length > 0,
+  };
+});
+
+const scroller = useTemplateRef<HTMLElement>("scroller");
+function goTo(id: PageId) {
+  query.value = "";
+  page.value = id;
+}
+watch(page, () => scroller.value?.scrollTo({ top: 0 }));
+
+/** The arrows go through the pages, as in any list beside a page. */
+function moveByKey(event: KeyboardEvent) {
+  const step = ["ArrowDown", "ArrowRight"].includes(event.key)
+    ? 1
+    : ["ArrowUp", "ArrowLeft"].includes(event.key)
+      ? -1
+      : 0;
+  if (!step) return;
+  event.preventDefault();
+  const at = PAGES.findIndex(({ id }) => id === page.value);
+  goTo(PAGES[(at + step + PAGES.length) % PAGES.length].id);
+  const buttons = (event.currentTarget as HTMLElement).querySelectorAll("button");
+  buttons[(at + step + PAGES.length) % PAGES.length].focus();
+}
+
 const isEmpty = computed(() => !Object.values(shown.value).some(Boolean) && shortcuts.value.length === 0);
 
 const showsNotifications = computed(
@@ -232,9 +276,9 @@ function restart() {
 
 <template>
   <AddAgent v-if="isAddingAgent" @close="closeAddAgent" />
-  <div v-show="!isAddingAgent" class="scroll" data-glide="center">
-    <div class="page">
-      <header class="header">
+  <div v-show="!isAddingAgent" class="room" data-glide="center">
+    <div class="layout">
+      <aside class="side">
         <h1 class="heading">Settings</h1>
         <label class="search">
           <Magnifier :size="14" aria-hidden="true" />
@@ -248,204 +292,248 @@ function restart() {
             spellcheck="false"
             @keydown.esc="query = ''"
           />
+          <button v-if="query" type="button" class="clear" aria-label="Clear search" @click="query = ''">
+            <X :size="12" aria-hidden="true" />
+          </button>
         </label>
-      </header>
-
-      <section v-if="shown.theme || shown.scale" class="section">
-        <h2 class="section-title">Appearance</h2>
-        <div class="look">
-          <SettingRow
-            v-if="shown.scale"
-            :title="ROWS.scale.title"
-            :description="settings.scaleProblem || ROWS.scale.description"
+        <nav class="pages" aria-label="Pages of the settings" @keydown="moveByKey">
+          <button
+            v-for="one in PAGES"
+            :key="one.id"
+            type="button"
+            class="page-link"
+            :class="{ current: !isSearching && page === one.id, without: isSearching && !has[one.id] }"
+            :aria-current="!isSearching && page === one.id ? 'page' : undefined"
+            @click="goTo(one.id)"
           >
-            <MenuPicker v-model="scale" :options="SCALES" :label="ROWS.scale.title" />
-          </SettingRow>
-          <ThemePicker v-if="shown.theme" />
-        </div>
-      </section>
-
-      <section v-if="shown.motion" class="section">
-        <h2 class="section-title">Motion</h2>
-        <div class="rows">
-          <SettingRow v-bind="ROWS.animations">
-            <Switch v-model="settings.animations" :aria-label="ROWS.animations.title" />
-          </SettingRow>
-        </div>
-      </section>
-
-      <section v-if="shown.cat" class="section">
-        <h2 class="section-title">Pet</h2>
-        <div class="rows">
-          <SettingRow v-bind="ROWS.cat">
-            <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
-          </SettingRow>
-          <template v-if="settings.cat">
-            <SettingRow v-bind="ROWS.catPlace" />
-            <CatHome />
-          </template>
-        </div>
-      </section>
-
-      <section v-if="shown.agents" class="section">
-        <h2 class="section-title">Agents</h2>
-        <AgentSettings ref="agentSettings" class="agents" @add="isAddingAgent = true" />
-      </section>
-
-      <section v-if="shown.credits" class="section">
-        <h2 class="section-title">Commits</h2>
-        <div class="rows">
-          <SettingRow v-bind="ROWS.credits">
-            <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
-          </SettingRow>
-          <CommitCredit :is-credited="settings.creditsKraken" />
-        </div>
-      </section>
-
-      <section
-        v-if="
-          shown.send ||
-          shown.place ||
-          shown.architecture ||
-          shown.simulator ||
-          shown.goesOn ||
-          shown.sidebar ||
-          shown.archive ||
-          shown.merged
-        "
-        class="section"
-      >
-        <h2 class="section-title">Chat</h2>
-        <div class="rows">
-          <SettingRow v-if="shown.send" v-bind="ROWS.send">
-            <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.place" v-bind="ROWS.place">
-            <ChoiceGroup v-model="settings.chatPlace" :options="PLACES" :label="ROWS.place.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.architecture" v-bind="ROWS.architecture">
-            <Switch v-model="settings.drawsArchitectureFirst" :aria-label="ROWS.architecture.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.simulator" v-bind="ROWS.simulator">
-            <Switch v-model="settings.agentsUseSimulator" :aria-label="ROWS.simulator.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
-            <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.archive" v-bind="ROWS.archive">
-            <ChoiceGroup v-model="settings.archivesChatsAfter" :options="ARCHIVE_AFTER" :label="ROWS.archive.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.merged" v-bind="ROWS.merged">
-            <Switch v-model="settings.archivesMergedChats" :aria-label="ROWS.merged.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.sidebar" v-bind="ROWS.sidebar">
-            <Switch v-model="settings.sizesSidebarPerChat" :aria-label="ROWS.sidebar.title" />
-          </SettingRow>
-        </div>
-      </section>
-
-      <section v-if="shown.storage" class="section">
-        <h2 class="section-title">Chat storage</h2>
-        <ChatStorage class="rows" />
-      </section>
-
-      <section v-if="shown.voice" class="section">
-        <h2 class="section-title">Voice</h2>
-        <VoiceSettings class="rows" />
-      </section>
-
-      <section v-if="showsNotifications" class="section">
-        <h2 class="section-title">Notifications</h2>
-        <div class="rows">
-          <SettingRow v-if="shown.notifiesOfAnswers" v-bind="ROWS.notifiesOfAnswers">
-            <Switch v-model="settings.notifiesOfAnswers" :aria-label="ROWS.notifiesOfAnswers.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.notifiesOfEnds" v-bind="ROWS.notifiesOfEnds">
-            <Switch v-model="settings.notifiesOfEnds" :aria-label="ROWS.notifiesOfEnds.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.notifiesWithSound" v-bind="ROWS.notifiesWithSound">
-            <Switch v-model="settings.notifiesWithSound" :aria-label="ROWS.notifiesWithSound.title" />
-          </SettingRow>
-          <SettingRow
-            v-if="shown.testNotification"
-            :title="ROWS.testNotification.title"
-            :description="testProblem || ROWS.testNotification.description"
-          >
-            <div class="test">
-              <Button @click="openSystemSettings">Open settings</Button>
-              <Button @click="sendTest">Send a test</Button>
-            </div>
-          </SettingRow>
-        </div>
-      </section>
-
-      <section v-if="showsEditor" class="section">
-        <h2 class="section-title">Editor</h2>
-        <div class="rows">
-          <SettingRow v-if="shown.editorFontSize" v-bind="ROWS.editorFontSize">
-            <TextSize v-model="settings.editorFontSize" />
-          </SettingRow>
-          <SettingRow v-if="shown.wrap" v-bind="ROWS.wrap">
-            <Switch v-model="settings.editorWrapsLines" :aria-label="ROWS.wrap.title" />
-          </SettingRow>
-        </div>
-      </section>
-
-      <section v-if="showsTerminal" class="section">
-        <h2 class="section-title">Terminal</h2>
-        <div class="rows">
-          <SettingRow v-if="shown.fontSize" v-bind="ROWS.fontSize">
-            <TextSize v-model="settings.terminalFontSize" />
-          </SettingRow>
-          <SettingRow v-if="shown.blink" v-bind="ROWS.blink">
-            <Switch v-model="settings.terminalCursorBlinks" :aria-label="ROWS.blink.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.copy" v-bind="ROWS.copy">
-            <Switch v-model="settings.terminalCopiesOnSelect" :aria-label="ROWS.copy.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.ctrl" v-bind="ROWS.ctrl">
-            <Switch v-model="settings.terminalCopiesWithCtrl" :aria-label="ROWS.ctrl.title" />
-          </SettingRow>
-        </div>
-      </section>
-
-      <section v-if="shown.web" class="section">
-        <h2 class="section-title">Web</h2>
-        <WebSettings class="rows" />
-      </section>
-
-      <section v-if="shown.restart || shown.splash || shown.updates" class="section">
-        <h2 class="section-title">App</h2>
-        <div class="rows">
-          <UpdateSettings v-if="shown.updates" />
-          <SettingRow v-if="shown.splash" v-bind="ROWS.splash">
-            <Switch v-model="settings.splash" :aria-label="ROWS.splash.title" />
-          </SettingRow>
-          <SettingRow v-if="shown.restart" title="Restart KrakenCode" description="Closes the app and opens it again.">
-            <Button @click="restart">Restart</Button>
-          </SettingRow>
-        </div>
-      </section>
-
-      <section v-if="shortcuts.length > 0" class="section">
-        <h2 class="section-title">Keyboard shortcuts</h2>
-        <div class="rows compact">
-          <SettingRow v-for="shortcut in shortcuts" :key="shortcut.action" :title="shortcut.action">
-            <kbd class="keys">{{ shortcut.keys }}</kbd>
-          </SettingRow>
-        </div>
-      </section>
-
-      <div v-if="isEmpty" class="empty">
-        <p>No setting matches “{{ query.trim() }}”.</p>
-        <Button @click="query = ''">Clear search</Button>
-      </div>
-      <footer v-else class="footer">
-        <button type="button" class="reset" @click="confirmingReset = true">Reset all settings</button>
+            <component :is="one.icon" :size="16" aria-hidden="true" />
+            <span>{{ one.label }}</span>
+          </button>
+        </nav>
         <span class="version">Version {{ version }}</span>
-      </footer>
-    </div>
+      </aside>
 
+      <div ref="scroller" class="scroll">
+        <!-- A new one for each page, so that it comes in with a movement. -->
+        <div :key="isSearching ? 'search' : page" class="content">
+          <section v-if="on('general') && (shown.updates || shown.splash || shown.restart)" class="section">
+            <h2 class="section-title">App</h2>
+            <div class="card">
+              <UpdateSettings v-if="shown.updates" />
+              <SettingRow v-if="shown.splash" v-bind="ROWS.splash">
+                <Switch v-model="settings.splash" :aria-label="ROWS.splash.title" />
+              </SettingRow>
+              <SettingRow
+                v-if="shown.restart"
+                title="Restart KrakenCode"
+                description="Closes the app and opens it again."
+              >
+                <Button @click="restart">Restart</Button>
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('general') && shown.credits" class="section">
+            <h2 class="section-title">Commits</h2>
+            <div class="card">
+              <SettingRow v-if="shown.credits" v-bind="ROWS.credits">
+                <Switch v-model="settings.creditsKraken" :aria-label="ROWS.credits.title" />
+              </SettingRow>
+              <CommitCredit :is-credited="settings.creditsKraken" />
+            </div>
+          </section>
+
+          <section v-if="on('look') && shown.theme" class="section">
+            <h2 class="section-title">Theme</h2>
+            <div class="plain">
+              <ThemePicker />
+            </div>
+          </section>
+
+          <section v-if="on('look') && (shown.scale || shown.motion)" class="section">
+            <h2 class="section-title">Size and movement</h2>
+            <div class="card">
+              <SettingRow
+                v-if="shown.scale"
+                :title="ROWS.scale.title"
+                :description="settings.scaleProblem || ROWS.scale.description"
+              >
+                <MenuPicker v-model="scale" :options="SCALES" :label="ROWS.scale.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.motion" v-bind="ROWS.animations">
+                <Switch v-model="settings.animations" :aria-label="ROWS.animations.title" />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('look') && shown.cat" class="section">
+            <h2 class="section-title">Cat</h2>
+            <div class="card">
+              <SettingRow v-if="shown.cat" v-bind="ROWS.cat">
+                <Switch v-model="settings.cat" :aria-label="ROWS.cat.title" />
+              </SettingRow>
+              <template v-if="settings.cat">
+                <SettingRow v-bind="ROWS.catPlace" />
+                <CatHome />
+              </template>
+            </div>
+          </section>
+
+          <section v-if="on('agents') && shown.agents" class="section">
+            <h2 class="section-title">Your agents</h2>
+            <div class="plain">
+              <AgentSettings ref="agentSettings" @add="isAddingAgent = true" />
+            </div>
+          </section>
+
+          <section v-if="on('agents') && (shown.architecture || shown.simulator || shown.goesOn)" class="section">
+            <h2 class="section-title">How they work</h2>
+            <div class="card">
+              <SettingRow v-if="shown.architecture" v-bind="ROWS.architecture">
+                <Switch v-model="settings.drawsArchitectureFirst" :aria-label="ROWS.architecture.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.simulator" v-bind="ROWS.simulator">
+                <Switch v-model="settings.agentsUseSimulator" :aria-label="ROWS.simulator.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.goesOn" v-bind="ROWS.goesOn">
+                <Switch v-model="settings.goesOnAfterLimits" :aria-label="ROWS.goesOn.title" />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('chats') && (shown.send || shown.place || shown.sidebar)" class="section">
+            <h2 class="section-title">Chats</h2>
+            <div class="card">
+              <SettingRow v-if="shown.send" v-bind="ROWS.send">
+                <ChoiceGroup v-model="settings.chatSendKey" :options="SEND_KEYS" :label="ROWS.send.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.place" v-bind="ROWS.place">
+                <ChoiceGroup v-model="settings.chatPlace" :options="PLACES" :label="ROWS.place.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.sidebar" v-bind="ROWS.sidebar">
+                <Switch v-model="settings.sizesSidebarPerChat" :aria-label="ROWS.sidebar.title" />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('chats') && (shown.archive || shown.merged)" class="section">
+            <h2 class="section-title">Archive</h2>
+            <div class="card">
+              <SettingRow v-if="shown.archive" v-bind="ROWS.archive">
+                <MenuPicker
+                  v-model="settings.archivesChatsAfter"
+                  :options="ARCHIVE_AFTER"
+                  :label="ROWS.archive.title"
+                />
+              </SettingRow>
+              <SettingRow v-if="shown.merged" v-bind="ROWS.merged">
+                <Switch v-model="settings.archivesMergedChats" :aria-label="ROWS.merged.title" />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('chats') && shown.storage" class="section">
+            <h2 class="section-title">Storage</h2>
+            <div class="card">
+              <ChatStorage />
+            </div>
+          </section>
+
+          <section v-if="on('notifications') && showsNotifications" class="section">
+            <h2 class="section-title">Notifications</h2>
+            <div class="card">
+              <SettingRow v-if="shown.notifiesOfAnswers" v-bind="ROWS.notifiesOfAnswers">
+                <Switch v-model="settings.notifiesOfAnswers" :aria-label="ROWS.notifiesOfAnswers.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.notifiesOfEnds" v-bind="ROWS.notifiesOfEnds">
+                <Switch v-model="settings.notifiesOfEnds" :aria-label="ROWS.notifiesOfEnds.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.notifiesWithSound" v-bind="ROWS.notifiesWithSound">
+                <Switch v-model="settings.notifiesWithSound" :aria-label="ROWS.notifiesWithSound.title" />
+              </SettingRow>
+              <SettingRow
+                v-if="shown.testNotification"
+                :title="ROWS.testNotification.title"
+                :description="testProblem || ROWS.testNotification.description"
+              >
+                <div class="test">
+                  <Button @click="openSystemSettings">Open settings</Button>
+                  <Button @click="sendTest">Send a test</Button>
+                </div>
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('voice') && shown.voice" class="section">
+            <h2 class="section-title">Voice</h2>
+            <div class="card">
+              <VoiceSettings />
+            </div>
+          </section>
+
+          <section v-if="on('editor') && showsEditor" class="section">
+            <h2 class="section-title">Editor</h2>
+            <div class="card">
+              <SettingRow v-if="shown.editorFontSize" v-bind="ROWS.editorFontSize">
+                <TextSize v-model="settings.editorFontSize" />
+              </SettingRow>
+              <SettingRow v-if="shown.wrap" v-bind="ROWS.wrap">
+                <Switch v-model="settings.editorWrapsLines" :aria-label="ROWS.wrap.title" />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('editor') && showsTerminal" class="section">
+            <h2 class="section-title">Terminal</h2>
+            <div class="card">
+              <SettingRow v-if="shown.fontSize" v-bind="ROWS.fontSize">
+                <TextSize v-model="settings.terminalFontSize" />
+              </SettingRow>
+              <SettingRow v-if="shown.blink" v-bind="ROWS.blink">
+                <Switch v-model="settings.terminalCursorBlinks" :aria-label="ROWS.blink.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.copy" v-bind="ROWS.copy">
+                <Switch v-model="settings.terminalCopiesOnSelect" :aria-label="ROWS.copy.title" />
+              </SettingRow>
+              <SettingRow v-if="shown.ctrl" v-bind="ROWS.ctrl">
+                <Switch v-model="settings.terminalCopiesWithCtrl" :aria-label="ROWS.ctrl.title" />
+              </SettingRow>
+            </div>
+          </section>
+
+          <section v-if="on('web') && shown.web" class="section">
+            <h2 class="section-title">Web</h2>
+            <div class="card">
+              <WebSettings />
+            </div>
+          </section>
+
+          <template v-if="on('keys')">
+            <section v-for="group in shortcutGroups" :key="group.title" class="section">
+              <h2 class="section-title">{{ isSearching ? `Shortcuts: ${group.title.toLowerCase()}` : group.title }}</h2>
+              <div class="card compact">
+                <SettingRow v-for="shortcut in group.shortcuts" :key="shortcut.action" :title="shortcut.action">
+                  <kbd class="keys">{{ shortcut.keys }}</kbd>
+                </SettingRow>
+              </div>
+            </section>
+          </template>
+
+          <div v-if="isEmpty" class="empty">
+            <p>No setting matches “{{ query.trim() }}”.</p>
+            <Button @click="query = ''">Clear search</Button>
+          </div>
+          <button
+            v-else-if="page === 'general' && !isSearching"
+            type="button"
+            class="reset"
+            @click="confirmingReset = true"
+          >
+            Reset all settings
+          </button>
+        </div>
+      </div>
+    </div>
     <ConfirmDialog
       v-if="confirmingReset"
       title="Reset all settings?"
@@ -460,25 +548,31 @@ function restart() {
 </template>
 
 <style scoped>
-.scroll {
+.room {
   height: 100%;
   container: settings / inline-size;
-  overflow-y: auto;
 }
 
-.page {
-  max-width: 720px;
+.layout {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  gap: var(--space-6);
+  max-width: 920px;
+  height: 100%;
   margin-inline: auto;
-  padding: var(--space-6) var(--space-6) calc(var(--bottom-bar-clearance) + var(--space-4));
+  padding-left: var(--space-4);
 }
 
-.header {
-  align-items: center;
-  padding-bottom: var(--space-6);
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: var(--space-6) 0 calc(var(--bottom-bar-clearance) + var(--space-2));
 }
 
 .heading {
-  margin: 0;
+  margin: 0 0 0 var(--space-2);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -486,12 +580,12 @@ function restart() {
 
 .search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-2);
   height: var(--control-size);
-  padding-inline: var(--space-3);
+  padding-inline: var(--space-2);
   border-radius: var(--radius-medium);
-  /* Always there, so that both of its ends are on the lines of the settings. */
   background: var(--bg-hover);
   color: var(--text-tertiary);
   transition: background-color var(--duration-fast) var(--ease-out);
@@ -517,52 +611,129 @@ function restart() {
   color: var(--text-tertiary);
 }
 
-/* The name on the left and its settings on the right share one line. */
-.header,
-.section {
+.clear {
   display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+}
+
+.clear:hover {
+  color: var(--text-primary);
+}
+
+.pages {
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.page-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control-size);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-small);
+  text-align: left;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.page-link > svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.page-link:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.page-link.current {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+
+.page-link.current > svg {
+  color: var(--text-primary);
+}
+
+.without {
+  opacity: 0.4;
+}
+
+.version {
+  margin: auto 0 0 var(--space-2);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scroll {
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.content {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-6) var(--space-4) calc(var(--bottom-bar-clearance) + var(--space-4)) 0;
+  animation: come 220ms var(--ease-out);
+}
+
+@keyframes come {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .section {
-  padding-block: var(--space-6);
-  border-top: 1px solid var(--border-default);
-}
-
-.look {
-  display: grid;
-  gap: var(--space-4);
   min-width: 0;
 }
 
-/* The first row centers its text in 40px. This lines it up with the title. */
-.look > .row:first-child {
-  margin-top: -10px;
-}
-
+/* In line with the heading of the settings, and with the words in the card below it. */
 .section-title {
-  margin: 0;
-  font-size: var(--text-small);
+  margin: 0 0 var(--space-2) var(--space-3);
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 600;
+  line-height: 24px;
 }
 
-/* Rows center their text in 40px. This lines the first one up with the title. */
-.rows {
-  margin-block: -10px;
+.card {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
 }
 
-.compact > * {
-  min-height: 32px;
+.card :deep(.row) {
+  padding-block: 10px;
+}
+
+/* A profile of the web has its icon before its row. */
+.card :deep(:not(.icon) + .row) {
+  border-top: 1px solid var(--border-default);
+}
+
+.compact :deep(.row) {
+  min-height: 34px;
   padding-block: 0;
-}
-
-.compact {
-  margin-block: -6px;
-}
-
-/* Its rows have their own height. This lines the first name up with the title. */
-.agents {
-  margin-block: -14px;
 }
 
 .keys {
@@ -572,28 +743,15 @@ function restart() {
   white-space: nowrap;
 }
 
-.footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border-default);
-}
-
-.version {
-  color: var(--text-tertiary);
-  font-size: var(--text-small);
-  font-variant-numeric: tabular-nums;
-}
-
 .reset {
+  justify-self: start;
+  margin-left: var(--space-3);
   padding: var(--space-1) 0;
   border: 0;
   border-radius: var(--radius-small);
   background: none;
-  color: var(--text-secondary);
-  font-size: var(--text-small);
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .reset:hover {
@@ -613,16 +771,39 @@ function restart() {
   margin: 0;
 }
 
-@container settings (max-width: 560px) {
-  .header,
-  .section {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-  }
-}
-
 .test {
   display: flex;
   gap: var(--space-2);
+}
+
+/* With both sidebars open there is no room beside the page, so the list of pages lies above it. */
+@container settings (max-width: 600px) {
+  .layout {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    gap: 0;
+    padding-inline: var(--space-4) 0;
+  }
+
+  .side {
+    padding: var(--space-4) var(--space-4) var(--space-2) 0;
+  }
+
+  .pages {
+    display: flex;
+    overflow: auto hidden;
+    scrollbar-width: none;
+  }
+
+  .page-link {
+    flex: none;
+  }
+
+  .version {
+    display: none;
+  }
+
+  .content {
+    padding-top: var(--space-2);
+  }
 }
 </style>

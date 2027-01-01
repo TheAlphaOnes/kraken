@@ -124,14 +124,15 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
   min-width: 0;
 }
 
-/* The rows reach out, so that their logos are on the line of the other settings. */
 .list {
   display: grid;
   gap: 2px;
   min-width: 0;
-  margin: 0 calc(-1 * var(--space-3));
-  padding: 0;
+  margin: 0;
+  padding: var(--space-1);
   border: 0;
+  border-radius: var(--radius-large);
+  background: var(--bg-hover);
 }
 
 .row {
@@ -194,11 +195,6 @@ defineExpose({ focusAdd: () => (addButton.value?.$el as HTMLElement | undefined)
 .add {
   display: flex;
   gap: var(--space-2);
-}
-
-.add,
-.account {
-  margin-bottom: var(--space-3);
 }
 
 .problem {

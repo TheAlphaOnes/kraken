@@ -17,15 +17,17 @@ const { title, description } = defineProps<{ title: string; description?: string
 <style scoped>
 .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-6);
+  gap: var(--space-2) var(--space-6);
   min-height: 40px;
   padding-block: 6px;
   font-size: var(--text-small);
 }
 
+/* Beside something wide it would be a narrow column, so that goes below it. */
 .text {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSettingsPageStore } from "../../features/settings/settings-page-store";
 import { storeToRefs } from "pinia";
 import { computed, defineAsyncComponent, inject, nextTick, provide, shallowRef, watch } from "vue";
 import ChangedFiles from "../../features/changes/ChangedFiles.vue";
@@ -113,6 +114,11 @@ async function enlarge() {
   if (view === "agent") emit("chat");
   else if (view) emit("view", view);
 }
+
+function manageWeb() {
+  useSettingsPageStore().page = "web";
+  emit("view", "settings");
+}
 </script>
 
 <template>
@@ -160,7 +166,7 @@ async function enlarge() {
       :key="`web:${space.target}`"
       class="fills"
       :only="space.target"
-      @manage="emit('view', 'settings')"
+      @manage="manageWeb"
       @chat="showChat"
     />
     <DiagramView

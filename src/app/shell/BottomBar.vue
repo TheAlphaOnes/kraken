@@ -2,6 +2,7 @@
 import { storeToRefs } from "pinia";
 import { computed } from "vue";
 import { SidebarLeft, SidebarRight } from "reicon-vue";
+import { useSettingsPageStore } from "../../features/settings/settings-page-store";
 import IconButton from "../../ui/IconButton.vue";
 import { baseName, useProjectStore } from "../../features/project/project-store";
 import { isDirty, useOpenFilesStore } from "../../features/editor/open-files-store";
@@ -37,6 +38,11 @@ const place = computed(() => {
   if (!file) return { label: viewLabel(activeView.value) };
   return { label: baseName(file.path), title: file.path, isUnsaved: isDirty(file) };
 });
+
+function showUpdates() {
+  useSettingsPageStore().page = "general";
+  activeView.value = "settings";
+}
 </script>
 
 <template>
@@ -66,7 +72,7 @@ const place = computed(() => {
       <span class="view" :title="place.title">{{ place.label }}</span>
       <span v-if="place.isUnsaved" class="unsaved">Not saved</span>
     </div>
-    <UpdateNotice @open="activeView = 'settings'" />
+    <UpdateNotice @open="showUpdates" />
     <CatPerch place="bar" :drop="6" />
     <ViewSwitcher v-model="activeView" />
     <span class="divider" aria-hidden="true" />

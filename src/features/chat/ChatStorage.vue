@@ -4,8 +4,8 @@ import { computed, shallowRef, watch } from "vue";
 import { fileSize } from "../../lib/file-size";
 import { CHAT_SPACE_AFTER, useSettingsStore } from "../../lib/settings";
 import Button from "../../ui/Button.vue";
-import ChoiceGroup from "../../ui/ChoiceGroup.vue";
 import ConfirmDialog from "../../ui/ConfirmDialog.vue";
+import MenuPicker from "../../ui/MenuPicker.vue";
 import SettingRow from "../../ui/SettingRow.vue";
 import { useProjectStore } from "../project/project-store";
 import BrailleLoader from "./BrailleLoader.vue";
@@ -49,9 +49,9 @@ function confirm() {
   <div>
     <SettingRow
       title="Free up space from old chats"
-      description="Removes what commands, reads and searches printed, and the thinking, from chats without activity. Messages, edits and attached files stay. It cannot be undone."
+      description="Removes what commands printed and what agents thought. Messages, edits and files stay. It cannot be undone."
     >
-      <ChoiceGroup v-model="settings.freesChatsAfter" :options="CHOICES" label="Free up space from old chats" />
+      <MenuPicker v-model="settings.freesChatsAfter" :options="CHOICES" label="Free up space from old chats" />
     </SettingRow>
     <SettingRow v-if="project" :title="`Chats of ${project}`" :description="about">
       <BrailleLoader v-if="progress || isMeasuring" rhythm="work" />

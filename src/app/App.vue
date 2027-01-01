@@ -54,6 +54,7 @@ import AppShell from "./shell/AppShell.vue";
 import SideApps from "./side/SideApps.vue";
 import { useSpacesStore } from "./side/spaces-store";
 import CloseTerminal from "../features/terminal/CloseTerminal.vue";
+import { useSettingsPageStore, type PageId } from "../features/settings/settings-page-store";
 import ViewStage from "./ViewStage.vue";
 import { useUpdatesStore } from "../features/updates/updates-store";
 import { isOwnView, type ViewId } from "./views";
@@ -238,15 +239,20 @@ watchEffect(() => (showsChanges.value = activeView.value === "changes" || side.s
 const { isProposing } = storeToRefs(usePublishStore());
 watch(isProposing, (isProposing) => isProposing && (activeView.value = "changes"));
 
+function showSettings(page: PageId) {
+  useSettingsPageStore().page = page;
+  activeView.value = "settings";
+}
+
 // These can be asked for from any view.
 const { isSettingUp } = storeToRefs(useVoiceStore());
-watch(isSettingUp, (isSettingUp) => isSettingUp && (activeView.value = "settings"));
+watch(isSettingUp, (isSettingUp) => isSettingUp && showSettings("voice"));
 const { isAdding } = storeToRefs(useAgentsStore());
 const terminals = useTerminalsStore();
 const taskTerminals = useTaskTerminalsStore();
 const { requested, shows } = storeToRefs(terminals);
 provide(RUN_COMMAND, terminals.request);
-watch(isAdding, (isAdding) => isAdding && (activeView.value = "settings"));
+watch(isAdding, (isAdding) => isAdding && showSettings("agents"));
 watch(shows, () => (activeView.value = "terminal"));
 watch(requested, (command) => command !== null && (activeView.value = "terminal"));
 
@@ -383,7 +389,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       />
       <DiagramView v-else-if="activeView === 'graph'" />
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
-      <WebView v-else-if="activeView === 'web'" @manage="activeView = 'settings'" @chat="openSession" />
+      <WebView v-else-if="activeView === 'web'" @manage="showSettings('web')" @chat="openSession" />
       <GithubView v-else-if="activeView === 'github'" data-glide="center" @chat="showChat" />
       <UsageView v-else-if="activeView === 'usage'" />
       <ToolboxView v-else-if="activeView === 'toolbox'" data-glide="center" @open="openFile" />
@@ -391,7 +397,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
         v-else-if="activeView === 'archive'"
         data-glide="center"
         @chat="showChat"
-        @settings="activeView = 'settings'"
+        @settings="showSettings('chats')"
       />
       <SettingsView v-else />
     </ViewStage>
