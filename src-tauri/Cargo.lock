@@ -2221,6 +2221,7 @@ dependencies = [
  "ignore",
  "image",
  "keyring",
+ "libc",
  "libghostty-vt",
  "libghostty-vt-sys",
  "listeners",

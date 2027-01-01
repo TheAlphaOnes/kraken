@@ -185,6 +185,8 @@ export interface Connection {
   goOn: (signal: AbortSignal) => AsyncIterable<AgentEvent>;
   /** Such a reply waits to be read. */
   isAwake: () => boolean;
+  /** The number of its program in Rust, while it runs. */
+  session: () => number | null;
   /** Rejects when the agent cannot stop one alone. */
   stopSubagent: (id: string) => Promise<void>;
   close: () => void;

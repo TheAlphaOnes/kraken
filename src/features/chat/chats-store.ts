@@ -1129,6 +1129,24 @@ export const useChatsStore = defineStore("chats", () => {
     );
   }
 
+  /** The chat that a running program works for, and whether the user can end it without losing anything. */
+  function chatOfSession(session: number): { chat: Chat; canSleep: boolean } | null {
+    for (const [id, { agent, connection }] of connections) {
+      const chat = all.get(id);
+      if (chat && connection.session() === session) return { chat, canSleep: canSleep(chat, agent) };
+    }
+    return null;
+  }
+
+  /** The user does not want to wait until it sleeps by itself. */
+  function sleepNow(id: string): void {
+    const chat = all.get(id);
+    const agent = connections.get(id)?.agent;
+    if (!chat || !agent || !canSleep(chat, agent)) return;
+    disconnect(id);
+    letGoSoon();
+  }
+
   window.setInterval(() => {
     const shown = new Set([active.value?.id, ...asideShown.value, ...seenIds.value]);
     for (const [id, { agent }] of [...connections]) {
@@ -2196,6 +2214,8 @@ export const useChatsStore = defineStore("chats", () => {
     retry,
     goOnAfterFailure,
     askAgain,
+    chatOfSession,
+    sleepNow,
     goOnAfterLimit,
     stayAfterLimit,
     setIdleRule,

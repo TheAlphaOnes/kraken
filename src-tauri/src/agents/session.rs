@@ -71,6 +71,10 @@ impl Session {
         Ok(session)
     }
 
+    pub(super) fn process_id(&self) -> u32 {
+        self.process.id()
+    }
+
     /// Whether the agent has the tools of the app, and with them those for other agents.
     pub(super) fn has_app(&self) -> bool {
         self.has_app

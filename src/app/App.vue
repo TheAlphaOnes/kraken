@@ -22,6 +22,8 @@ import WorktreesPage from "../features/chat/WorktreesPage.vue";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { useDraftStore } from "../features/chat/composer/draft-store";
 import type { UserMessage } from "../features/chat/conversation";
+import HelloPage from "../features/hello/HelloPage.vue";
+import { useHelloStore } from "../features/hello/hello-store";
 import { useDevicesStore } from "../features/devices/devices-store";
 import { useOpenFilesStore } from "../features/editor/open-files-store";
 import { useItemsStore } from "../features/github/items-store";
@@ -60,6 +62,7 @@ import { useSpacesStore } from "./side/spaces-store";
 import CloseTerminal from "../features/terminal/CloseTerminal.vue";
 import { useSettingsPageStore, type PageId } from "../features/settings/settings-page-store";
 import ViewStage from "./ViewStage.vue";
+import { watchFreezes } from "../features/usage/freezes";
 import { useUpdatesStore } from "../features/updates/updates-store";
 import { isOwnView, type ViewId } from "./views";
 
@@ -99,6 +102,11 @@ const chats = useChatsStore();
 const { active: chat } = storeToRefs(chats);
 useChatSpaceStore().sweepNowAndThen();
 useAutoArchiveStore().checkNowAndThen();
+watchFreezes();
+const hello = useHelloStore();
+/** A page above it would hide it. */
+const isSplashGone = shallowRef(false);
+void hello.load();
 const { cat, sizesSidebarPerChat } = storeToRefs(useSettingsStore());
 const catMood = computed(() => {
   if (!chat.value) return "rests";
@@ -338,7 +346,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
 </script>
 
 <template>
-  <SplashScreen />
+  <SplashScreen @gone="isSplashGone = true" />
+  <HelloPage v-if="hello.isAsking && isSplashGone" />
   <LeaveQuestion />
   <CloseTerminal />
   <PetCat v-if="cat" :mood="catMood" :chat="chat?.id" :view="activeView" />
@@ -414,7 +423,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleShortcut, { ca
       <TerminalView v-else-if="activeView === 'terminal'" :key="folder ?? ''" />
       <WebView v-else-if="activeView === 'web'" @manage="showSettings('web')" @chat="openSession" />
       <GithubView v-else-if="activeView === 'github'" data-glide="center" @chat="showChat" />
-      <UsageView v-else-if="activeView === 'usage'" />
+      <UsageView v-else-if="activeView === 'usage'" data-glide="center" @chat="openSession" />
       <ToolboxView v-else-if="activeView === 'toolbox'" data-glide="center" @open="openFile" />
       <ArchiveView
         v-else-if="activeView === 'archive'"

@@ -24,6 +24,7 @@ import WebSettings from "../web/WebSettings.vue";
 import CatHome from "./CatHome.vue";
 import CommitCredit from "./CommitCredit.vue";
 import { PAGES, useSettingsPageStore, type PageId } from "./settings-page-store";
+import { useHelloStore } from "../hello/hello-store";
 import { SHORTCUTS, SHORTCUT_GROUPS } from "./shortcuts";
 import TextSize from "./TextSize.vue";
 
@@ -111,6 +112,7 @@ const ROWS = {
     title: "Copy and paste with Ctrl+C and Ctrl+V",
     description: "Without selected text, Ctrl+C still stops the program.",
   },
+  hello: { title: "Google account", description: "So that we know who uses KrakenCode. We get your name and email." },
   splash: { title: "Splash screen", description: "Shows the animated kraken while the app opens." },
 };
 
@@ -120,6 +122,7 @@ const SEND_KEYS = [
 ] as const;
 
 const settings = useSettingsStore();
+const hello = useHelloStore();
 const agents = useAgentsStore();
 const query = shallowRef("");
 const confirmingReset = shallowRef(false);
@@ -174,6 +177,7 @@ const shown = computed(() => ({
   ),
   restart: matches("App", "Restart", "Boot"),
   splash: showsRow("splash", "App"),
+  hello: (hello.canSignIn || hello.person !== null) && showsRow("hello", "App Sign in Sign out"),
   updates: matches("App", "Updates", "Newer version", "What is new", "Download", "Release"),
 }));
 const shortcuts = computed(() => SHORTCUTS.filter(({ action, keys }) => matches("Keyboard shortcuts", action, keys)));
@@ -193,7 +197,7 @@ const on = (id: PageId) => isSearching.value || page.value === id;
 const has = computed<Record<PageId, boolean>>(() => {
   const { value: is } = shown;
   return {
-    general: is.updates || is.splash || is.restart || is.credits,
+    general: is.updates || is.hello || is.splash || is.restart || is.credits,
     look: is.theme || is.scale || is.motion || is.cat,
     agents: is.agents || is.architecture || is.simulator || is.goesOn,
     chats: is.send || is.place || is.sidebar || is.archive || is.merged || is.storage,
@@ -316,10 +320,22 @@ function restart() {
       <div ref="scroller" class="scroll">
         <!-- A new one for each page, so that it comes in with a movement. -->
         <div :key="isSearching ? 'search' : page" class="content">
-          <section v-if="on('general') && (shown.updates || shown.splash || shown.restart)" class="section">
+          <section
+            v-if="on('general') && (shown.updates || shown.hello || shown.splash || shown.restart)"
+            class="section"
+          >
             <h2 class="section-title">App</h2>
             <div class="card">
               <UpdateSettings v-if="shown.updates" />
+              <SettingRow
+                v-if="shown.hello"
+                :title="ROWS.hello.title"
+                :description="hello.problem || (hello.person ? hello.person.email : ROWS.hello.description)"
+              >
+                <Button v-if="hello.person" @click="hello.signOut()">Sign out</Button>
+                <Button v-else-if="hello.isSigningIn" @click="hello.cancel()">Cancel</Button>
+                <Button v-else @click="hello.signIn()">Sign in</Button>
+              </SettingRow>
               <SettingRow v-if="shown.splash" v-bind="ROWS.splash">
                 <Switch v-model="settings.splash" :aria-label="ROWS.splash.title" />
               </SettingRow>

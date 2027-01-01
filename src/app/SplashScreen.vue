@@ -34,6 +34,9 @@ const MOST_TIME = 8000;
 const isShown = shallowRef(!isReload && settings.splash);
 const wasSeen = shallowRef(isMotionOff());
 
+const emit = defineEmits<{ gone: [] }>();
+watch(isShown, (isShown) => isShown || emit("gone"), { immediate: true });
+
 function skip() {
   isShown.value = false;
 }

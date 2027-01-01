@@ -83,7 +83,8 @@ function connect(
         listener
           .useApp(event.tool, event.arguments)
           .then(
-            (reply) => (typeof reply === "string" ? answer(reply, false) : answer(reply.text, false, reply.pictures ?? [])),
+            (reply) =>
+              typeof reply === "string" ? answer(reply, false) : answer(reply.text, false, reply.pictures ?? []),
             (reason) => answer(reason instanceof Error ? reason.message : String(reason), true),
           )
           .catch((reason) => console.error("Could not answer a tool of the app.", reason));
@@ -288,5 +289,16 @@ function connect(
     }
   }
 
-  return { answer, steer, takeBack, assign, writeToSubagent, goOn, isAwake, stopSubagent, close };
+  return {
+    answer,
+    steer,
+    takeBack,
+    assign,
+    writeToSubagent,
+    goOn,
+    isAwake,
+    session: () => session?.id ?? null,
+    stopSubagent,
+    close,
+  };
 }

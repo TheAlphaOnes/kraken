@@ -1,6 +1,8 @@
 use std::{thread, time::Duration};
 
-use tauri::{WebviewWindow, window::Color};
+use tauri::{Manager, WebviewWindow, window::Color};
+
+use crate::performance;
 
 /// A page that fails must not leave the user without a window.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
@@ -17,6 +19,7 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
         return Ok(());
     }
     window.show()?;
+    performance::started(window.app_handle());
     window.set_focus()
 }
 

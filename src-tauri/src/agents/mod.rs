@@ -55,6 +55,7 @@ use tool_server::ToolServer;
 use tauri::{AppHandle, State, async_runtime::spawn_blocking, ipc::Channel};
 
 use crate::{
+    performance::Program,
     project::{Projects, trust::nowhere},
     servers::{self, Servers},
 };
@@ -117,6 +118,17 @@ impl Agents {
             running.team.quit(QUIT_TIME);
             running.session.end(QUIT_TIME);
         }
+    }
+
+    /// The programs of all agents, with those that work for another one.
+    pub fn programs(&self) -> Vec<Program> {
+        let sessions: Vec<_> = self.sessions.lock().map(|sessions| sessions.iter().map(|(id, one)| (*id, one.clone())).collect()).unwrap_or_default();
+        let of = |(session, running): (u32, Arc<Running>)| {
+            let own = Program { process: running.session.process_id(), session, subagent: None };
+            let children = running.team.programs().into_iter().map(move |(process, name)| Program { process, session, subagent: Some(name) });
+            std::iter::once(own).chain(children)
+        };
+        sessions.into_iter().flat_map(of).collect()
     }
 
     fn take_all(&self) -> BTreeMap<u32, Arc<Running>> {

@@ -242,14 +242,80 @@ pub fn sign_in(id: &str, url: &str, show: impl Fn(&str) -> Result<(), String>, i
         vault::write(&self::place(id), &login)
     };
     let result = finish();
-    let words = if result.is_ok() { DONE } else { NOT_DONE };
+    say_end(&mut browser, result.is_ok());
+    result
+}
+
+/// What the page in the browser says at the end.
+fn say_end(browser: &mut TcpStream, is_done: bool) {
+    let words = if is_done { DONE } else { NOT_DONE };
     // The user can have closed the page already.
     let _ = write!(
         browser,
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{words}",
         words.len()
     );
+}
+
+/// KrakenCode itself, as a company knows it.
+pub struct App<'a> {
+    pub authorize_url: &'a str,
+    pub token_url: &'a str,
+    pub client: &'a str,
+    pub secret: &'a str,
+    pub scopes: &'a str,
+}
+
+/// Signs in to a company that knows the app. `then` gets its answer, and no key of it is kept.
+pub fn with_app<T>(
+    app: &App,
+    show: impl Fn(&str) -> Result<(), String>,
+    is_wanted: impl Fn() -> bool,
+    then: impl FnOnce(&Value) -> Result<T, String>,
+) -> Result<T, String> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|error| error.to_string())?;
+    let port = listener.local_addr().map_err(|error| error.to_string())?.port();
+    let back = format!("http://127.0.0.1:{port}/callback");
+    let (proof, state) = (secret()?, secret()?);
+    let question = form(&[
+        ("response_type", "code"),
+        ("client_id", app.client),
+        ("redirect_uri", &back),
+        ("scope", app.scopes),
+        ("state", &state),
+        ("code_challenge", &URL_SAFE_NO_PAD.encode(Sha256::digest(&proof))),
+        ("code_challenge_method", "S256"),
+    ]);
+    show(&format!("{}?{question}", app.authorize_url))?;
+    let (mut browser, answer) = wait(&listener, &state, is_wanted)?;
+    let finish = || {
+        let code = answer.query_pairs().find(|(name, _)| name == "code").map(|(_, code)| code.into_owned());
+        let code = code.ok_or("The sign-in was not finished in the browser.")?;
+        let fields = form(&[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", &back),
+            ("code_verifier", &proof),
+            ("client_id", app.client),
+            ("client_secret", app.secret),
+        ]);
+        let headers = vec![("Content-Type".to_owned(), "application/x-www-form-urlencoded".to_owned())];
+        let (status, answer) = fetch("POST", app.token_url, headers, Some(fields))?;
+        if status != 200 {
+            return Err(refused(&format!("status {status}")));
+        }
+        then(&answer)
+    };
+    let result = finish();
+    say_end(&mut browser, result.is_ok());
     result
+}
+
+/// Sends JSON to our own team.
+pub fn tell(url: &str, what: &Value) -> Result<(), String> {
+    let headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+    let (status, _) = fetch("POST", url, headers, Some(what.to_string()))?;
+    (200..300).contains(&status).then_some(()).ok_or_else(|| format!("KrakenCode could not say hello to us (status {status}). Try again later."))
 }
 
 /// Tells the server about this app, which it does not know yet.

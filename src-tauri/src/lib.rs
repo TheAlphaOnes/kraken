@@ -2,9 +2,11 @@ mod agents;
 mod devices;
 mod downloads;
 mod dropped_files;
+mod hello;
 mod key_repeat;
 mod leaving;
 mod notify;
+mod performance;
 mod project;
 mod saving;
 mod sealed_page;
@@ -24,6 +26,7 @@ pub use agents::ran_as_bridge;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    performance::begin();
     key_repeat::enable();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
@@ -41,6 +44,8 @@ pub fn run() {
         .manage(servers::Servers::default())
         .manage(dropped_files::DroppedFiles::default())
         .manage(leaving::Leaving::default())
+        .manage(performance::Performance::default())
+        .manage(hello::SignIns::default())
         .on_window_event(leaving::on_window_event)
         .on_window_event(dropped_files::remember)
         .on_page_load(|webview, page| {
@@ -59,6 +64,14 @@ pub fn run() {
             leaving::leave_now,
             leaving::leave_later,
             updates::update_find,
+            hello::hello_read,
+            hello::hello_sign_in,
+            hello::hello_cancel,
+            hello::hello_sign_out,
+            performance::performance_now,
+            performance::performance_history,
+            performance::performance_freeze,
+            performance::performance_forget,
             notify::notify,
             notify::notify_count,
             notify::notify_settings,
@@ -278,6 +291,7 @@ pub fn run() {
                 .ok_or("tauri.conf.json has no window")?;
             let window = WebviewWindowBuilder::from_config(app, &config)?.on_download(downloads::handler()).build()?;
             window_controls::show_at_last(window);
+            performance::watch(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

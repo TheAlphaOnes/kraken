@@ -623,7 +623,7 @@ export function answerLabel({ result, kind }: AnswerPart): string {
   const does = kind ? ` ${TOOL_LABELS[kind].running.toLowerCase()}` : "";
   if (result === "always") return `Always allowed${does}`;
   if (result === "denied") return `Denied${does}`;
-  if (result === "skipped") return "Skipped";
+  if (result === "skipped") return "Skipped:";
   return result === "missed" ? `Not answered${kind ? `: ${WISHES[kind]}` : ":"}` : "";
 }
 

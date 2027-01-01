@@ -7,7 +7,7 @@ mod browser;
 pub mod curl;
 mod found;
 mod relay;
-mod sign_in;
+pub mod sign_in;
 mod upstream;
 pub mod vault;
 

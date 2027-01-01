@@ -731,6 +731,13 @@ impl Team {
         self.state().children.get(child)?.session.clone()
     }
 
+    /// The process and the agent of each child that runs.
+    pub fn programs(&self) -> Vec<(u32, String)> {
+        let state = self.state();
+        let running = |child: &Child| Some((child.session.as_ref()?.process_id(), child.agent.clone()));
+        state.children.values().filter_map(running).collect()
+    }
+
     pub fn members(&self) -> &[Driver] {
         &self.members
     }
