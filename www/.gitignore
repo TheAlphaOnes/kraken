@@ -17,6 +17,7 @@ logs
 .DS_Store
 .fleet
 .idea
+.vercel
 
 # Who said hello, kept by the server
 data/
@@ -25,4 +26,3 @@ data/
 .env
 .env.*
 !.env.example
-

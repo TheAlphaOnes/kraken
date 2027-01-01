@@ -42,7 +42,7 @@ The app uses the OAuth 2.0 Device Authorization Grant of Better Auth, so it neve
 
 Only `krakencode-desktop` may ask for a device code (`APP_CLIENT_ID` and `validateClient` in `lib/auth.ts`). The app is built with `KRAKEN_SITE_URL` set to this server's address, such as `http://localhost:3000` for local development.
 
-Google sign-in needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of a "Web application" OAuth client whose authorized redirect URIs include `http://localhost:3000/api/auth/callback/google` (and the production address when deployed).
+Google sign-in needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` of a "Web application" OAuth client whose authorized redirect URIs include `http://localhost:3000/api/auth/callback/google` for local development and `https://kraken.taohq.org/api/auth/callback/google` for production.
 
 ## Reports for improvements
 
@@ -53,3 +53,12 @@ The app sends only what the user leaves on (Settings -> Improve KrakenCode), nev
 - `POST /api/app/performance` with `{ deviceId, appVersion, platform, memoryMb?, peakMemoryMb?, cpuPercent?, freezes?, longestFreezeMs?, agents?, startMs? }` keeps a `performance_report` row.
 
 Their shapes and lengths are checked in `server/utils/report-fields.ts`; a bad body gets 400. The user of the session comes from `userIdOf` in `server/utils/session-user.ts`.
+
+## Deploy (Vercel)
+
+- Live at `https://kraken.taohq.org` (Vercel project `kraken`, team `thealphaones-projects-a82be7d6`). `www/.vercel/project.json` links the folder to it and is not committed.
+- `taohq.org` uses the Vercel nameservers, so `kraken.taohq.org` is a domain of the project and its DNS record is made by Vercel.
+- Environment variables of the project (Production, secrets): `BETTER_AUTH_URL=https://kraken.taohq.org`, `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DATABASE_URL` and `DATABASE_URL_POOLED`.
+- Deploy from `www/`: `vercel deploy --prod --yes`. The Nuxt preset builds the Nitro output for Vercel.
+- Vercel Web Analytics and Speed Insights are off for the project, and the app carries no analytics script.
+- The desktop app for production is built with `KRAKEN_SITE_URL=https://kraken.taohq.org`.
