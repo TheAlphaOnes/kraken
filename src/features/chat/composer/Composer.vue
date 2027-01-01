@@ -46,7 +46,7 @@ import MentionChip from "./MentionChip.vue";
 import ModelPicker from "./ModelPicker.vue";
 import ModePicker from "./ModePicker.vue";
 import { PICKER_COMMANDS } from "./commands";
-import { useSuggestions } from "./use-suggestions";
+import { insertChip, useSuggestions } from "./use-suggestions";
 
 /** Give it a key per chat. Each chat has its own unsent message. */
 const { chatId, project, setup, context, isWorking, isDropTarget, actions, findMentions } = defineProps<{
@@ -255,6 +255,16 @@ function append(content: UserMessage["content"]) {
   focus();
 }
 
+/** At the cursor, as if the user had chosen it after `@`. */
+function mention({ kind, id, label }: Mention) {
+  if (!editor.value) return;
+  const { from, to, $from } = editor.value.state.selection;
+  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
+  if (before && !/\s$/.test(before)) editor.value.commands.insertContentAt(from, " ");
+  const moved = editor.value.state.selection.from - from;
+  insertChip(editor.value, { from: from + moved, to: to + moved }, { id, label, kind, mentionSuggestionChar: "@" });
+}
+
 function attachFiles(files: FileList | null | undefined): boolean {
   if (!files?.length) return false;
   void addFiles([...files]);
@@ -342,7 +352,7 @@ const root = useTemplateRef<HTMLElement>("root");
 onMounted(() => {
   if (!leavesFocus(root.value)) editor.value?.commands.focus("end");
 });
-defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append });
+defineExpose({ focus, isIdleAt, attachPaths, reply, take, restore, append, mention });
 </script>
 
 <template>

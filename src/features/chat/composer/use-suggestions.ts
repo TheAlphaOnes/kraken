@@ -77,7 +77,7 @@ function looksOf({
   }
 }
 
-function insertChip(editor: Editor, range: Range, attributes: ChipAttributes) {
+export function insertChip(editor: Editor, range: Range, attributes: ChipAttributes) {
   editor
     .chain()
     .focus()

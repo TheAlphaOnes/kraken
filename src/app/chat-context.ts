@@ -101,6 +101,21 @@ async function findServers(agent: string, project: string): Promise<Mention[]> {
 /** So that many chats do not push the servers and the files out of the menu before the user types. */
 const CHATS_AT_ONCE = 8;
 
+const hasMessages = (chat: Chat) => (chat.isLoaded ? chat.messages.length > 0 : chat.isSaved);
+
+/** Whether a message in `current` can name this chat. */
+export function canTag(chat: Chat, current: Chat): boolean {
+  const isThere = useProjectStore().places.some(({ path, isMissing }) => path === chat.project && !isMissing);
+  return chat.id !== current.id && !chat.side && isThere && hasMessages(chat);
+}
+
+export const tagOf = (chat: Chat): Mention => ({
+  kind: "chat",
+  id: chat.id,
+  label: chat.title.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || "New chat",
+  agent: chat.setup.agent,
+});
+
 /** Other chats that the user can tag with `@`, newest first within each group. */
 async function findChatMentions(current: Chat): Promise<Mention[]> {
   const chats = useChatsStore();
@@ -109,11 +124,8 @@ async function findChatMentions(current: Chat): Promise<Mention[]> {
   const places = projects.places.filter(({ isMissing }) => !isMissing);
   await Promise.all(places.map(({ path }) => chats.load(path)));
 
-  const available = new Set(places.map(({ path }) => path));
   const projectName = (path: string) => places.find((place) => place.path === path)?.name ?? baseName(path);
-  const hasMessages = (chat: Chat) => (chat.isLoaded ? chat.messages.length > 0 : chat.isSaved);
-  const eligible = (chat: Chat) =>
-    chat.id !== current.id && !chat.side && available.has(chat.project) && hasMessages(chat);
+  const eligible = (chat: Chat) => canTag(chat, current);
 
   const now = Date.now();
   const toMention = (chat: Chat, at: number): Mention => {
@@ -127,11 +139,8 @@ async function findChatMentions(current: Chat): Promise<Mention[]> {
       .filter(Boolean)
       .join(" · ");
     return {
-      kind: "chat",
-      id: chat.id,
-      label: chat.title.replace(/[\r\n\u2028\u2029]+/g, " ").trim() || "New chat",
+      ...tagOf(chat),
       note,
-      agent: chat.setup.agent,
       onlyWhenMatched: isOther || chat.isArchived || at >= CHATS_AT_ONCE,
     };
   };

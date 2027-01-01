@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { computed, nextTick, onScopeDispose, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, inject, nextTick, onScopeDispose, shallowReactive, shallowRef, useTemplateRef, watch } from "vue";
 import {
   Activity,
   Archive,
@@ -38,6 +38,7 @@ import AgentLogo from "../features/chat/AgentLogo.vue";
 import BrailleLoader from "../features/chat/BrailleLoader.vue";
 import { useAgentsStore } from "../features/chat/agents/agents-store";
 import { useAutoArchiveStore } from "../features/chat/auto-archive-store";
+import { useChatDropStore } from "../features/chat/chat-drop-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
 import { currentWork, type Rhythm, type Subagent } from "../features/chat/conversation";
@@ -52,6 +53,8 @@ import Button from "../ui/Button.vue";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import ContextMenu, { type MenuItem } from "../ui/ContextMenu.vue";
 import IconButton from "../ui/IconButton.vue";
+import { PANEL_HOST } from "../ui/panel-host";
+import { canTag, tagOf } from "./chat-context";
 import { useSidebarStore } from "./sidebar-store";
 import { useDraggedRows } from "./use-dragged-rows";
 
@@ -295,7 +298,34 @@ const canMove = computed(() => !sidebar.showArchived && !query.value.trim());
 const sessionIds = () => allSessions.value.map(({ id }) => id);
 
 const list = useTemplateRef<HTMLElement>("list");
+const chatDrop = useChatDropStore();
+/** A session that the pointer took out of the list, to a message box. */
+const carried = shallowRef<{ chat: Chat; x: number; y: number } | null>(null);
+/** A sidebar that floats would leave with the pointer, and the drag with it. */
+const panel = inject(PANEL_HOST, null);
+watch(
+  () => carried.value !== null,
+  (isCarried, _, onCleanup) => {
+    if (isCarried && panel) onCleanup(panel.hold());
+  },
+);
+
+function carryOver(id: string, at: { x: number; y: number } | null) {
+  const chat = at && chats.chatOf(id);
+  carried.value = chat ? { chat, ...at } : null;
+  const view = at && document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>("[data-takes-chats]");
+  const target = view && chats.chatOf(view.dataset.takesChats!);
+  chatDrop.over = chat && target && canTag(chat, target) ? target.id : null;
+}
+
+function dropCarried(id: string) {
+  const chat = chats.chatOf(id);
+  if (chat && chatDrop.over) chatDrop.dropped = { onto: chatDrop.over, mention: tagOf(chat) };
+}
+
 const { dragged, press, rearrange } = useDraggedRows(list, {
+  canReorder: () => canMove.value,
+  carry: { over: carryOver, drop: dropCarried },
   start: () => (heldOrder.value = sessionIds()),
   end: (move) => {
     if (move) sidebar.place(sessionIds(), move.id, move.side, move.other);
@@ -793,7 +823,7 @@ function rhythmOf({ messages }: Chat): Rhythm {
               :title="`${chat.title}\n${setupOf(chat)}`"
               :aria-current="chat.id === chats.active?.id ? 'true' : undefined"
               :aria-keyshortcuts="canMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
-              @pointerdown="canMove && press($event, chat.id)"
+              @pointerdown="press($event, chat.id)"
               @keydown="moveByKey($event, chat)"
               @click="
                 openChat(chat);
@@ -923,6 +953,18 @@ function rhythmOf({ messages }: Chat): Rhythm {
       </li>
     </ul>
 
+    <Teleport to="body">
+      <span
+        v-if="carried"
+        class="carried"
+        :class="{ welcome: chatDrop.over }"
+        :style="{ transform: `translate(${carried.x + 12}px, ${carried.y + 12}px)` }"
+        aria-hidden="true"
+      >
+        <AgentLogo :agent="carried.chat.setup.agent" :size="14" />
+        <span class="title">{{ carried.chat.title }}</span>
+      </span>
+    </Teleport>
     <ContextMenu v-if="menu" v-bind="menu" @close="closeMenu" />
     <ConfirmDialog
       v-if="removing"
@@ -1088,6 +1130,33 @@ function rhythmOf({ messages }: Chat): Rhythm {
   z-index: 1;
   border-radius: var(--radius-medium);
   background: var(--bg-raised);
+}
+
+/* At the pointer, because the list cuts off what leaves it. Faint until a message box takes it. */
+.carried {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 240px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-overlay);
+  opacity: 0.7;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.carried.welcome {
+  opacity: 1;
+}
+
+.carried.welcome .title {
+  color: var(--text-primary);
 }
 
 .list.dragging,

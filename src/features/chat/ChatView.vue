@@ -41,6 +41,7 @@ import {
   WHEN_IDLE_COMMAND,
   type ChatAction,
 } from "./composer/commands";
+import { useChatDropStore } from "./chat-drop-store";
 import Composer from "./composer/Composer.vue";
 import { useDraftStore } from "./composer/draft-store";
 import type { Approval, Choice, Mention, UserMessage as Question } from "./conversation";
@@ -243,6 +244,16 @@ onMounted(() => {
 });
 onBeforeUnmount(() => window.removeEventListener("keydown", handleKey));
 const { isOver } = useFileDrop(view, (paths) => composer.value?.attachPaths(paths));
+
+const chatDrop = useChatDropStore();
+watch(
+  () => chatDrop.dropped,
+  (dropped) => {
+    if (dropped?.onto !== chat.id) return;
+    chatDrop.dropped = null;
+    composer.value?.mention(dropped.mention);
+  },
+);
 
 async function read(draft: Draft): Promise<Draft> {
   const pieces = draft.content.map((piece) => (typeof piece === "string" ? piece : readMention(piece, chat)));
@@ -458,7 +469,7 @@ function startNew() {
     :project="chat.project"
     @close="pages.isResuming = false"
   />
-  <section v-else ref="view" class="chat" aria-label="Chat">
+  <section v-else ref="view" class="chat" aria-label="Chat" :data-takes-chats="composer ? chat.id : undefined">
     <header v-if="chat.messages.length > 0 && !isAside" class="header" data-tauri-drag-region>
       <template v-if="project">
         <span class="project">{{ project.name }}</span>
@@ -614,7 +625,7 @@ function startNew() {
         :setup="chat.setup"
         :context="chat.context"
         :is-working="chat.isWorking"
-        :is-drop-target="isOver"
+        :is-drop-target="isOver || chatDrop.over === chat.id"
         :actions="ownActions"
         :find-mentions="(agent) => findMentions(agent, chat)"
         @send="send"
