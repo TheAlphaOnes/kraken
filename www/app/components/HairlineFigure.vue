@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 /** A line drawing that answers the pointer. Its unseen pointer shows once what it does, or always with `loops`. */
 const { name, data, landed, loops } = defineProps<{
-  name: keyof typeof FIGURES
+  name: FigureName
   /** What the ledger draws. */
   data?: { days: string[]; rows: { name: string; counts: number[] }[] }
   /** The dock: the sign-in was approved. */
@@ -84,7 +84,10 @@ const FIGURES = {
   cloche: () => import('../figures/cloche'),
   dock: () => import('../figures/dock'),
   ledger: () => import('../figures/ledger'),
+  keys: () => import('../figures/keys'),
+  balance: () => import('../figures/balance'),
 }
+export type FigureName = keyof typeof FIGURES
 </script>
 
 <template>

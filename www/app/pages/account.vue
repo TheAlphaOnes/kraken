@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef } from 'vue'
 import { authClient } from '~~/lib/auth-client'
 
 useHead({
@@ -53,6 +53,38 @@ async function signOut() {
   isLeaving.value = false
   if (error) problem.value = 'Could not sign out. Try again.'
   else await refresh()
+}
+
+/** The second step of deleting, in the place of the first. */
+const isAsked = ref(false)
+const isDeleting = ref(false)
+const isDeleted = ref(false)
+const keep = useTemplateRef<HTMLButtonElement>('keep')
+const ask = useTemplateRef<HTMLButtonElement>('ask')
+
+async function askToDelete(now: boolean) {
+  isAsked.value = now
+  problem.value = ''
+  await nextTick()
+  ;(now ? keep : ask).value?.focus()
+}
+
+async function deleteAll() {
+  isDeleting.value = true
+  problem.value = ''
+  try {
+    await $fetch('/api/account', { method: 'DELETE' })
+  } catch {
+    problem.value = 'Your data could not be deleted, and all of it is still there. Try again.'
+    isDeleting.value = false
+    return
+  }
+  isDeleted.value = true
+  // The session is gone already. This takes its cookie out of the browser.
+  await authClient.signOut()
+  isAsked.value = false
+  isDeleting.value = false
+  await refresh()
 }
 
 const day = (value: string | Date) =>
@@ -170,7 +202,7 @@ const rows = computed(() => {
               {{ isLeaving ? 'Signing out…' : 'Sign out' }}
             </button>
           </div>
-          <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+          <p v-if="problem && !isAsked" class="problem" role="alert">{{ problem }}</p>
         </div>
       </section>
 
@@ -289,19 +321,57 @@ const rows = computed(() => {
           are not on this page. To send none, turn them off in the app: Settings → Improve KrakenCode.
         </p>
       </section>
+
+      <section class="tile delete" aria-labelledby="delete-title">
+        <div>
+          <h2 id="delete-title" class="head">{{ isAsked ? 'Delete everything now?' : 'Delete my data' }}</h2>
+          <p class="say">
+            {{
+              isAsked
+                ? 'Your account, all sign-ins and every report with your name go at once. Nobody can bring them back.'
+                : 'Your account and every report with your name. The app works on without it, and your chats stay on your computer.'
+            }}
+          </p>
+          <p v-if="isAsked && problem" class="problem" role="alert">{{ problem }}</p>
+        </div>
+        <div class="actions">
+          <template v-if="isAsked">
+            <button ref="keep" class="pill" type="button" :disabled="isDeleting" @click="askToDelete(false)">
+              Keep it
+            </button>
+            <button class="pill danger" type="button" :disabled="isDeleting" @click="deleteAll">
+              {{ isDeleting ? 'Deleting…' : 'Delete everything' }}
+            </button>
+          </template>
+          <button v-else ref="ask" class="pill" type="button" @click="askToDelete(true)">Delete my data…</button>
+        </div>
+      </section>
     </template>
 
     <template v-else>
       <section class="tile who tall">
         <NuxtLink class="home" to="/"><span class="mark" aria-hidden="true" />KrakenCode</NuxtLink>
         <div v-if="isSignedOut" class="person">
-          <h1 class="title">Your data.<span>All of it, on one page.</span></h1>
-          <p class="say">Sign in to see what KrakenCode has about you, and take a copy.</p>
+          <template v-if="isDeleted">
+            <h1 class="title" role="status">Deleted.<span>Your account and its reports are gone.</span></h1>
+            <p class="say">
+              The sign-in of your app ended too, so reports that it still sends carry no name. To send none: Settings →
+              Improve KrakenCode.
+            </p>
+          </template>
+          <template v-else>
+            <h1 class="title">Sign in.<span>See all that we have about you.</span></h1>
+            <p class="say">Look at it, take a copy, or delete it. KrakenCode works just the same without an account.</p>
+          </template>
           <div class="actions">
             <button class="pill main" type="button" :disabled="isSigningIn" @click="signIn">
               {{ isSigningIn ? 'Opening Google…' : 'Continue with Google' }}
             </button>
           </div>
+          <p class="say terms">
+            By continuing you accept the <NuxtLink class="link" to="/terms">terms</NuxtLink> and the
+            <NuxtLink class="link" to="/privacy">privacy policy</NuxtLink>.
+          </p>
           <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
         </div>
         <div v-else-if="error && status !== 'pending'" class="person">
@@ -313,6 +383,7 @@ const rows = computed(() => {
       </section>
       <section class="tile field tall"><HairlineFigure name="cloche" /></section>
     </template>
+    <SiteFooter />
   </main>
 </template>
 
@@ -549,6 +620,32 @@ pre {
   align-content: center;
   gap: 20px;
   padding: var(--pad);
+}
+
+.delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px var(--pad);
+  padding: 32px;
+}
+
+.delete .say {
+  max-width: 40em;
+  margin-top: 6px;
+}
+
+.delete .problem {
+  margin-top: 6px;
+}
+
+.danger {
+  color: var(--text-danger);
+}
+
+.terms {
+  font-size: 13px;
 }
 
 .large {

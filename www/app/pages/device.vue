@@ -190,6 +190,10 @@ watch(
             <button class="pill main" type="button" :disabled="signingIn" @click="signInWithGoogle">
               {{ signingIn ? 'Opening Google…' : 'Continue with Google' }}
             </button>
+            <p class="say">
+              By continuing you accept the <NuxtLink class="link" to="/terms">terms</NuxtLink> and the
+              <NuxtLink class="link" to="/privacy">privacy policy</NuxtLink>.
+            </p>
           </template>
         </template>
 

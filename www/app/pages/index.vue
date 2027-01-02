@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { REPOSITORY } from '../site'
 
-const REPOSITORY = 'https://github.com/TheAlphaOnes/kraken'
 const ABOUT =
   'A desktop app where you design your system, hand it to the coding agents you already use, and know what changed.'
 
@@ -93,10 +93,7 @@ const DESK = [
 <template>
   <main class="wall">
     <section class="tile intro">
-      <nav class="nav" aria-label="Website">
-        <a :href="REPOSITORY">GitHub</a>
-        <NuxtLink to="/account">Account</NuxtLink>
-      </nav>
+      <SiteNav is-plain />
       <div class="hello">
         <span class="mark icon" aria-hidden="true" />
         <h1 class="title">
@@ -120,31 +117,28 @@ const DESK = [
     </section>
 
     <section class="tile why">
-      <p class="say large">
-        <b>Writing code is cheap now. Knowing your system is not.</b> You pour ideas into an agent, the app works, and a
-        quiet fear stays: you don't know what you just built. KrakenCode gives you that back.
-      </p>
+      <WordsIn
+        class="large"
+        title="Writing code is cheap now. Knowing your system is not."
+        text="You pour ideas into an agent, the app works, and a quiet fear stays: you don't know what you just built. KrakenCode gives you that back."
+      />
       <img
         class="shot"
         src="/app.webp"
-        width="2400"
-        height="1500"
-        alt="KrakenCode with a chat in which an agent adds Apple Pay to a shop, shows the file it edited and a chart of the tests."
+        width="2560"
+        height="1600"
+        alt="KrakenCode with a chat in which an agent adds Apple Pay to a shop, and beside it the drawing of the plan that it follows."
       />
     </section>
 
     <section v-for="(step, i) in STEPS" :id="i === 0 ? 'how' : undefined" :key="step.figure" class="tile step">
       <HairlineFigure :name="step.figure" />
-      <p class="say">
-        <b>{{ step.title }}</b> {{ step.text }}
-      </p>
+      <WordsIn :title="step.title" :text="step.text" />
     </section>
 
     <section class="tile desk" aria-label="What else is there">
       <ul>
-        <li v-for="item in DESK" :key="item.title" class="say">
-          <b>{{ item.title }}</b> {{ item.text }}
-        </li>
+        <li v-for="item in DESK" :key="item.title"><WordsIn :title="item.title" :text="item.text" /></li>
       </ul>
     </section>
 
@@ -191,15 +185,7 @@ const DESK = [
       </div>
     </section>
 
-    <footer class="tile foot">
-      <span>KrakenCode by TheAlphaOnes</span>
-      <nav aria-label="More">
-        <a :href="REPOSITORY">Source</a>
-        <a :href="`${REPOSITORY}/releases`">Releases</a>
-        <a :href="`${REPOSITORY}/blob/master/LICENSE`">License</a>
-        <NuxtLink to="/account">Your data</NuxtLink>
-      </nav>
-    </footer>
+    <SiteFooter />
   </main>
 </template>
 
@@ -210,18 +196,6 @@ const DESK = [
   flex-direction: column;
   min-height: min(calc(100svh - 2 * var(--gap)), 860px);
   padding: 24px var(--pad) var(--pad);
-}
-
-.nav {
-  display: flex;
-  gap: 20px;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.nav a:hover,
-.foot a:hover {
-  color: var(--text-primary);
 }
 
 .hello {
@@ -289,7 +263,7 @@ const DESK = [
   display: grid;
   justify-items: center;
   gap: var(--pad);
-  padding: calc(var(--pad) * 1.6) var(--pad) 0;
+  padding: calc(var(--pad) * 1.6) var(--pad) var(--pad);
 }
 
 .large {
@@ -304,19 +278,17 @@ const DESK = [
   max-width: 30em;
 }
 
-/* Runs out at the bottom of its tile. */
 .shot {
-  width: min(100%, 1240px);
+  width: min(100%, 1360px);
   height: auto;
-  margin-bottom: -6%;
-  border-radius: 12px 12px 0 0;
+  border-radius: 12px;
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 
 .step {
   grid-column: span 2;
   display: grid;
-  align-content: space-between;
+  align-content: start;
   gap: 8px;
   padding: 20px var(--pad) var(--pad);
   scroll-margin-top: var(--gap);
@@ -413,22 +385,6 @@ const DESK = [
 
 .small {
   font-size: 13px;
-}
-
-.foot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding: 24px var(--pad);
-  color: var(--text-tertiary);
-  font-size: 14px;
-}
-
-.foot nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
 }
 
 @media (max-width: 1000px) {

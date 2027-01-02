@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3'
 import { and, count, desc, eq, gte, max, min, sql } from 'drizzle-orm'
 import { auth } from '~~/lib/auth'
-import { account, deviceCode, session } from '~~/server/database/auth-schema'
+import { account, deviceCode, session, user } from '~~/server/database/auth-schema'
 import { db } from '~~/server/database/client'
 import { crashReport, performanceReport, usageEvent } from '~~/server/database/schema'
 
@@ -58,6 +58,15 @@ export async function accountOf({ user, session: current }: Found) {
     })),
     approvalCodes: codes[0]?.count ?? 0,
   }
+}
+
+/** Deletes all of it, or nothing. The sessions and the Google login go with the user. */
+export async function forget(userId: string) {
+  await db.transaction(async (all) => {
+    for (const table of Object.values(KINDS)) await all.delete(table).where(eq(table.userId, userId))
+    await all.delete(deviceCode).where(eq(deviceCode.userId, userId))
+    await all.delete(user).where(eq(user.id, userId))
+  })
 }
 
 /** The reports of each kind, the newest first. Without the id of the user, which stands above them. */
