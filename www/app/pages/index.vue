@@ -112,7 +112,7 @@ const DESK = [
     <section class="tile sea">
       <HairlineFigure name="kraken" loops />
       <p class="say caption">
-        <b>One arm for every agent.</b> Claude, Codex and the others you already use, in one window.
+        <b>One arm for every agent.</b> Claude, Codex and the others you already use, held in one window.
       </p>
     </section>
 

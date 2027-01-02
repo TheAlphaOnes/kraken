@@ -43,6 +43,7 @@ const SITE = [
   { name: 'Better Auth', href: 'https://better-auth.com', use: 'Signing in', license: 'MIT' },
   { name: 'Drizzle', href: 'https://orm.drizzle.team', use: 'The database', license: 'Apache 2.0' },
 ]
+const ALL = [...APP, ...SITE]
 </script>
 
 <template>
@@ -53,7 +54,7 @@ const SITE = [
     figure="ledger"
     :date="LEGAL_DATE"
   >
-    <h2>In the app</h2>
+    <h2>What it is built from</h2>
     <div class="table">
       <table>
         <thead>
@@ -64,29 +65,7 @@ const SITE = [
           </tr>
         </thead>
         <tbody>
-          <tr v-for="one in APP" :key="one.name">
-            <th>
-              <a :href="one.href">{{ one.name }}</a>
-            </th>
-            <td>{{ one.use }}</td>
-            <td>{{ one.license }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h2>On this website</h2>
-    <div class="table">
-      <table>
-        <thead>
-          <tr>
-            <th>What</th>
-            <th>For</th>
-            <th>License</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="one in SITE" :key="one.name">
+          <tr v-for="one in ALL" :key="one.name">
             <th>
               <a :href="one.href">{{ one.name }}</a>
             </th>
