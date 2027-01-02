@@ -14,20 +14,20 @@
   --bg-root: #020106;
   --bg-panel: #0a0812;
   /* Menus and dialogs. Lighter than a panel, so that they need no outline. */
-  --bg-raised: #13101d;
+  --bg-raised: #1a1626;
   --bg-scrim: rgba(4, 5, 12, 0.5);
   --bg-hover: #beb6ff0f;
   --bg-selected: #beb6ff1f;
 
   --text-primary: #ece9f7;
   --text-secondary: #a7a2c2;
-  --text-tertiary: #807b9b;
+  --text-tertiary: #928dad;
 
   --border-default: #beb6ff17;
   --border-strong: #beb6ff47;
 
   /* Soft, so that it guides and does not frame. */
-  --focus-ring: color-mix(in srgb, var(--accent) 45%, transparent);
+  --focus-ring: color-mix(in srgb, var(--accent-text) 60%, transparent);
 
   --accent: #bd195d;
   --accent-hover: #c81c63;
