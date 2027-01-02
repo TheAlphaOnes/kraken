@@ -91,7 +91,8 @@ async function checkCode(raw: string) {
   const data = result.data as { client_id?: string; scope?: string; status?: string } | null
   isChecking.value = false
   if (result.error || !data?.client_id) {
-    checkProblem.value = 'This code is not valid, has expired, or is for another sign-in. Check the code in KrakenCode and try again.'
+    checkProblem.value =
+      'This code is not valid, has expired, or is for another sign-in. Check the code in KrakenCode and try again.'
     return
   }
   if (data.client_id !== APP_CLIENT_ID) {
@@ -147,109 +148,26 @@ watch(
 </script>
 
 <template>
-  <main>
-    <p class="mark">KrakenCode</p>
-
-    <template v-if="decision === 'approved'">
-      <h1>You're signed in</h1>
-      <p class="about">KrakenCode is signed in on your device. You can close this tab and go back to the app.</p>
-    </template>
-
-    <template v-else-if="decision === 'denied'">
-      <h1>Request denied</h1>
-      <p class="about">KrakenCode was not signed in. You can close this tab.</p>
-    </template>
-
-    <template v-else-if="!session?.user">
-      <h1>Approve KrakenCode</h1>
-      <p class="about">Sign in with Google, then approve the code shown in the KrakenCode app.</p>
-
-      <form v-if="!codeInQuery" class="enter" @submit.prevent="submitCode">
-        <label class="label" for="code">Code shown in KrakenCode</label>
-        <div class="row">
-          <input
-            id="code"
-            v-model="typedCode"
-            class="field"
-            name="code"
-            type="text"
-            placeholder="ABCD-EFGH"
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-          />
-          <button class="primary" type="submit" :disabled="cleanTyped.length < 4">Continue</button>
-        </div>
-      </form>
-
-      <template v-else>
-        <p class="code">{{ shownCode(codeInQuery) }}</p>
-        <p v-if="signInProblem" class="problem" role="alert">{{ signInProblem }}</p>
-        <button class="primary" type="button" :disabled="signingIn" @click="signInWithGoogle">
-          {{ signingIn ? 'Opening Google…' : 'Continue with Google' }}
-        </button>
-      </template>
-    </template>
-
-    <template v-else>
-      <h1>Approve KrakenCode</h1>
-      <p class="signed">
-        Signed in as <strong>{{ session.user.name }}</strong><span v-if="session.user.email"> · {{ session.user.email }}</span>
-      </p>
-
-      <form v-if="!codeInQuery" class="enter" @submit.prevent="submitCode">
-        <label class="label" for="code">Code shown in KrakenCode</label>
-        <div class="row">
-          <input
-            id="code"
-            v-model="typedCode"
-            class="field"
-            name="code"
-            type="text"
-            placeholder="ABCD-EFGH"
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-          />
-          <button class="primary" type="submit" :disabled="cleanTyped.length < 4">Continue</button>
-        </div>
-      </form>
-
-      <template v-else>
-        <p v-if="isChecking" class="about" role="status">Checking the code…</p>
-
-        <template v-else-if="details">
-          <p class="lead">
-            <strong>{{ appName }}</strong> on another device wants to sign in to your account.
-          </p>
-          <p class="code">{{ shownCode(details.userCode) }}</p>
-          <p class="hint">Check that this code is the one showing in KrakenCode on your computer.</p>
-
-          <div v-if="scopeWords.length" class="access">
-            <p class="label">It will get</p>
-            <ul>
-              <li v-for="word in scopeWords" :key="word">{{ word }}</li>
-            </ul>
-          </div>
-
-          <p class="warn">
-            Only approve if this code is in KrakenCode right now on a device you have. Never approve a code someone
-            sent you.
-          </p>
-          <p v-if="decideProblem" class="problem" role="alert">{{ decideProblem }}</p>
-
-          <div class="actions">
-            <button class="primary" type="button" :disabled="deciding" @click="decide('approve')">
-              {{ deciding ? 'Working…' : 'Approve' }}
-            </button>
-            <button class="quiet" type="button" :disabled="deciding" @click="decide('deny')">Deny</button>
-          </div>
+  <main class="wall">
+    <section class="tile words">
+      <p class="home"><span class="mark" aria-hidden="true" />KrakenCode</p>
+      <div class="step">
+        <template v-if="decision === 'approved'">
+          <h1>You're signed in</h1>
+          <p class="about">KrakenCode is signed in on your device. You can close this tab and go back to the app.</p>
         </template>
 
-        <template v-else>
-          <p v-if="checkProblem" class="problem" role="alert">{{ checkProblem }}</p>
-          <form class="enter" @submit.prevent="submitCode">
-            <label class="label" for="code">Try another code</label>
+        <template v-else-if="decision === 'denied'">
+          <h1>Request denied</h1>
+          <p class="about">KrakenCode was not signed in. You can close this tab.</p>
+        </template>
+
+        <template v-else-if="!session?.user">
+          <h1>Approve KrakenCode</h1>
+          <p class="about">Sign in with Google, then approve the code shown in the KrakenCode app.</p>
+
+          <form v-if="!codeInQuery" class="enter" @submit.prevent="submitCode">
+            <label class="label" for="code">Code shown in KrakenCode</label>
             <div class="row">
               <input
                 id="code"
@@ -262,126 +180,200 @@ watch(
                 autocapitalize="characters"
                 spellcheck="false"
               />
-              <button class="primary" type="submit" :disabled="cleanTyped.length < 4">Continue</button>
+              <button class="pill main" type="submit" :disabled="cleanTyped.length < 4">Continue</button>
             </div>
           </form>
+
+          <template v-else>
+            <p class="code">{{ shownCode(codeInQuery) }}</p>
+            <p v-if="signInProblem" class="problem" role="alert">{{ signInProblem }}</p>
+            <button class="pill main" type="button" :disabled="signingIn" @click="signInWithGoogle">
+              {{ signingIn ? 'Opening Google…' : 'Continue with Google' }}
+            </button>
+          </template>
         </template>
-      </template>
-    </template>
+
+        <template v-else>
+          <h1>Approve KrakenCode</h1>
+          <p class="signed">
+            Signed in as <strong>{{ session.user.name }}</strong><span v-if="session.user.email">
+              · {{ session.user.email }}</span
+            >
+          </p>
+
+          <form v-if="!codeInQuery" class="enter" @submit.prevent="submitCode">
+            <label class="label" for="code">Code shown in KrakenCode</label>
+            <div class="row">
+              <input
+                id="code"
+                v-model="typedCode"
+                class="field"
+                name="code"
+                type="text"
+                placeholder="ABCD-EFGH"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+              />
+              <button class="pill main" type="submit" :disabled="cleanTyped.length < 4">Continue</button>
+            </div>
+          </form>
+
+          <template v-else>
+            <p v-if="isChecking" class="about" role="status">Checking the code…</p>
+
+            <template v-else-if="details">
+              <p class="lead">
+                <strong>{{ appName }}</strong> on another device wants to sign in to your account.
+              </p>
+              <p class="code">{{ shownCode(details.userCode) }}</p>
+              <p class="hint">Check that this code is the one showing in KrakenCode on your computer.</p>
+
+              <div v-if="scopeWords.length" class="access">
+                <p class="label">It will get</p>
+                <ul>
+                  <li v-for="word in scopeWords" :key="word">{{ word }}</li>
+                </ul>
+              </div>
+
+              <p class="warn">
+                Only approve if this code is in KrakenCode right now on a device you have. Never approve a code someone
+                sent you.
+              </p>
+              <p v-if="decideProblem" class="problem" role="alert">{{ decideProblem }}</p>
+
+              <div class="actions">
+                <button class="pill main" type="button" :disabled="deciding" @click="decide('approve')">
+                  {{ deciding ? 'Working…' : 'Approve' }}
+                </button>
+                <button class="pill" type="button" :disabled="deciding" @click="decide('deny')">Deny</button>
+              </div>
+            </template>
+
+            <template v-else>
+              <p v-if="checkProblem" class="problem" role="alert">{{ checkProblem }}</p>
+              <form class="enter" @submit.prevent="submitCode">
+                <label class="label" for="code">Try another code</label>
+                <div class="row">
+                  <input
+                    id="code"
+                    v-model="typedCode"
+                    class="field"
+                    name="code"
+                    type="text"
+                    placeholder="ABCD-EFGH"
+                    autocomplete="off"
+                    autocapitalize="characters"
+                    spellcheck="false"
+                  />
+                  <button class="pill main" type="submit" :disabled="cleanTyped.length < 4">Continue</button>
+                </div>
+              </form>
+            </template>
+          </template>
+        </template>
+      </div>
+    </section>
+    <section class="tile view"><HairlineFigure name="dock" :landed="decision === 'approved'" /></section>
   </main>
 </template>
 
 <style scoped>
-main {
-  min-height: 100dvh;
-  max-width: 560px;
-  margin: 0 auto;
-  padding: 32px;
+.words {
+  grid-column: span 3;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  gap: 16px;
+  min-height: calc(100svh - 2 * var(--gap));
+  padding: 24px var(--pad) var(--pad);
 }
 
-.mark {
-  margin: 0;
+.view {
+  grid-column: span 3;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.view .figure {
+  max-width: 640px;
+}
+
+.home {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  color: var(--text-secondary);
   font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--muted);
 }
 
-.mark::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
+.step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+  margin-block: auto;
+  padding-block: 32px;
 }
 
 h1 {
-  margin: 0;
-  font-size: clamp(28px, 5vw, 38px);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  font-weight: 650;
+  font-size: clamp(28px, 2.9vw, 42px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
 }
 
 .about,
 .signed,
 .lead {
-  margin: 0;
-  max-width: 46ch;
-  font-size: 16px;
-  line-height: 1.55;
-  color: var(--muted);
+  max-width: 44ch;
+  color: var(--text-secondary);
 }
 
 .signed strong,
 .lead strong {
-  color: var(--text);
-  font-weight: 600;
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
+/* The same letters stand in the app, so they are the largest thing here. */
 .code {
-  margin: 4px 0;
-  padding: 10px 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--raised);
-  color: var(--text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 26px;
-  letter-spacing: 0.14em;
+  font-family: var(--font-mono);
+  font-size: clamp(34px, 4vw, 56px);
+  letter-spacing: 0.06em;
+  line-height: 1.2;
 }
 
-.hint {
-  margin: 0;
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.warn {
-  margin: 0;
+.hint,
+.access,
+.warn,
+.label,
+.problem {
   max-width: 48ch;
   font-size: 14px;
-  line-height: 1.5;
-  color: var(--warning);
 }
 
-.access {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.hint,
+.access ul {
+  color: var(--text-secondary);
 }
 
 .label {
-  margin: 0;
-  font-size: 13px;
-  color: var(--faint);
+  color: var(--text-tertiary);
 }
 
-.access ul {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--muted);
+.warn {
+  color: var(--text-warning);
 }
 
 .enter {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 8px;
   width: 100%;
-  max-width: 360px;
+  max-width: 380px;
 }
 
-.row {
+.row,
+.actions {
   display: flex;
   gap: 8px;
 }
@@ -389,95 +381,33 @@ h1 {
 .field {
   flex: 1;
   min-width: 0;
-  height: 40px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--raised);
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-  letter-spacing: 0.08em;
+  height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 21px;
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font: 500 15px var(--font-mono);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
 .field::placeholder {
-  color: var(--faint);
-  letter-spacing: 0.08em;
+  color: var(--text-tertiary);
 }
 
-.field:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
-}
+@media (max-width: 1000px) {
+  .words,
+  .view {
+    grid-column: span 6;
+  }
 
-.primary {
-  height: 40px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 140ms ease;
-}
+  .words {
+    min-height: 0;
+  }
 
-.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-}
-
-.primary:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
-}
-
-.primary:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.quiet {
-  height: 40px;
-  padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 15px;
-  cursor: pointer;
-  transition:
-    color 140ms ease,
-    border-color 140ms ease;
-}
-
-.quiet:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--border-strong);
-}
-
-.quiet:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
-}
-
-.quiet:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.problem {
-  margin: 0;
-  font-size: 14px;
-  color: var(--danger);
+  .view .figure {
+    max-width: 420px;
+  }
 }
 </style>

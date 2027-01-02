@@ -1,6 +1,6 @@
 # Website and team server
 
-Nuxt 4 app. The public website will be built here. It serves the accounts of the website and of the KrakenCode app with Better Auth (Google sign-in only), and keeps the reports that the app sends for improvements.
+Nuxt 4 app: the public website with the landing page, the account page and the page that approves the app. It serves the accounts of the website and of the KrakenCode app with Better Auth (Google sign-in only), and keeps the reports that the app sends for improvements.
 
 ## Run
 
@@ -15,12 +15,19 @@ pnpm start                      # node --env-file-if-exists=.env .output/server/
 
 `www/.env` is not committed. `DATABASE_URL` is the direct connection, used by migrations; `DATABASE_URL_POOLED` is used at runtime when set, else `DATABASE_URL`.
 
+## Pages and figures
+
+- `app/app.vue` has the colors of the Kraken theme and the tiles that all pages use.
+- `app/pages/index.vue` is the landing page. Its downloads come from `GET /api/release`, which asks GitHub for the newest release and keeps the answer for ten minutes.
+- `app/figures/` has the line figures, and `app/components/HairlineFigure.vue` shows one. `kernel.js` is the engine of [Hairline](https://github.com/lucasmarkes/hairline) (MIT, `public/licenses/hairline.txt`), unchanged: never edit or format it.
+- `GET /api/account` gives the signed-in user what we hold about them (the newest 50 reports of each kind), and `GET /api/account/export` gives all of it as a file. Both read through `server/utils/holdings.ts`. A new table or column with data of a user must go in there. Tokens are only named, never sent.
+
 ## Accounts (Better Auth)
 
 - `lib/auth.ts` is the Better Auth config: Drizzle ORM on Postgres and Google, the only way to sign in (no email and password). `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` come from the environment; `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are required.
 - `server/api/auth/[...all].ts` mounts every Better Auth route under `/api/auth`.
 - `lib/auth-client.ts` is the Vue client for pages (`signIn`, `signOut`, `useSession`, and `device` for the device authorization plugin).
-- `app/pages/index.vue` is the home page: one button, Continue with Google, then who is signed in with Sign out. A failed or cancelled sign-in comes back to `/?error=...` and says so there.
+- `app/pages/account.vue` is `/account`: Continue with Google, then everything that we hold about the user, with a download and Sign out. A failed or cancelled sign-in comes back there with `?error=...` and says so.
 - `app/pages/device.vue` is `/device`, where the KrakenCode app is approved: the user signs in with Google, checks the code shown in the app, and chooses Approve or Deny.
 - `server/database/client.ts` holds the one `pg` pool and the Drizzle client. Auth tables live in `server/database/auth-schema.ts`, app tables in `server/database/schema.ts`, and the SQL migrations in `drizzle/`.
 
