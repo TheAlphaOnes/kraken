@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { EMAIL, LEGAL_DATE, REPOSITORY } from '../site'
+import { EMAIL, LEGAL_DATE, REPOSITORY, TAOHQ } from '../site'
 </script>
 
 <template>
@@ -12,7 +12,7 @@ import { EMAIL, LEGAL_DATE, REPOSITORY } from '../site'
   >
     <h2>Who we are</h2>
     <p>
-      KrakenCode is made by TheAlphaOnes (taohq) in India. This page is about the app and the website kraken.taohq.org.
+      KrakenCode is made by <a :href="TAOHQ">taohq</a> in India. This page is about the app and the website kraken.taohq.org.
       For anything about your data, write to <a :href="`mailto:${EMAIL}`">{{ EMAIL }}</a>.
     </p>
 

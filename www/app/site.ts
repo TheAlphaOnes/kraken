@@ -1,5 +1,6 @@
 /** What the pages of the website share: where to write, what there is, and when the legal pages last changed. */
 export const REPOSITORY = 'https://github.com/TheAlphaOnes/kraken'
+export const TAOHQ = 'https://taohq.org'
 export const EMAIL = 'taohq.org@gmail.com'
 export const LEGAL_DATE = 'January 2, 2027'
 

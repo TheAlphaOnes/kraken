@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { LEGAL, REPOSITORY } from '../site'
+import { LEGAL, REPOSITORY, TAOHQ } from '../site'
 </script>
 
 <template>
   <footer class="tile foot">
-    <span>KrakenCode by TheAlphaOnes</span>
+    <span>KrakenCode by <a :href="TAOHQ">taohq</a></span>
     <nav aria-label="More">
       <NuxtLink to="/docs">Docs</NuxtLink>
       <NuxtLink v-for="page in LEGAL" :key="page.to" :to="page.to">{{ page.label }}</NuxtLink>
       <NuxtLink to="/account">Your data</NuxtLink>
-      <a :href="REPOSITORY">Source</a>
+      <a :href="REPOSITORY">GitHub</a>
       <a :href="`${REPOSITORY}/releases`">Releases</a>
     </nav>
   </footer>

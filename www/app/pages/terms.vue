@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { EMAIL, LEGAL_DATE, REPOSITORY } from '../site'
+import { EMAIL, LEGAL_DATE, REPOSITORY, TAOHQ } from '../site'
 </script>
 
 <template>
@@ -13,7 +13,7 @@ import { EMAIL, LEGAL_DATE, REPOSITORY } from '../site'
     <h2>The agreement</h2>
     <p>
       By using KrakenCode, this website or an account here, you accept these terms. If you don't, please don't use them.
-      KrakenCode is made by TheAlphaOnes (taohq) in India.
+      KrakenCode is made by <a :href="TAOHQ">taohq</a> in India.
     </p>
 
     <h2>What you may do</h2>
