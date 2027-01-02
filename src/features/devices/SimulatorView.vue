@@ -40,7 +40,9 @@ const items = computed(() =>
     id: device.id,
     title: device.name,
     group: hasBoth.value ? (device.platform === "ios" ? "iOS" : "Android") : undefined,
-    detail: busyOf(device.id) ?? (device.isOn ? `${device.system} · On` : device.system),
+    detail:
+      busyOf(device.id) ??
+      [device.model !== device.name && device.model, device.system, device.isOn && "On"].filter(Boolean).join(" · "),
   })),
 );
 

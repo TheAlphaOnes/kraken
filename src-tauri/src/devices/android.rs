@@ -306,7 +306,7 @@ impl Sdk {
                     None => self.level_of(&name).and_then(release_of).map(str::to_owned),
                 };
                 let system = release.map_or_else(|| "Android".to_owned(), |release| format!("Android {release}"));
-                Device { id: format!("avd:{name}"), name, system, platform: Platform::Android, is_on: on.is_some() }
+                Device { id: format!("avd:{name}"), name, model: None, system, platform: Platform::Android, is_on: on.is_some() }
             })
             .collect();
         devices.sort_by(|a, b| (b.is_on, &a.name).cmp(&(a.is_on, &b.name)));

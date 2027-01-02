@@ -4,6 +4,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export interface Device {
   id: string;
   name: string;
+  /** Such as "iPhone 17 Pro". An emulator has none. */
+  model: string | null;
   /** Such as "iOS 26.5" or "Android 16". */
   system: string;
   platform: "ios" | "android";

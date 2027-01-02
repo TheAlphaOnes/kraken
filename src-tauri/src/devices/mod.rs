@@ -42,6 +42,8 @@ pub enum Found {
 pub struct Device {
     id: String,
     name: String,
+    /// Such as "iPhone 17 Pro". An emulator has none.
+    model: Option<String>,
     /// Such as "iOS 26.5" or "Android 16".
     system: String,
     platform: Platform,
@@ -77,10 +79,12 @@ struct Listed {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ListedDevice {
     udid: String,
     name: String,
     state: String,
+    device_type_identifier: Option<String>,
 }
 
 /// The chosen Xcode, or the usual one when only the command line tools are chosen, because those have no simulators.
@@ -121,9 +125,10 @@ fn read_list(text: &str) -> Result<Vec<Device>, String> {
         .into_iter()
         .filter_map(|(runtime, devices)| Some((system_of(&runtime)?, devices)))
         .flat_map(|(system, devices)| {
-            devices.into_iter().map(move |ListedDevice { udid, name, state }| Device {
+            devices.into_iter().map(move |ListedDevice { udid, name, state, device_type_identifier }| Device {
                 id: udid,
                 name,
+                model: device_type_identifier.as_deref().and_then(model_of),
                 system: system.clone(),
                 platform: Platform::Ios,
                 is_on: state == "Booted",
@@ -138,6 +143,12 @@ fn read_list(text: &str) -> Result<Vec<Device>, String> {
 fn system_of(runtime: &str) -> Option<String> {
     let version = runtime.rsplit('.').next()?.strip_prefix("iOS-")?;
     Some(format!("iOS {}", version.replace('-', ".")))
+}
+
+/// "iPhone 17 Pro" from `com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro`.
+fn model_of(kind: &str) -> Option<String> {
+    let model = kind.strip_prefix("com.apple.CoreSimulator.SimDeviceType.")?;
+    Some(model.replace('-', " "))
 }
 
 /// It becomes an argument and a part of an address.
@@ -383,6 +394,12 @@ mod tests {
     }
 
     #[test]
+    fn names_the_model_of_a_simulator() {
+        assert_eq!(model_of("com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro").as_deref(), Some("iPhone 17 Pro"));
+        assert_eq!(model_of("iPhone-17-Pro"), None);
+    }
+
+    #[test]
     fn finds_the_type_of_a_simulator() {
         let list = r#"{"devicetypes":[{"identifier":"t.iPad","bundlePath":"/x/iPad"},{"identifier":"t.SE","bundlePath":"/x/SE"}],
             "devices":{"iOS-26-5":[{"udid":"a","deviceTypeIdentifier":"t.SE"}]}}"#;
@@ -433,7 +450,7 @@ mod tests {
 
     #[test]
     fn one_platform_does_not_hide_the_other() {
-        let one = || Device { id: "a".into(), name: "a".into(), system: "iOS 1".into(), platform: Platform::Ios, is_on: false };
+        let one = || Device { id: "a".into(), name: "a".into(), model: None, system: "iOS 1".into(), platform: Platform::Ios, is_on: false };
         let Ok(Found::Devices { devices, problems }) = both(Some(Ok(vec![one()])), Some(Err("adb hangs.".to_owned()))) else {
             panic!("expected devices");
         };
