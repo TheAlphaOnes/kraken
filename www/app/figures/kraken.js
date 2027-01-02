@@ -1,8 +1,10 @@
 import { HL } from './kernel'
+import { MARKS } from '../components/marks'
 /**
- * Kraken: the head of the mark rises out of black water among eight arms, one for each agent. The arms near the
- * pointer lean to it, the nearest uncurls and takes the bright stroke, and the head turns to look. At rest the eyes
- * are the bright mark. It sways a little, so its loop never ends while it can be seen. The slider is the reach.
+ * Kraken: the head of the mark rises out of black water among eight arms, one for each agent, each holding its
+ * harness mark at its tip. The arms near the pointer lean to it, the nearest uncurls and takes the bright stroke,
+ * and the head turns to look. At rest the eyes are the bright mark. It sways a little, so its loop never ends
+ * while it can be seen. The slider is the reach.
  */
 const {
   Cam,
@@ -31,15 +33,19 @@ const S = 1.34,
   PER = 4
 /** Where each arm leaves the water, how long and thick it is, how it curls, and whose it is. */
 const ARMS = [
-  { x: -62, y: -14, len: 118, r: 7.4, curl: 4.6, to: 205, who: 'Claude' },
-  { x: -18, y: -66, len: 126, r: 7.6, curl: 4.9, to: 285, who: 'Codex' },
-  { x: -50, y: 44, len: 92, r: 6.6, curl: 4.4, to: 140, who: 'OpenCode' },
-  { x: 48, y: -54, len: 96, r: 6.8, curl: 4.7, to: 320, who: 'Antigravity' },
-  { x: -4, y: 74, len: 74, r: 6, curl: 4.2, to: 100, who: 'Cursor' },
-  { x: 78, y: -6, len: 70, r: 6, curl: 4.3, to: 350, who: 'Grok Build' },
-  { x: 40, y: 70, len: 50, r: 5.2, curl: 3.9, to: 70, who: 'Sarvam Code' },
-  { x: 74, y: 44, len: 42, r: 4.6, curl: 3.6, to: 20, who: 'your own' },
+  { x: -62, y: -14, len: 118, r: 7.4, curl: 4.6, to: 205, who: 'Claude', key: 'claude' },
+  { x: -18, y: -66, len: 126, r: 7.6, curl: 4.9, to: 285, who: 'Codex', key: 'codex' },
+  { x: -50, y: 44, len: 92, r: 6.6, curl: 4.4, to: 140, who: 'OpenCode', key: 'opencode' },
+  { x: 48, y: -54, len: 96, r: 6.8, curl: 4.7, to: 320, who: 'Antigravity', key: 'antigravity' },
+  { x: -4, y: 74, len: 74, r: 6, curl: 4.2, to: 100, who: 'Cursor', key: 'cursor' },
+  { x: 78, y: -6, len: 70, r: 6, curl: 4.3, to: 350, who: 'Grok Build', key: 'grok' },
+  { x: 40, y: 70, len: 50, r: 5.2, curl: 3.9, to: 70, who: 'Sarvam Code', key: 'sarvam' },
+  { x: 74, y: 44, len: 42, r: 4.6, curl: 3.6, to: 20, who: 'your own', key: 'own' },
 ]
+/** The mark of an arm that is not a harness: a small diamond. */
+const OWN = { box: '-8 -8 16 16', path: 'M0 -6.5 5.2 0 0 6.5 -5.2 0Z' }
+/** Radius of the disc each arm holds at its tip, in viewBox units. */
+const DISC = 11
 /** The head: how wide it is at each height. A neck, then the bulb, which is longer below its middle than above. */
 const TOP = 88,
   MID = 54
@@ -114,6 +120,13 @@ function mount({ stage, svg, read }, value) {
       piece.cups = [0, 1].map(() => mk('circle', { r: 1, class: 'dot m' }, part.g))
       part.pieces.push(piece)
     }
+    // The harness mark the arm holds at its tip, in a small disc that follows the tip.
+    const mark = MARKS[part.key] || OWN
+    part.badge = mk('g', {}, part.g)
+    part.disc = mk('ellipse', { rx: DISC, ry: DISC, class: 'sil' }, part.badge)
+    const mw = r2(DISC * 1.18)
+    const markSvg = mk('svg', { x: r2(-mw / 2), y: r2(-mw / 2), width: mw, height: mw, viewBox: mark.box }, part.badge)
+    part.mark = mk('path', { d: mark.path, class: 'dot m', 'fill-rule': 'evenodd' }, markSvg)
   }
   head.neck = mk('path', { class: 'sil' }, head.g)
   head.bulb = mk('path', { class: 'sil' }, head.g)
@@ -177,6 +190,8 @@ function mount({ stage, svg, read }, value) {
           .join(''),
       )
     }
+    const tip = at[N]
+    arm.badge.setAttribute('transform', `translate(${r2(tip[0])} ${r2(tip[1])})`)
   }
 
   function drawHead(now) {
@@ -264,6 +279,9 @@ function mount({ stage, svg, read }, value) {
       arm.ly.t = (dy / far) * lean
       arm.curl.t = arm.i === act ? 1 : ARMS[arm.i].curl
       for (const piece of arm.pieces) piece.sides.classList.toggle('hi', arm.i === act)
+      arm.disc.classList.toggle('hi', arm.i === act)
+      arm.disc.classList.toggle('sil', arm.i !== act)
+      arm.mark.classList.toggle('m', arm.i !== act)
     }
     head.yaw.t = over ? clamp((200 - over[0]) / 7, -24, 24) : 0
     head.lean.t = over ? clamp((over[0] - 200) / 1600, -0.1, 0.1) : 0
@@ -300,7 +318,7 @@ function mount({ stage, svg, read }, value) {
 export default {
   name: 'kraken',
   means:
-    'A kraken rises from black water, one arm for each agent: the arm nearest the pointer uncurls and reaches for it.',
+    'A kraken rises from black water, one arm for each agent, each holding its mark: the arm nearest the pointer uncurls and reaches for it.',
   rules: [1, 3, 5, 9],
   range: [0.4, 0.8, 1.2],
   tour: [[70, 110], [250, 60], [330, 190], [150, 230], null],
