@@ -42,7 +42,8 @@ async function color() {
   const [nextCode, nextLanguage] = [code, language];
   if (!nextLanguage || (lines.value && coloredCode.value === nextCode)) return;
   try {
-    const colored = await (isOpen ? highlightGrowing : highlight)(nextCode, nextLanguage.toLowerCase(), true);
+    const name = nextLanguage.toLowerCase();
+    const colored = await (isOpen ? highlightGrowing(nextCode, name) : highlight(nextCode, name, true));
     if (language !== nextLanguage || !code.startsWith(nextCode)) return;
     lines.value = colored;
     coloredCode.value = nextCode;

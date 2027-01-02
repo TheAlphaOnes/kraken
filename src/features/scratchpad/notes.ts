@@ -11,13 +11,27 @@ import { krakenOf } from "../project/kraken-api";
 
 const NOTES = "scratchpad";
 
+/** Its width is a part of the width of the notes, in percent, so that it also fits a narrow sidebar. */
+const Picture = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      width: {
+        default: null,
+        parseHTML: (element) => Number(element.dataset.width) || null,
+        renderHTML: ({ width }) => (width ? { "data-width": width, style: `width: ${width}%` } : {}),
+      },
+    };
+  },
+});
+
 /** What notes can hold. */
 export const NOTE_EXTENSIONS = [
   StarterKit.configure({ link: { openOnClick: false } }),
   TaskList,
   TaskItem.configure({ nested: true }),
   TableKit,
-  Image.configure({ allowBase64: true }),
+  Picture.configure({ allowBase64: true }),
 ];
 
 /** The scratchpads that are open, by project. Each has newer notes than its file. */
@@ -160,7 +174,7 @@ function toMarkdown(node: JSONContent): string {
     case "horizontalRule":
       return "---";
     case "image":
-      return "(a picture)";
+      return node.attrs?.alt ? `(a picture: ${node.attrs.alt})` : "(a picture)";
     case "table": {
       const rows = (node.content ?? []).map((row) => {
         const cells = (row.content ?? []).map((cell) => blocks(cell).replace(/\n+/g, " ").replace(/\|/g, "\\|"));

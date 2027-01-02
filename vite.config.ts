@@ -11,6 +11,9 @@ export default defineConfig(() => ({
   // Ships uncompiled .vue files, which the dependency optimizer cannot read.
   optimizeDeps: { exclude: ["@opendrawjs/nuxt"] },
 
+  // A worker that loads its languages when they are used needs more than one file.
+  worker: { format: "es" },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

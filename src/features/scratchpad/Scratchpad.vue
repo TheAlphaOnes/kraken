@@ -5,6 +5,7 @@ import { Placeholder } from "@tiptap/extensions";
 import { Selection } from "@tiptap/pm/state";
 import Suggestion from "@tiptap/suggestion";
 import { Editor, EditorContent } from "@tiptap/vue-3";
+import { readDroppedPicture, useFileDrop } from "../../lib/file-drop";
 import { beforeLeaving } from "../../lib/leaving";
 import SuggestionMenu from "../../ui/suggestions/SuggestionMenu.vue";
 import { useSuggestionMenu } from "../../ui/suggestions/use-suggestion-menu";
@@ -16,6 +17,8 @@ import VoiceProblem from "../voice/VoiceProblem.vue";
 import { isBusy, useVoiceStore } from "../voice/voice-store";
 import { blockCommands } from "./commands";
 import { NOTE_EXTENSIONS, addWords, loadNotes, register, saveNotes } from "./notes";
+import PictureTools from "./PictureTools.vue";
+import { readPicture, type NotePicture } from "./pictures";
 import TableTools from "./TableTools.vue";
 
 /** Give it a key per project. Each one has its own notes. */
@@ -28,6 +31,8 @@ const menuId = useId();
 const picker = useTemplateRef<HTMLInputElement>("picker");
 const area = useTemplateRef<HTMLElement>("area");
 const problem = shallowRef<string | null>(null);
+/** Apart, because notes that are saved do not solve it. It goes with the next picture. */
+const pictureProblem = shallowRef<string | null>(null);
 const editor = shallowRef<Editor>();
 const { items, activeIndex, isOpen, query, place, choose, optionsFor } = useSuggestionMenu();
 
@@ -96,25 +101,40 @@ async function store() {
   }
 }
 
-function addPictures(files: FileList | null | undefined): boolean {
+/** Puts them at the cursor, or at `at`, in the order that they came in. */
+async function addPictures(reading: Promise<NotePicture>[], at?: number) {
+  const read = await Promise.allSettled(reading);
+  const failed = read.find((result) => result.status === "rejected");
+  pictureProblem.value = failed ? (failed.reason as Error).message : null;
+  const pictures = read.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+  const current = editor.value;
+  if (!current || pictures.length === 0) return;
+  // After a picture that is chosen, and not in its place.
+  const place = Math.min(at ?? current.state.selection.to, current.state.doc.content.size);
+  const content = pictures.map((attrs) => ({ type: "image", attrs }));
+  current.chain().focus().insertContentAt(place, content).scrollIntoView().run();
+}
+
+function addFiles(files: FileList | null | undefined): boolean {
   const pictures = Array.from(files ?? []).filter(({ type }) => type.startsWith("image/"));
-  for (const picture of pictures) {
-    const reader = new FileReader();
-    reader.onload = () =>
-      editor.value
-        ?.chain()
-        .focus()
-        .setImage({ src: String(reader.result) })
-        .run();
-    reader.onerror = () => (problem.value = `Could not read “${picture.name}”.`);
-    reader.readAsDataURL(picture);
-  }
+  if (pictures.length > 0) void addPictures(pictures.map(readPicture));
   return pictures.length > 0;
 }
 
+async function readPath(path: string): Promise<NotePicture> {
+  const file = await readDroppedPicture(path);
+  if (!file) throw new Error(`“${path.split(/[\\/]/).pop()}” is not a picture that the notes can show.`);
+  return readPicture(file);
+}
+
+const root = useTemplateRef<HTMLElement>("root");
+const { isOver } = useFileDrop(root, (paths, { x, y }) => {
+  if (isShown) void addPictures(paths.map(readPath), editor.value?.view.posAtCoords({ left: x, top: y })?.pos);
+});
+
 function pickPictures(event: Event) {
   const input = event.target as HTMLInputElement;
-  addPictures(input.files);
+  addFiles(input.files);
   input.value = ""; // The same picture can be picked again.
 }
 
@@ -150,7 +170,7 @@ onMounted(async () => {
     onFocus: () => void (hadFocus = true),
     editorProps: {
       attributes: { class: "notes", "aria-label": "Scratchpad", "aria-multiline": "true", role: "textbox" },
-      handlePaste: (_, event) => addPictures(event.clipboardData?.files),
+      handlePaste: (_, event) => addFiles(event.clipboardData?.files),
     },
     onUpdate: () => {
       window.clearTimeout(timer);
@@ -173,7 +193,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="scratchpad" aria-label="Scratchpad" :data-dictation="voiceId" @keydown.esc.capture="handleEscape">
+  <section
+    ref="root"
+    class="scratchpad"
+    :class="{ over: isOver }"
+    aria-label="Scratchpad"
+    :data-dictation="voiceId"
+    @keydown.esc.capture="handleEscape"
+  >
     <header class="header" data-tauri-drag-region>
       <h2 class="title">Scratchpad</h2>
       <VoiceButton
@@ -186,9 +213,11 @@ onBeforeUnmount(() => {
       />
     </header>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <p v-if="pictureProblem" class="problem" role="alert">{{ pictureProblem }}</p>
     <div ref="area" class="content">
       <EditorContent v-if="editor" class="editor" :editor="editor" />
       <TableTools v-if="editor && area" :editor="editor" :area="area" />
+      <PictureTools v-if="editor && area" :editor="editor" :area="area" />
     </div>
     <div v-if="dictation && (dictation.problem || isBusy(dictation))" class="voice">
       <VoiceProblem v-if="dictation.problem" :id="voiceId" :dictation="dictation" @discarded="focus" />
@@ -283,6 +312,12 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+/* A picture can be dropped here. */
+.over .content {
+  background: var(--bg-hover);
 }
 
 .editor {
@@ -395,6 +430,7 @@ onBeforeUnmount(() => {
   display: block;
   max-width: 100%;
   border-radius: var(--radius-medium);
+  cursor: default;
 }
 
 .content :deep(.ProseMirror-selectednode) {

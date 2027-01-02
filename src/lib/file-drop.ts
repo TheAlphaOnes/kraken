@@ -26,23 +26,31 @@ export const droppedFolders = (paths: string[]) => invoke<string[]>("dropped_fol
 /** Asks for a folder. Null after a cancel. */
 export const chooseFolder = () => invoke<string | null>("folder_choose");
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 /**
  * Reports the paths of files dropped on an element. The system hands file
  * drops to the window, not to the page, so DOM drop events never come.
  */
-export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: (paths: string[]) => void) {
+export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: (paths: string[], at: Point) => void) {
   const isOver = shallowRef(false);
   let stop: (() => void) | undefined;
   let isGone = false;
 
-  function contains(position: { x: number; y: number }): boolean {
+  /** Called physical, but only Windows gives pixels of the screen. The others give those of the window. */
+  function inPage({ x, y }: Point): Point {
+    const scale = isWindows ? window.devicePixelRatio : appZoom;
+    return { x: x / scale, y: y / scale };
+  }
+
+  function contains(position: Point): boolean {
     // A hidden space of the right sidebar still has a place in the window.
     if (!element.value || getComputedStyle(element.value).visibility === "hidden") return false;
     const bounds = element.value.getBoundingClientRect();
-    // Called physical, but only Windows gives pixels of the screen. The others give those of the window.
-    const scale = isWindows ? window.devicePixelRatio : appZoom;
-    const x = position.x / scale;
-    const y = position.y / scale;
+    const { x, y } = inPage(position);
     return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
   }
 
@@ -50,7 +58,7 @@ export function useFileDrop(element: Readonly<Ref<HTMLElement | null>>, onDrop: 
     if (!isTauri()) return;
     const unlisten = await getCurrentWebview().onDragDropEvent(({ payload }) => {
       isOver.value = (payload.type === "enter" || payload.type === "over") && contains(payload.position);
-      if (payload.type === "drop" && contains(payload.position)) onDrop(payload.paths);
+      if (payload.type === "drop" && contains(payload.position)) onDrop(payload.paths, inPage(payload.position));
     });
     if (isGone) unlisten();
     else stop = unlisten;
