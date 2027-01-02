@@ -5,7 +5,7 @@ import { Play, TextalignJustifyleft } from "reicon-vue";
 import CopyButton from "../CopyButton.vue";
 import IconButton from "../IconButton.vue";
 import FileIcon from "../file-icons/FileIcon.vue";
-import { highlight, highlighted } from "../../lib/highlight";
+import { createGrowingHighlight, highlight, highlighted } from "../../lib/highlight";
 import { commandOf, RUN_COMMAND } from "./run-command";
 
 const { code, language, file, hasHead, isOpen, note } = defineProps<{
@@ -30,7 +30,8 @@ const lines = shallowRef<ThemedToken[][] | null>(known ?? null);
 /** The code that `lines` belongs to. Newer text shows plain until it is colored. */
 const coloredCode = shallowRef(known ? code : "");
 
-/** Each time colors all of the code, so code that an agent still writes is colored only this often. */
+const highlightGrowing = createGrowingHighlight();
+/** Code that an agent still writes is colored only this often. */
 const COLOR_DELAY = 250;
 let timer: number | undefined;
 let lastTime = -Infinity;
@@ -41,7 +42,7 @@ async function color() {
   const [nextCode, nextLanguage] = [code, language];
   if (!nextLanguage || (lines.value && coloredCode.value === nextCode)) return;
   try {
-    const colored = await highlight(nextCode, nextLanguage.toLowerCase(), !isOpen);
+    const colored = await (isOpen ? highlightGrowing : highlight)(nextCode, nextLanguage.toLowerCase(), true);
     if (language !== nextLanguage || !code.startsWith(nextCode)) return;
     lines.value = colored;
     coloredCode.value = nextCode;
@@ -86,11 +87,11 @@ const isWrapped = shallowRef(false);
       class="code"
       :class="{ wrapped: isWrapped }"
       tabindex="0"
-    ><code v-if="lines && code.startsWith(coloredCode)"><template
-      v-for="(line, i) in lines" :key="i"
+    ><code v-if="lines && code.startsWith(coloredCode)"><span
+      v-for="(line, i) in lines" :key="i" v-memo="[line, i < lines.length - 1]"
     ><span
       v-for="(token, j) in line" :key="j" :style="{ color: token.color }"
-    >{{ token.content }}</span>{{ i < lines.length - 1 ? "\n" : "" }}</template>{{ code.slice(coloredCode.length) }}</code><code v-else>{{ code }}</code></pre>
+    >{{ token.content }}</span>{{ i < lines.length - 1 ? "\n" : "" }}</span>{{ code.slice(coloredCode.length) }}</code><code v-else>{{ code }}</code></pre>
     <p v-if="note" class="note">{{ note }}</p>
   </figure>
 </template>

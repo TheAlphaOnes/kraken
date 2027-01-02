@@ -3,7 +3,7 @@ import { computed, shallowRef } from "vue";
 import { formatDuration } from "../../lib/age";
 import { ChevronRight, Bulb2 } from "reicon-vue";
 import { useClock } from "../../lib/clock";
-import { lastLine, secondsOf, workLabel, type Step, type ToolPart } from "./conversation";
+import { lastLine, secondsOf, settled, workLabel, type Step, type ToolPart } from "./conversation";
 import StepRow from "./StepRow.vue";
 import EditStep from "./EditStep.vue";
 import ToolStep from "./ToolStep.vue";
@@ -13,6 +13,9 @@ const { steps, isRunning } = defineProps<{
   isRunning: boolean;
 }>();
 
+const isEdit = (step: Step) => step.type === "tool" && step.kind === "edit";
+const hasFailed = (step: Step) => step.type === "tool" && step.status === "failed";
+
 /** The steps are made when they are first opened. */
 const wasOpened = shallowRef(false);
 const now = useClock(() => isRunning);
@@ -21,13 +24,14 @@ const duration = computed(() => formatDuration(secondsOf(steps, now.value)));
 const edits = computed(() => {
   const byFile = new Map<string, ToolPart[]>();
   for (const step of steps) {
-    if (step.type !== "tool" || step.kind !== "edit") continue;
-    byFile.set(step.target, [...(byFile.get(step.target) ?? []), step]);
+    if (step.type !== "tool" || !isEdit(settled(step))) continue;
+    const { target } = settled(step);
+    byFile.set(target, [...(byFile.get(target) ?? []), step]);
   }
   return byFile;
 });
-const others = computed(() => steps.filter((step) => step.type !== "tool" || step.kind !== "edit"));
-const failures = computed(() => others.value.filter((step) => step.type === "tool" && step.status === "failed").length);
+const others = computed(() => steps.filter((step) => !isEdit(settled(step))));
+const failures = computed(() => others.value.map(settled).filter(hasFailed).length);
 </script>
 
 <template>

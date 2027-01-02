@@ -1,4 +1,4 @@
-import { computed, isReactive, toRaw, type ComputedRef } from "vue";
+import { computed, isReactive, reactive, toRaw, type ComputedRef } from "vue";
 
 /** What a chat holds. Free of any agent, so that those can change. */
 
@@ -581,13 +581,25 @@ export type Block = Exclude<Part, Step> | { type: "work"; steps: Step[] };
 
 export function toBlocks(parts: readonly Part[]): Block[] {
   const blocks: Block[] = [];
-  for (const part of parts) {
+  // Parts only come or go, and keep their type. So Vue follows their number, and not each of thousands.
+  const isFollowed = isReactive(parts) && parts.length > 0;
+  for (const raw of toRaw(parts)) {
+    const part = isFollowed ? reactive(raw) : raw;
     const last = blocks[blocks.length - 1];
-    if (part.type !== "thinking" && part.type !== "tool") blocks.push(part);
-    else if (last?.type === "work") last.steps.push(part);
-    else blocks.push({ type: "work", steps: [part] });
+    if (raw.type !== "thinking" && raw.type !== "tool") blocks.push(part as Exclude<Part, Step>);
+    else if (last?.type === "work") last.steps.push(part as Step);
+    else blocks.push({ type: "work", steps: [part as Step] });
   }
   return blocks;
+}
+
+/**
+ * To read a step without Vue following it once it has ended, because it then stays as it is. A reply can have
+ * thousands, and following all of them made each new step slower than the one before.
+ */
+export function settled<T extends Timed>(step: T): T {
+  const raw = toRaw(step);
+  return raw.endedAt ? raw : step;
 }
 
 /** The lines that a diff adds and removes. */
@@ -598,8 +610,12 @@ export function countLines(diff: string): { added: number; removed: number } {
 
 /** Whole seconds from the first start to the last end, or until now. */
 export function secondsOf(work: readonly Timed[], now: number): number {
-  const start = Math.min(...work.map(({ startedAt }) => startedAt));
-  const end = Math.max(...work.map(({ endedAt }) => endedAt ?? now));
+  let [start, end] = [Infinity, -Infinity];
+  for (const one of work) {
+    const { startedAt, endedAt } = settled(one);
+    start = Math.min(start, startedAt);
+    end = Math.max(end, endedAt ?? now);
+  }
   return Math.max(1, Math.round((end - start) / 1000));
 }
 
@@ -618,21 +634,21 @@ const isPage = (target: string) => /^https?:\/\//.test(target);
 
 /** What a group of steps does now, or what it did. Finished edits have rows of their own. */
 export function workLabel(steps: readonly Step[], isRunning: boolean): string {
-  const current = isRunning ? steps.filter(({ endedAt }) => !endedAt).pop() : undefined;
+  const current = isRunning ? steps.filter((step) => !settled(step).endedAt).pop() : undefined;
   if (current?.type === "thinking") return "Thinking";
   if (current) return `${TOOL_LABELS[current.kind].running} ${current.target}`;
 
-  const done = new Map<keyof typeof DONE_WORDS, string[]>();
-  for (const step of steps) {
+  const done = new Map<keyof typeof DONE_WORDS, Set<string | number>>();
+  for (const [i, one] of steps.entries()) {
+    const step = settled(one);
     if (step.type !== "tool" || step.kind === "edit") continue;
     const kind = step.kind === "read" && isPage(step.target) ? "page" : step.kind;
-    const targets = done.get(kind) ?? [];
+    const targets = done.get(kind) ?? new Set();
     // A long file is read in parts, and is still one file.
-    if (step.kind !== "read" || !targets.includes(step.target)) targets.push(step.target);
-    done.set(kind, targets);
+    done.set(kind, targets.add(step.kind === "read" ? step.target : i));
   }
   if (done.size === 0) return "Thought";
-  const words = [...done].slice(0, MOST_KINDS).map(([kind, { length }]) => DONE_WORDS[kind](length));
+  const words = [...done].slice(0, MOST_KINDS).map(([kind, { size }]) => DONE_WORDS[kind](size));
   const text = `${words.join(", ")}${done.size > MOST_KINDS ? " and more" : ""}`;
   return text[0].toUpperCase() + text.slice(1);
 }
@@ -690,18 +706,6 @@ export function replyAtWork(messages: readonly Message[]): AgentMessage | undefi
   const last = messages[messages.length - 1];
   return last?.role === "agent" && last.status === "working" ? last : undefined;
 }
-
-/** What an agent does now or waits for, in one line. It changes with each word, so give it a component of its own. */
-export function newsOf(last: AgentMessage): string {
-  const [asked] = last.approvals;
-  if (asked) return asked.questions?.[0]?.text ?? `${capital(wishOf(asked))} ${asked.target}`;
-  const { label, detail, rhythm } = currentWork(last);
-  // A thought says by itself that it is one.
-  if (rhythm === "think" && detail) return detail;
-  return detail ? `${label} ${detail}` : label;
-}
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** How the loader of a reply moves. Unlike `currentWork`, it does not read the words, which change all the time. */
 export function rhythmOf(message: AgentMessage): Rhythm {

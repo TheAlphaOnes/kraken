@@ -40,7 +40,7 @@ import { useAutoArchiveStore } from "../features/chat/auto-archive-store";
 import { useChatDropStore } from "../features/chat/chat-drop-store";
 import { useChatsStore, type Chat } from "../features/chat/chats-store";
 import { useWorktreesStore } from "../features/chat/worktrees-store";
-import { replyAtWork, rhythmOf, type Rhythm, type Subagent } from "../features/chat/conversation";
+import { rhythmOf, type Rhythm, type Subagent } from "../features/chat/conversation";
 import CatPerch from "../features/pet/CatPerch.vue";
 import { projectApi, type CloneSnapshot, type CloneStage, type Match, type ProjectInfo } from "../features/project/api";
 import { useCloneStore } from "../features/project/clone-store";
@@ -54,7 +54,6 @@ import ContextMenu, { type MenuItem } from "../ui/ContextMenu.vue";
 import IconButton from "../ui/IconButton.vue";
 import { PANEL_HOST } from "../ui/panel-host";
 import { canTag, tagOf } from "./chat-context";
-import SessionNow from "./SessionNow.vue";
 import { useSidebarStore } from "./sidebar-store";
 import { useDraggedRows } from "./use-dragged-rows";
 
@@ -863,8 +862,7 @@ function loaderOf({ messages }: Chat): Rhythm {
                     :size="12"
                     :aria-label="`Branched from ${chat.branchOf}`"
                   />
-                  <SessionNow v-if="replyAtWork(chat.messages)" class="project-name live" :messages="chat.messages" />
-                  <span v-else-if="!showsProject" class="project-name">{{ setupOf(chat) }}</span>
+                  <span v-if="!showsProject" class="project-name">{{ setupOf(chat) }}</span>
                   <span
                     v-else
                     class="project-name"
@@ -1260,11 +1258,6 @@ function loaderOf({ messages }: Chat): Rhythm {
   padding: var(--space-3) var(--inset) var(--space-1);
   color: var(--text-tertiary);
   font-size: 12px;
-}
-
-/* What the agent does now. */
-.live {
-  color: var(--text-secondary);
 }
 
 /* Under the name, not under the logo. */
